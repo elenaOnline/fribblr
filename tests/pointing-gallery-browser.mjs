@@ -227,7 +227,7 @@ try{
     assert.ok(b.y>60&&b.y+b.height<bar.y-10,`its number is above the composer and below the top bar: ${b.y} (composer ${bar.y})`);
     await clear();
     // the board back as it opened, for the checks after this one
-    await page.keyboard.press('Escape');await page.reload();await page.waitForSelector('#world .workspace-card img');await page.waitForSelector('[data-pointing-enter]',{state:'attached'});
+    await page.keyboard.press('Escape');await page.reload({waitUntil:'domcontentloaded',timeout:30000});await page.waitForSelector('#world .workspace-card img');await page.waitForSelector('[data-pointing-enter]',{state:'attached'});
     await page.waitForFunction(()=>[...document.querySelectorAll('#world .workspace-card img')].every(i=>i.complete&&i.naturalWidth>0),null,{timeout:20000});
     await page.evaluate(()=>document.getElementById('viewport').focus());await page.keyboard.press('p');await until(()=>page.evaluate(()=>document.body.classList.contains('pointing-on')));
     await page.keyboard.press('Alt+KeyM');boxes=await cards();
