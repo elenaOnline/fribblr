@@ -37,7 +37,7 @@ import {inPopup} from './popups.js';
 import {kindOf} from './kinds.js';
 import {pointAnchorAt} from './feedback-geometry.js';
 import {toast} from './toasts.js';
-import {imageCropFull, imageFileCrop} from './pointing-crop.js';
+import {Attachments} from './pointing-attach.js';
 import {resourceURL} from './workspace.js';
 import {syncPointingChips} from './pointing-thread.js';
 import {ReaderPlace, placeKey, textRangeIn, toTop} from './pointing-reader.js';
@@ -59,7 +59,7 @@ const ICON = {
 };
 // Zoom chords inside the mode (plain + − 0 type into the composer): ⌥ with the board's own keys, by key position.
 const ZOOM = {Equal: '+', Minus: '-', Digit0: '0', Digit1: 'fit'};
-const MAX_MARKS = 20, MAX_TEXT = 20000;
+const MAX_MARKS = 40, MAX_TEXT = 20000;
 const DRAFT = id => `tinka/pointing-draft/${id}`;
 const MODIFIER = new Set(['Shift', 'Alt', 'Meta', 'Control', 'CapsLock', 'Fn', 'AltGraph', 'OS']);
 const NOT_ANSWERING = /failed to fetch|networkerror|load failed|network request failed/i;
@@ -127,6 +127,7 @@ class PointingMode {
     this.world = document.getElementById('world');
     this.ensureStyle();
     this.buildBar(); this.buildSheet(); this.buildLayer(); this.addEntry();
+    this.attachments = new Attachments(this); // each reference's pictures, made as it is made (pointing-attach.js)
     // The user's unsent draft for this board, kept for the session (leaving the page and coming back loses nothing).
     addEventListener('pagehide', () => this.saveDraft());
     this.restoreDraft();
@@ -1260,6 +1261,7 @@ class PointingMode {
       }
     }
     this.layer.hidden = !(this.active || sent);
+    if (!sent) this.attachments?.touch();
   }
   // Marks into one layer: the board's (#world, board units; a mark made inside an item shows as that item's card,
   // outlined, labelled Inside) or the reader's (inside its window, the item's own units).
@@ -1667,7 +1669,7 @@ class PointingMode {
     };
     const fb = board.feedback?.actor, author = fb?.id ? {id: fb.id, label: fb.label || 'You', kind: 'human'} : {id: 'human-local', label: 'You', kind: 'human'};
     const job = {draft: this.takeDraft(), operation: {boardId, author, body, to: {kind: 'agent'}, status: 'sent', ...(refs.length ? {refs} : {}), anchor, pointing}, count: marks.length,
-      pictures: new Map(marks.filter(m => m.picture).map(m => [m.n, m.picture]))};
+      ids: marks.map(m => m.id)};
     this.notice = null;
     this.clear();
     this.field.dataset.placeholder = 'Type the next message.';
@@ -1679,32 +1681,28 @@ class PointingMode {
   async deliver(job) {
     const board = this.board;
     try {
-      // A mark on part (or all) of one image item: the picture's own pixels, cropped here at full resolution; the
-      // server renders every other mark from the board.
-      for (const m of job.operation.pointing.marks) {
-        // Inside an opened image: the picture's own file, cut round what the user pointed at (image px), with the user's mark.
-        if (m.place?.kind === 'item') {
-          const file = job.pictures?.get(m.n); if (!file) continue;
-          await new Promise(r => setTimeout(r));
-          const crop = await imageFileCrop(file, m.snap?.shape || m.shape, {gesture: m.shape, swath: m.tool === 'wand' ? (ctx, toCrop, k) => this.cropSwath(ctx, toCrop, k, m) : null, red: this.tones()[0]}).catch(() => null);
-          if (crop) m.crop = {dataUrl: crop.dataUrl, from: `the opened image's own file, cropped in the browser: ${crop.from}`.slice(0, 600)};
-          continue;
+      // Each mark's pictures are on the server already (pointing-attach.js): the message names them, never carries them.
+      // The server renders the marks that have none yet. Pictures it no longer has are made again, and it is sent again.
+      let result;
+      for (let attempt = 0; ; attempt++) {
+        const {pictures, failed} = await this.attachments.forSend(job);
+        for (const m of job.operation.pointing.marks) {
+          const named = pictures.get(m.n); delete m.context;
+          m.crop = named ? named.crop : null; if (named?.context) m.context = named.context;
         }
-        const t = m.targets.length === 1 && m.targets[0].kind === 'placement' && m.targets[0].itemKind === 'image' ? m.targets[0] : null;
-        if (!t || m.boardId !== board.snapshot.id) continue;
-        await new Promise(r => setTimeout(r)); // one crop per task, so typing is never held up
-        const card = this.world.querySelector(`.workspace-card[data-placement="${CSS.escape(t.id)}"]`);
-        const p = board.snapshot.placements.find(x => x.id === t.id), item = p && board.snapshot.items?.[p.itemId];
-        const file = item?.content?.kind === 'image' ? resourceURL(item.content.resource) : null;
-        const crop = card ? await imageCropFull(card, t.whole ? undefined : t.region, file, m.tool === 'wand' ? this.cropGlitter(m) : null).catch(() => null) : null;
-        if (crop) m.crop = {dataUrl: crop.dataUrl, from: `the image item's own file, cropped in the browser: ${crop.from.replace(/^image file,?\s*/, '')}${m.tool === 'wand' ? '; the wand\'s area drawn over it as a red dither, its edge outlined' : ''}`.slice(0, 600)};
+        job.failed = failed;
+        try { result = await board.client.write('addComment', job.operation); break; }
+        catch (error) { if (error.code !== 'POINTING_PICTURE_MISSING' || attempt) throw error; await this.attachments.remake(job); }
       }
-      const result = await board.client.write('addComment', job.operation);
+      this.attachments.sent(job);
       this.outbox.splice(this.outbox.indexOf(job), 1);
       this.saveSoon();
       this.lastSent = job.count;
-      this.syncStatus();
-      this.announce('Sent to the agent.');
+      // A picture that could not be saved: the message went, with the board's own view of that reference instead.
+      if (job.failed.length) {
+        const which = job.failed.map(n => `[${n}]`).join(', '), one = job.failed.length === 1;
+        this.notify(`Sent to the agent. The picture${one ? '' : 's'} for ${which} could not be saved, so the agent gets the board's view of ${one ? 'it' : 'them'} instead.`);
+      } else { this.syncStatus(); this.announce('Sent to the agent.'); }
       board.commentPins?.reload?.();
       return result?.threadId || result?.result?.threadId;
     } catch (error) {
@@ -1713,23 +1711,13 @@ class PointingMode {
       return null;
     }
   }
-  // A wand mark made inside an opened image, as glitter on its crop (`toCrop` image px -> crop px, `k` crop px per image px).
+  // A wand mark's area over a picture, as glitter (`toCrop` picture px -> crop px, `k` crop px per picture px): the
+  // context view of a part of a picture (pointing-attach.js).
   cropSwath(ctx, toCrop, k, m) {
     const s = m.snap?.shape || m.shape, [ox, oy] = toCrop(0, 0), cell = Math.max(1, WAND.pitch / k);
     const field = s.kind === 'swath' ? SwathField.fromShape(s, cell) : SwathField.fromRegion(s, cell, 7 / k), view = {ox: -ox / k, oy: -oy / k, k};
     // (A crop leaves out the sweep as made under a snapped outline: faint stripes across the subject.)
     paintField(ctx, field, view, {tones: this.tones(), look: CROP_LOOK});
-  }
-  // A wand mark's area over its image crop: the same area (the snapped outline filled, or the swath) with the dither at
-  // its screen size (2 crop px a texel), not magnified with the crop.
-  cropGlitter(m) {
-    return (ctx, toCrop) => {
-      const v = this.view(), scr = (x, y) => [v.left + (x + v.ox) * v.zoom, v.top + (y + v.oy) * v.zoom];
-      const [ax, ay] = toCrop(...scr(0, 0)), [bx] = toCrop(...scr(1, 0)), k = bx - ax; if (!(k > 0)) return;
-      const view = {ox: -ax / k, oy: -ay / k, k}, cell = WAND.pitch / k, s = m.snap?.shape || m.shape;
-      const field = s.kind === 'swath' ? SwathField.fromShape(s, cell) : SwathField.fromRegion(s, cell, 7 / k);
-      paintField(ctx, field, view, {tones: this.tones(), look: CROP_LOOK});
-    };
   }
   // The composer's content as it stands, to send and, if sending fails, to give back.
   takeDraft() {
