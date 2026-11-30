@@ -166,6 +166,8 @@ try{
     const v=await until(()=>mode(m=>m.reader.current().kind==='image'&&m.reader.view()));
     await page.mouse.move(v.left+400*v.zoom,v.top+250*v.zoom);await page.waitForTimeout(700); // first hover prepares the picture
     await page.keyboard.type(' this ');
+    // what a click here takes is outlined at rest first (a click takes what the outline showed)
+    assert.equal(await until(()=>mode(m=>m.hoverSnap?.source||null)),'pixels','the disc is outlined before the click');
     await page.mouse.click(v.left+400*v.zoom,v.top+250*v.zoom);
     const m=await until(async()=>{const x=await lastMark();return x?.place?.view?.unit==='image px'&&x;});
     assert.equal(m.place.view.unit,'image px');

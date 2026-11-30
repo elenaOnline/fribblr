@@ -1162,7 +1162,11 @@ class PointingMode {
   addSnapSource(source, {space = 'content', map = null, accepts = null, prepare = null, hover = false, late = false} = {}) {
     if (source?.propose) this.snapSources.push({source, space, map, accepts, prepare, hover, late});
   }
-  refreshSnap() { if (this.gesture) { this.gesture.version++; this.schedule(); } }
+  // A late answer arrived: the live gesture, or (with no gesture) what a click would take, is drawn again with it.
+  refreshSnap() {
+    if (this.gesture) { this.gesture.version++; this.schedule(); }
+    else if (this.active && this.pointer) { this.hoverSnapKey = null; this.hoverAt(this.pointer.x, this.pointer.y); }
+  }
   // The DOM source (elements in same-origin pages, on cards and in the opened item) and the pixel source (edges in
   // image items' pictures, in a worker).
   wireSources() {
@@ -1171,7 +1175,8 @@ class PointingMode {
     this.addSnapSource(noteSnap, {map: noteMapping, accepts: c => !c.reader && !!notePreview(c.el)});
     const picture = c => kindOf(c.item) === 'image' && (!c.reader || this.reader?.current().kind === 'image');
     pixelSnap.onReady = () => this.refreshSnap();
-    this.addSnapSource(pixelSnap, {accepts: picture, prepare: c => pixelSnap.prepare(c.item, c.el), late: true});
+    // (asked on hover too: in a photo, the region a click would take is outlined before the click)
+    this.addSnapSource(pixelSnap, {accepts: picture, prepare: c => pixelSnap.prepare(c.item, c.el), late: true, hover: true});
   }
   // Ask the sources to get ready for a card or the opened item (once each).
   prepareFor(c) {
@@ -1285,7 +1290,9 @@ class PointingMode {
     const hits = {targets: hit ? [pointTarget(hit, p)] : [], more: 0}, geom = {kind: 'point', x: p.x, y: p.y};
     const make = () => this.addMark({tool: 'click', via, at, end, shape: {kind: 'point', x: ROUND(p.x), y: ROUND(p.y)},
       ...(hit ? this.resolve('click', hits, 0, raw, null, geom) : {hits, snap: null}), empty: this.reader ? 'Point' : 'Board point'});
-    if (hit) this.commitGesture('click', hits, null, geom, make); else make();
+    // A click takes what the outline at rest showed for this spot (a late source's answer only when it was shown).
+    const hs = this.hoverShown, shown = hs && Math.hypot(hs.x - x, hs.y - y) <= 4 ? hs.map : null;
+    if (hit) this.commitGesture('click', hits, null, geom, make, shown); else make();
   }
   // The pointer at rest over the board or the item: what a click would point at is outlined, dashed (the card; inside a
   // live card or the opened item, the element the DOM source would name). The sources get ready on first hover.
@@ -1301,8 +1308,11 @@ class PointingMode {
         const p = this.toBoard(this.pointer.x, this.pointer.y, v);
         const hits = {targets: [pointTarget(hit, p)], more: 0}, geom = {kind: 'point', x: p.x, y: p.y};
         const t = this.treeAnswer(hits, geom, null);
-        snap = t ? t.best : this.clickProposal(this.innerProposals('click', hits, null, geom, {hover: true}));
-      }
+        // (what late sources gave for this spot is what a click here takes: kept with where the pointer was)
+        this.shown = new Map();
+        try { snap = t ? t.best : this.clickProposal(this.innerProposals('click', hits, null, geom, {hover: true})); }
+        finally { this.hoverShown = {map: this.shown, x: this.pointer.x, y: this.pointer.y}; this.shown = null; }
+      } else this.hoverShown = null;
       const key = hit?.key || null, skey = snap ? JSON.stringify(snap.shape) : '';
       if (key !== this.hover?.key || skey !== (this.hoverSnapKey || '')) { this.hover = hit; this.hoverSnap = snap; this.hoverSnapKey = skey; this.draw(v); }
     });
