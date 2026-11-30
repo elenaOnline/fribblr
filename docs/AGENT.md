@@ -353,11 +353,14 @@ Round 2 adds the following, all optional on a mark:
   1239"). Targets, regions and the crop follow the snapped outline. No `snap` means exactly what the reviewer drew.
   Inside a card the reviewer's gesture picks a level: a word, a sentence, some lines, a paragraph, a box (a button, a
   field, a card or panel in a picture of a screen), a row, or the whole item, and `label` says which in plain words
-  ("3 lines of text in the picture "Releases"", "box in the picture …", "word in the picture …", "4 short texts in a
-  row …" (a nav, a price and its note), `sentence`, `button "Sign in"`, `label "Name"` for a field's label, not the
-  field). In a picture, text is found by its shape, not read: the crop shows the words. For a card's words a reference
-  also carries `text.quote`. In the message text a part found inside a card is named with its card ("box in releases"),
-  and a part of a card taken as drawn is "part of …".
+  ("3 lines of text in the picture "Releases"", "box in the picture …" (a button, a field, a window: a box is named
+  for its outline, never for the words on it), "word in the picture …", "line of text …" (a price and its note),
+  "4 short texts in a row …" (a nav), `sentence`, `button "Sign in"`, `label "Name"` for a field's label, not the
+  field). Several things on the board are "N items". In a picture, text is found by its shape, not read: the crop shows
+  the words. For the words of a card's page, document or note a reference also carries `text.quote` (a word or line of
+  a live page too), and the chip shows them (`word "720"`). In the message text a part found inside a card is named with
+  its card ("box in releases"), and a part of a card taken as drawn is "part of …", with the words it holds when it
+  holds some (`part of Short document "bold,"`).
 - `place`: where the mark was made. Absent or `{kind:"board", boardId}` is the board. `{kind:"item", itemId, boardId,
   placementId?, version?, view:{zoom, scrollX, scrollY, width, height, unit?}}` is inside the opened item: `shape`
   and `snap` are then in the item's own coordinates (CSS px of the page for an HTML item, px of the image, or

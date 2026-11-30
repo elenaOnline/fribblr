@@ -227,7 +227,7 @@ function textNodes(block, bid, out, doc, win, s) {
         range.setStart(n, g.index); range.setEnd(n, g.index + g.segment.length);
         const rs = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0); if (!rs.length) continue;
         const r = rs[0];
-        words.push({x: r.left + sx, y: r.top + sy, w: r.width, h: r.height, at: base + g.index});
+        words.push({x: r.left + sx, y: r.top + sy, w: r.width, h: r.height, at: base + g.index, text: g.segment, end: base + g.index + g.segment.length});
       }
       if (words.length > 3000) break;
     }
@@ -237,7 +237,7 @@ function textNodes(block, bid, out, doc, win, s) {
     // sentences: by the text's own sentence breaks, as runs of words
     const sents = [];
     if (sentSeg && lines.length) for (const g of sentSeg.segment(text)) { const a = g.index, z = a + g.segment.length, ws = words.filter(w => w.at >= a && w.at < z); if (ws.length) sents.push(ws); }
-    t = {lines, sents}; s.texts.set(block, t);
+    t = {lines, sents, text}; s.texts.set(block, t);
   }
   if (t.lines.length < 1 || (t.lines.length === 1 && t.lines[0].ws.length < 2)) return;
   const uid = (k) => `${bid}.${k}`;
@@ -245,7 +245,7 @@ function textNodes(block, bid, out, doc, win, s) {
   t.lines.forEach((l, i) => {
     const lid = uid(`l${i}`);
     if (t.lines.length > 1) out.push({id: lid, level: 'line', x: l.x, y: l.y, w: l.x1 - l.x, h: l.h, parent: bid});
-    l.ws.forEach((w, j) => { const id = uid(`w${i}.${j}`); wid.set(w, id); out.push({id, level: 'word', x: w.x, y: w.y, w: w.w, h: w.h, parent: t.lines.length > 1 ? lid : bid}); });
+    l.ws.forEach((w, j) => { const id = uid(`w${i}.${j}`); wid.set(w, id); out.push({id, level: 'word', x: w.x, y: w.y, w: w.w, h: w.h, parent: t.lines.length > 1 ? lid : bid, text: w.text, at: w.at, end: w.end, of: t.text}); });
   });
   if (t.sents.length > 1) t.sents.forEach((ws, i) => {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const w of ws) { x0 = Math.min(x0, w.x); y0 = Math.min(y0, w.y); x1 = Math.max(x1, w.x + w.w); y1 = Math.max(y1, w.y + w.h); }

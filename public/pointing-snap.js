@@ -79,7 +79,7 @@ export function objectSnap(hits, {tool, gestureArea = 0, name = () => 'object'} 
     : {kind: 'path', points: loops[0], ...(loops.length > 1 ? {rings: loops} : {})};
   if (loops.flat().length > 800 || loops.some(l => l.length > 400)) return null; // more outline than a record holds: what was drawn stands
   return {source: 'object', shape, score,
-    label: ts.length === 1 ? name(ts[0].candidate) : `${ts.length} objects`,
+    label: ts.length === 1 ? name(ts[0].candidate) : `${ts.length} items`,
     targets: ts.map(t => ({candidate: t.candidate, whole: true}))};
 }
 

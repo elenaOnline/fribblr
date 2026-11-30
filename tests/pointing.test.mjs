@@ -147,7 +147,7 @@ test('snapping to board objects: a sloppy box, a loose lasso and an underline ti
   assert.ok(snap);assert.deepEqual(snap.shape,{kind:'rect',x:0,y:0,w:300,h:200});assert.equal(snap.label,'card "a"');assert.ok(snap.targets.every(t=>t.whole));
   // a box round two cards
   raw=rectHits({x:-10,y:-10,w:720,h:220},list);snap=objectSnap(raw,{tool:'marquee',gestureArea:720*220,name:named});
-  assert.equal(snap.label,'2 objects');assert.equal(snap.shape.kind,'path','several things: each one\'s outline, never a box round all of them');
+  assert.equal(snap.label,'2 items');assert.equal(snap.shape.kind,'path','several things: each one\'s outline, never a box round all of them');
   assert.deepEqual(snap.shape.rings,[[[0,0],[300,0],[300,200],[0,200]],[[400,0],[700,0],[700,200],[400,200]]]);assert.deepEqual(snap.shape.points,snap.shape.rings[0]);
   // a container covered most of the way
   raw=rectHits({x:10,y:310,w:470,h:280},list);snap=objectSnap(raw,{tool:'marquee',gestureArea:470*280,name:c=>c.id});

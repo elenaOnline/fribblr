@@ -330,8 +330,10 @@ class PointingMode {
       // A text box is wider than its words (a heading's box spans the board): what counts is the text as drawn. A text
       // element drawn as a box (a fill or a border: a block in a stack) is that box, as its selection frame shows.
       const own = box(el); if (!own) continue;
-      const b = (d.type === 'text' && !(d.textFill || d.textBorder) && this.inkBox(el, v)) || own;
-      out.push({...b, own, key: `decoration:${d.id}`, kind: 'decoration', id: d.id, decoration: d, el, line,
+      const boxed = d.type === 'text' && !!(d.textFill || d.textBorder);
+      const b = (d.type === 'text' && !boxed && this.inkBox(el, v)) || own;
+      // (A text drawn as a box keeps its words' box too: drawing round all its words is drawing round it.)
+      out.push({...b, own, ...(boxed ? {ink: this.inkBox(el, v)} : {}), key: `decoration:${d.id}`, kind: 'decoration', id: d.id, decoration: d, el, line,
         ...(line ? {points: this.linePoints(el, v)} : {}), frame: d.type === 'region' && !d.sticker && (!!d.container || !d.shape)});
     }
     return out;
@@ -734,7 +736,7 @@ class PointingMode {
       const geom = {kind: 'rect', ...rect}, hits = rectHits(rect, g.list);
       this.commitGesture('marquee', hits, null, geom, () => this.addMark({tool: 'marquee', at: g.at, end, shape, ...this.resolve('marquee', hits, polygonArea([[rect.x, rect.y], [rect.x + rect.w, rect.y], [rect.x + rect.w, rect.y + rect.h], [rect.x, rect.y + rect.h]]), raw, null, geom), empty}));
     } else if (g.tool === 'lasso') {
-      const points = simplify(g.points, 1 / v.zoom, 400);
+      const points = this.loopPoints(g, v);
       if (points.length >= 3 && boundsOf(points).w * v.zoom + boundsOf(points).h * v.zoom > 12) {
         const geom = {kind: 'path', points}, hits = pathHits(points, g.list);
         this.commitGesture('lasso', hits, null, geom, () => this.addMark({tool: 'lasso', at: g.at, end, shape: {kind: 'path', points: points.map(([x, y]) => [ROUND(x), ROUND(y)])}, ...this.resolve('lasso', hits, polygonArea(points), raw, null, geom), empty}));
@@ -843,7 +845,7 @@ class PointingMode {
         if (got.snap) prior.snap = got.snap; else delete prior.snap;
         if (!prior.place) { if (got.snap && got.snap.source !== 'object' && targets.length === 1) prior.where = targets[0].title; else delete prior.where; }
         const chip = this.field.querySelector(`[data-mark="${prior.id}"]`);
-        if (chip) { chip.querySelector('.cref-label').textContent = clip(prior.label, 32); chip.dataset.tip = describe(prior); }
+        if (chip) { chip.querySelector('.cref-label').textContent = chipText(prior.label); chip.dataset.tip = describe(prior); }
         this.renderMarks(); this.saveSoon(); this.announce(`${prior.n}: ${describe(prior)}`);
       } else mark = this.addMark({tool: 'wand', at: g.at, end, shape, ...got, empty: this.reader ? 'Area' : 'Board area'});
       if (mark) this.wandLast = {id: mark.id, field: f, t: performance.now(), x: at.x, y: at.y, zoom: v.zoom, dir: travel(f.points, 40 / v.zoom)};
@@ -857,6 +859,7 @@ class PointingMode {
   // `snap` ({source, label, shape}), or the raw hits and no snap. `geom` is the gesture (gestureGeometry).
   resolve(tool, hits, gestureArea, raw, field = null, geom = this.gestureGeometry(tool, field)) {
     this.lastPick = null;
+    if (!raw && !this.reader) hits = byWords(hits, geom, this.view().zoom);
     const best = raw ? null : this.proposal(tool, hits, gestureArea, field, geom);
     // A thing on the board itself (no tree inside it): its ladder is the board's own nesting (a block, its stack, …).
     if (!raw && !this.lastPick && !this.reader && geom) this.lastPick = this.boardPick(hits, best, geom);
@@ -882,7 +885,7 @@ class PointingMode {
     const f = v => Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000;
     const x = f((b.x - c.x) / c.w), y = f((b.y - c.y) / c.h);
     const region = {x, y, w: Math.min(1 - x, f(b.w / c.w)), h: Math.min(1 - y, f(b.h / c.h))};
-    const doc = geom && this.cardDocument(c), text = doc && this.textFor(doc, geom, snap, best, field, b);
+    const doc = geom && this.cardDocument(c), text = (doc && this.textFor(doc, geom, snap, best, field, b)) || (best.quote ? {quote: best.quote} : null);
     return {hits: {targets: [{candidate: c, whole: false, region, ...(best.element ? {element: best.element} : {}), ...(best.elements ? {elements: best.elements} : {}), ...(text ? {text} : {})}], more: 0}, snap, chip: withQuote(chip, text?.quote), what};
   }
   // Inside the opened item every reference is the item itself, and where in it: the snapped element (or the part the user's
@@ -895,7 +898,7 @@ class PointingMode {
     const raw = geom.kind === 'point' ? {x: geom.x, y: geom.y, w: 0, h: 0} : geom.kind === 'rect' ? geom : boundsOf(geom.kind === 'swath' ? geom.points.flatMap(([x, y]) => [[x - geom.width / 2, y - geom.width / 2], [x + geom.width / 2, y + geom.width / 2]]) : geom.points);
     const clipTo = b => { const x0 = Math.max(e.x, b.x), y0 = Math.max(e.y, b.y), x1 = Math.min(e.x + e.w, b.x + b.w), y1 = Math.min(e.y + e.h, b.y + b.h); return {x: x0, y: y0, w: Math.max(0, x1 - x0), h: Math.max(0, y1 - y0)}; };
     const box = clipTo(best ? (best.shape.kind === 'rect' ? best.shape : boundsOf(outlinePointsOf(best.shape))) : raw);
-    const text = this.textFor(this.reader.current().article ? {article: this.reader.current().article, toUnits: null} : null, geom, snap, best, field, box);
+    const text = this.textFor(this.reader.current().article ? {article: this.reader.current().article, toUnits: null} : null, geom, snap, best, field, box) || (best?.quote ? {quote: best.quote} : null);
     return {hits: {targets: [{candidate: c, whole: false, box, ...(best?.element ? {element: best.element} : {}), ...(best?.elements ? {elements: best.elements} : {}), ...(text ? {text} : {})}], more: 0}, snap};
   }
   // The words a gesture points at in a document or a note: the snapped block's own words, else the characters inside
@@ -958,7 +961,7 @@ class PointingMode {
       const map = b => { const [x0, y0] = back([b.x, b.y]), [x1, y1] = back([b.x + b.w, b.y + b.h]); return {x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0)}; };
       const root = {id: '@item', level: 'item', x: c.x, y: c.y, w: c.w, h: c.h, parent: null};
       const nodes = [root];
-      for (const n of t.nodes) nodes.push({...map(n), id: n.id, level: n.level, parent: n.parent ?? '@item', ...(n.el ? {el: n.el} : {}), ...(n.lines ? {lines: n.lines} : {}), ...(n.rects ? {rects: n.rects.map(map)} : {})});
+      for (const n of t.nodes) nodes.push({...map(n), id: n.id, level: n.level, parent: n.parent ?? '@item', ...(n.el ? {el: n.el} : {}), ...(n.lines ? {lines: n.lines} : {}), ...(n.rects ? {rects: n.rects.map(map)} : {}), ...(n.text != null ? {text: n.text, at: n.at, end: n.end, of: n.of} : {}), ...(n.words ? {words: n.words} : {})});
       const value = {tree: linkTree(nodes), root, card: c, source};
       if (key) this.treeCache = {key, nodes: t.nodes, value};
       return value;
@@ -1015,6 +1018,8 @@ class PointingMode {
       const up = a.parent?.el; const where = up ? domSnap.describe(up) : null;
       out.element = where || out.elements[0]; out.label = what;
     } else if (holder) out.element = domSnap.describe(holder);
+    // Words taken from a page's text (a word, a line, a sentence, a run): the words themselves, as in a document.
+    if (text) { const q = quoteOf(a.members, tree); if (q) out.quote = q; }
     out.label ||= what; out.chip = out.label;
     return out;
   }
@@ -1077,7 +1082,7 @@ class PointingMode {
     if (got.snap) mark.snap = got.snap; else delete mark.snap;
     if (!mark.place) { if (got.snap && got.snap.source !== 'object' && targets.length === 1) mark.where = targets[0].title; else delete mark.where; }
     const chip = this.field.querySelector(`[data-mark="${mark.id}"]`);
-    if (chip) { chip.querySelector('.cref-label').textContent = clip(mark.label, 32); chip.dataset.tip = describe(mark); }
+    if (chip) { chip.querySelector('.cref-label').textContent = chipText(mark.label); chip.dataset.tip = describe(mark); }
     if (render) this.renderMarks();
     this.saveSoon();
     if (!quiet) this.announce(`${mark.n}: ${got.what || (got.snap ? mark.label : 'as drawn')}`);
@@ -1197,8 +1202,14 @@ class PointingMode {
     if (tool === 'wand' && field) return {kind: 'swath', width: field.width, points: field.points};
     if (!g) return null;
     if (tool === 'marquee' && g.current) { const a = g.start, b = g.current; return {kind: 'rect', x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y)}; }
-    if (tool === 'lasso') return {kind: 'path', points: g.points};
+    if (tool === 'lasso') return {kind: 'path', points: this.loopPoints(g)};
     return null;
+  }
+  // A lasso's loop as it is taken: simplified once per step of the gesture, so the outline and tag before release and the
+  // reference made at release come from the very same points (a thing whose corner lies on the loop is in or out alike).
+  loopPoints(g, v = this.view()) {
+    if (g.loopAt !== g.version || !g.loop) { g.loopAt = g.version; g.loop = simplify(g.points, 1 / v.zoom, 400); }
+    return g.loop;
   }
   // A source's own coordinates through its mapping (client px <-> its unit).
   mappedFrame(c, map) {
@@ -1341,15 +1352,19 @@ class PointingMode {
   // made inside an item carries a small window glyph, and its hint names the item).
   markLabel(targets, more, empty, snap, place, chip = null) {
     // On a card, a source inside it named a part (an element of its page, a part of its picture): what was taken first,
-    // then the item ("3 lines of text · releases").
-    if (place?.kind !== 'item') return snap && snap.source !== 'object' && targets.length === 1 && !more ? chip || snap.label : labelOf(targets, more, empty);
+    // then the item ("3 lines of text · releases"). A part taken as drawn that holds words says them too.
+    if (place?.kind !== 'item') {
+      if (snap && snap.source !== 'object' && targets.length === 1 && !more) return chip || snap.label;
+      const q = !snap && targets.length === 1 && !more && !targets[0].whole ? targets[0].text?.quote : null;
+      return q ? `${labelOf(targets, more, empty)} "${clip(q, 40)}"` : labelOf(targets, more, empty);
+    }
     const t = targets[0];
     if (t?.whole) return t.title;
     return chip || snap?.label || (t?.text?.quote ? `"${clip(t.text.quote, 40)}"` : empty);
   }
   chipHTML(mark) {
     const inside = mark.place?.kind === 'item';
-    return `<span class="cref pointing-chip${inside ? ' pointing-inside' : ''}" contenteditable="false" data-mark="${mark.id}" data-tip="${esc(describe(mark))}"><b class="pointing-n">${mark.n}</b>${inside ? ICON.inside : ''}<span class="cref-label">${esc(clip(mark.label, 32))}</span></span>`;
+    return `<span class="cref pointing-chip${inside ? ' pointing-inside' : ''}" contenteditable="false" data-mark="${mark.id}" data-tip="${esc(describe(mark))}"><b class="pointing-n">${mark.n}</b>${inside ? ICON.inside : ''}<span class="cref-label">${esc(chipText(mark.label))}</span></span>`;
   }
   insertChip(mark) {
     // A chip that waited for a late source goes where the caret was when the gesture ended; the caret then comes back
@@ -1716,7 +1731,7 @@ class PointingMode {
       const a = g.start, b = g.current, r = {x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y)};
       hits = rectHits(r, g.list); size = r.w * r.h;
     } else if (g.tool === 'lasso' && g.points.length > 2) {
-      const pts = g.points.length > 600 ? simplify(g.points, 1 / this.view().zoom, 400) : g.points;
+      const pts = this.loopPoints(g);
       hits = pathHits(pts, g.list); size = polygonArea(pts);
     } else if (g.tool === 'wand' && g.field) { hits = areaHits(g.field, g.list); size = g.field.area(); }
     g.preview = hits ? this.resolve(g.tool, hits, size, this.raw, g.tool === 'wand' ? g.field : null) : null;
@@ -1807,6 +1822,8 @@ class PointingMode {
     }
     if (got.chip) return clip(got.chip, 40);
     const t = got.hits.targets;
+    // Things on the board: the chip's own words (markLabel), without the item's name for a part.
+    if (got.snap.source === 'object') return clip(labelOf(t.map(x => this.target(x)).filter(Boolean), got.hits.more || 0, ''), 40);
     return t.length === 1 && !got.hits.more && t[0].whole ? clip(this.target(t[0])?.title || got.what || '', 40) : got.what || clip(got.snap.label, 40);
   }
   // A small tag in the mark's red under a live outline (above it near the composer): what the gesture will take.
@@ -2214,6 +2231,39 @@ const dataBox = o => o && [o.x, o.y, o.width, o.height].every(Number.isFinite) ?
 // One thing whole is its title; a part of one taken as drawn says so ("part of Dense item 1"), in the chip and the message.
 const labelOf = (targets, more, empty) => targets.length === 0 ? empty : targets.length === 1 && !more ? `${targets[0].whole ? '' : 'part of '}${targets[0].title}` : `${targets.length + more} items`;
 // A chip for words of a page or a document carries the words: 'word "bold"', 'sentence "This is the…"'.
+// The words a pick on a page's text took, in reading order, from the page's own text (spaces and punctuation between
+// them kept), ≤ 400 characters.
+// A text drawn as a box (a block in a stack) is its words as much as its box: a gesture that holds all its words is
+// about the block, however little of the box round them it covers (as drawing round a heading's words is). Such a
+// target counts as covered (pointing-snap.js objectSnap then takes the block whole).
+function byWords(hits, geom, zoom) {
+  if (!geom || (geom.kind !== 'rect' && geom.kind !== 'path') || !hits.targets.some(t => t.candidate.ink && !t.whole)) return hits;
+  const targets = hits.targets.map(t => {
+    const ink = t.candidate.ink; if (!ink || t.whole) return t;
+    // (the words' own box: inkBox pads it by 4 screen px)
+    const d = 4 / zoom, c = {x: ink.x + d, y: ink.y + d, w: Math.max(1, ink.w - 2 * d), h: Math.max(1, ink.h - 2 * d), key: t.candidate.key};
+    const got = geom.kind === 'rect' ? rectHits(geom, [c]) : pathHits(geom.points, [c]);
+    return got.targets[0]?.cover >= 0.85 ? {...t, cover: 1} : t;
+  });
+  return {...hits, targets};
+}
+function quoteOf(members, tree) {
+  const ws = [], walk = n => { if (n.level === 'word') ws.push(n); else if (n.level === 'sentence' && n.words) for (const id of n.words) { const w = tree.byId.get(id); if (w) ws.push(w); } else for (const k of n.kids || []) if (k.level !== 'sentence') walk(k); };
+  for (const m of members) walk(m);
+  const seen = new Set(), list = ws.filter(w => w.text != null && !seen.has(w) && seen.add(w)).sort((p, q) => p.of === q.of ? p.at - q.at : 0);
+  if (!list.length) return null;
+  let out = '';
+  for (let i = 0; i < list.length; i++) { const w = list[i], prev = list[i - 1]; out += !prev ? w.text : prev.of === w.of ? w.of.slice(prev.end, w.at).replace(/\s+/g, ' ') + w.text : ' ' + w.text; }
+  return clip(out, 400);
+}
+// A chip's words: its label, cut to 32 characters, keeping the quoted words at its end when it has some (they say
+// which part it is: 'part of Markdown d… "bold,"').
+function chipText(label) {
+  const m = /^(.*\S) ("[^"]*"?…?)$/.exec(label || '');
+  if (!m || label.length <= 32) return clip(label, 32);
+  const q = clip(m[2], 18);
+  return `${clip(m[1], Math.max(8, 31 - q.length))} ${q}`;
+}
 const TEXTY = /^(\d+ )?(word|words|sentence|sentences|line of text|lines of text)$|^\d+ (words on \d+ lines|short texts in a row)$/;
 const withQuote = (chip, quote) => chip && quote && TEXTY.test(chip) ? `${chip} "${clip(quote, 32)}"` : chip;
 // A shape's outline as points in board units: a rect's corners, a path's points, a swath's band (its points' boxes).

@@ -25,6 +25,7 @@ try{
   server=createAppServer(config);await new Promise(r=>server.listen(0,'127.0.0.1',r));const url=`http://127.0.0.1:${server.address().port}`;
   const assets=path.join(config.boardsRoot,'assets');await mkdir(assets);
   await writeFile(path.join(assets,'form.html'),'<!doctype html><body style="margin:0;font:16px sans-serif;padding:24px"><form><label for="nm">Name</label><input id="nm" style="display:block;margin-top:6px;width:300px;height:34px;font:16px sans-serif"><label for="sz" style="display:block;margin:16px 0 6px">Size</label><input id="sz" style="display:block;width:300px;height:34px"></form></body>');
+  await writeFile(path.join(assets,'head.html'),'<!doctype html><body style="margin:0;font:16px sans-serif;padding:24px"><h1 style="font-size:40px;width:520px;margin:0">A page designed for 1000 x 720</h1><p>Some words below the heading.</p></body>');
   await writeFile(path.join(assets,'doc.md'),'# Short document\n\nOne heading and two paragraphs. This is the smallest useful Markdown document.\n\nA second paragraph with **bold**, *italic* and `inline code`.\n');
   await applyOperation(config,{type:'updateWorkspace',patch:{resourceRoots:{assets:{path:'../assets'}}}});
   const boardId=(await applyOperation(config,{type:'createBoard',title:'Board pointing'})).result.boardId;
@@ -34,6 +35,7 @@ try{
   const make=async(title,content,placement)=>(await applyOperation(config,{type:'createItem',boardId,item:{title,content},placement})).result;
   await make('A note',{kind:'note',text:'The first sentence of the note is here. A second sentence follows it, long enough to wrap onto more lines.'},{x:240,y:0,width:230,height:170});
   await make('A form',{kind:'html',resource:{rootId:'assets',path:'form.html'}},{x:500,y:0,width:300,height:240,presentation:{viewport:{width:420,height:340}}});
+  await make('A heading page',{kind:'html',resource:{rootId:'assets',path:'head.html'}},{x:820,y:0,width:300,height:220,presentation:{viewport:{width:600,height:440}}});
   await make('A document',{kind:'markdown',resource:{rootId:'assets',path:'doc.md'}},{x:240,y:270,width:420,height:220});
   browser=await chromium.launch({headless:true,args:['--mute-audio'],...(process.env.CHROMIUM_EXECUTABLE?{executablePath:process.env.CHROMIUM_EXECUTABLE}:{})});
   const context=await browser.newContext({viewport:{width:1000,height:610},deviceScaleFactor:2,reducedMotion:'reduce'}),page=await context.newPage(),errors=[];
@@ -86,11 +88,12 @@ try{
   });
   await check('a blank part of a card taken as drawn says "part of" on its chip and in the message',async()=>{
     await page.keyboard.type(' blank ');
-    const c=await cardEl('A note').boundingBox();
-    await drag([c.x+c.width*0.2,c.y+c.height*0.82],[c.x+c.width*0.8,c.y+c.height*0.95]);
-    assert.equal((await chips()).at(-1),'part of A note');
+    // (the form's page ends above the card's foot: blank)
+    const c=await cardEl('A form').boundingBox();
+    await drag([c.x+c.width*0.2,c.y+c.height*0.84],[c.x+c.width*0.8,c.y+c.height*0.95]);
+    assert.equal((await chips()).at(-1),'part of A form');
     const body=await mode(m=>{const {parts,marks}=m.message();return parts.map(p=>'mark' in p?`@${marks[p.mark-1].label}`:p.text).join('');});
-    assert.match(body,/@part of A note/);
+    assert.match(body,/@part of A form/);
   });
   await check('a <label> and its field are two references with two names',async()=>{
     await page.keyboard.type(' field ');
@@ -101,6 +104,32 @@ try{
     const [a,b]=(await chips()).slice(-2);
     assert.notEqual(a,b,`${a} / ${b}`);assert.match(b,/^label "Name"/);
   });
+  await check('two blocks in a stack: the tag before release says "2 items", as the chip does; a loop round the stack: the tag is the chip',async()=>{
+    await page.keyboard.type(' two ');
+    const one=await decoBox('b0'),two=await decoBox('b1');
+    const tag=await drag([one.x-5,one.y-4],[two.x+two.w+5,two.y+two.h+4],{hold:tagNow});
+    assert.equal((await chips()).at(-1),'2 items');assert.equal(tag,'2 items');
+    await page.keyboard.press('Alt+KeyL');await page.keyboard.type(' all ');
+    const st=await decoBox('stack'),cx=st.x+st.w/2,cy=st.y+st.h/2,pts=[];for(let i=0;i<=16;i++){const a=i/16*2*Math.PI;pts.push([cx+st.w*0.78*Math.cos(a),cy+st.h*0.78*Math.sin(a)]);}
+    await page.mouse.move(...pts[0]);await page.waitForTimeout(200);await page.mouse.down();for(const q of pts.slice(1))await page.mouse.move(...q);await page.waitForTimeout(120);
+    const tag2=await tagNow();await page.mouse.up();await page.waitForTimeout(350);
+    assert.equal(tag2,(await chips()).at(-1),`the tag ${tag2} is the chip`);
+    await page.keyboard.press('Alt+KeyM');
+  });
+  await check('a marquee round just the words of a block drawn as a box takes the block',async()=>{
+    await page.keyboard.type(' words ');
+    const r=await page.evaluate(()=>{const el=document.querySelector('#world .workspace-decoration[data-decoration="b2"]');const w=document.createTreeWalker(el,4);let n;while((n=w.nextNode()))if(n.nodeValue.includes('Block Three')){const g=document.createRange();g.selectNodeContents(n);const q=g.getBoundingClientRect();return {x:q.left,y:q.top,w:q.width,h:q.height};}return null;});
+    const tag=await drag([r.x-3,r.y-2],[r.x+r.w+3,r.y+r.h+2],{hold:tagNow});
+    assert.match((await chips()).at(-1),/Block Three/);assert.doesNotMatch((await chips()).at(-1),/^part of/);assert.equal(tag,(await chips()).at(-1));
+  });
+  await check('a word and a line of a heading in a live page carry their words, on the chip and for the agent',async()=>{
+    await page.keyboard.type(' num ');
+    const w=await inFrame('A heading page',doc=>{const t=doc.querySelector('h1').firstChild,r=doc.createRange(),i=t.nodeValue.indexOf('720');r.setStart(t,i);r.setEnd(t,i+3);return r.getBoundingClientRect();});
+    assert.ok(w,'the heading is in view');
+    await drag(...around(w,4));
+    assert.match((await chips()).at(-1),/^word "720"/);
+    const q=await mode(m=>[...m.marks.values()].at(-1).targets[0].text?.quote);assert.equal(q,'720');
+  });
   await check('a word in a document carries its word on the chip',async()=>{
     await page.keyboard.type(' word ');
     // the document sits low on the board: bring it up above the composer (the wheel pans)
@@ -109,6 +138,12 @@ try{
     assert.ok(bold,'the word is in view');
     await drag(...around(bold,4));
     assert.match((await chips()).at(-1),/^word "bold"/);
+  });
+  await check('the same word taken as drawn (⌘ held) still says its words',async()=>{
+    await page.keyboard.type(' raw ');
+    const bold=await inFrame('A document',doc=>doc.querySelector('strong').getBoundingClientRect());
+    await page.keyboard.down(process.platform==='darwin'?'Meta':'Control');await drag(...around(bold,4));await page.keyboard.up(process.platform==='darwin'?'Meta':'Control');
+    const c=(await chips()).at(-1);assert.match(c,/^part of .*"bold/,c);
   });
   assert.deepEqual(errors,[],'no page errors');
 }catch(e){results.push({name:'setup',pass:false,error:e.stack||e.message});}
