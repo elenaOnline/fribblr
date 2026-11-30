@@ -41,6 +41,10 @@ try {
   await make('Test chart', {kind: 'image', resource: {rootId: 'assets', path: 'chart.svg'}}, {x: 0, y: 360, width: 230, height: 170});
   await make('Wide picture', {kind: 'image', resource: {rootId: 'assets', path: 'photo.svg'}}, {x: 270, y: 360, width: 480, height: 270});
   await applyOperation(config, {type: 'createDecoration', boardId, decoration: {id: 'stk', type: 'region', shape: 'rectangle', x: 790, y: 380, width: 150, height: 110, color: '#f6e6a4', text: 'A sticky'}});
+  // A container holding two things side by side: stepping in from the container gives the run of its contents.
+  await applyOperation(config, {type: 'createDecoration', boardId, decoration: {id: 'in1', type: 'region', shape: 'rectangle', x: 1010, y: 80, width: 110, height: 90, color: '#f6e6a4', text: 'One'}});
+  await applyOperation(config, {type: 'createDecoration', boardId, decoration: {id: 'in2', type: 'region', shape: 'rectangle', x: 1140, y: 80, width: 110, height: 90, color: '#f6e6a4', text: 'Two'}});
+  await applyOperation(config, {type: 'createDecoration', boardId, decoration: {id: 'frm', type: 'region', x: 980, y: 0, width: 144, height: 64, color: '#dfe8ee', text: 'Frame', container: {layout: 'horizontal', children: ['in1', 'in2']}}});
   browser = await chromium.launch({headless: true, args: ['--mute-audio'], ...(process.env.CHROMIUM_EXECUTABLE ? {executablePath: process.env.CHROMIUM_EXECUTABLE} : {})});
   const context = await browser.newContext({viewport: {width: 1000, height: 820}, reducedMotion: 'reduce'}), page = await context.newPage(), errors = [];
   page.setDefaultTimeout(8000); page.on('pageerror', e => errors.push(e.message));
@@ -178,6 +182,25 @@ try {
     await page.mouse.click(s.x + s.width / 2, s.y + s.height - 8); await page.waitForTimeout(150);
     await page.keyboard.press('Alt+ArrowDown'); assert.match(await status(), /whole of "Sticky · A sticky": point inside it/);
     await page.keyboard.press('Alt+ArrowUp'); assert.match(await status(), /already the largest/);
+  });
+  await check('a container holding two things, taken with a marquee: ⌥↓ steps in to its contents as a run, ⌥↑ back to the container; no page error', async () => {
+    await page.keyboard.press('Alt+KeyM'); await page.keyboard.type(' and ');
+    const before = await mode(m => m.marks.size);
+    // the frame sits to the right of the opening view: pan to it with the wheel (which pans while pointing), and back after
+    await page.mouse.move(500, 300); await page.mouse.wheel(420, 0); await page.waitForTimeout(250);
+    const f = await page.locator('#world .workspace-decoration[data-decoration="frm"]').boundingBox();
+    const bar = await page.locator('.pointing-bar').boundingBox();
+    assert.ok(f.x > 8 && f.y > 60 && f.x + f.width < 992 && f.y + f.height + 8 < bar.y, `the frame is in view, clear of the composer: ${JSON.stringify(f)}`);
+    await page.mouse.move(f.x - 6, f.y - 6); await page.mouse.down(); await page.mouse.move(f.x + f.width + 6, f.y + f.height + 6, {steps: 8}); await page.mouse.up(); await page.waitForTimeout(300);
+    assert.equal(await mode(m => m.marks.size), before + 1, 'the marquee made one reference');
+    const label = () => mode(m => [...m.marks.values()].sort((p, q) => p.n - q.n).at(-1).label);
+    const whole = await label(); assert.match(whole, /Frame/, `the frame was taken: ${whole}`);
+    await page.keyboard.press('Alt+ArrowDown'); await page.waitForTimeout(150);
+    assert.match(await label(), /2 items/, `stepped in to the contents: ${await label()} (${await status()})`);
+    await page.keyboard.press('Alt+ArrowUp'); await page.waitForTimeout(150);
+    assert.equal(await label(), whole, 'stepped back out to the frame');
+    assert.deepEqual(errors, [], 'no page error from stepping');
+    await page.mouse.move(500, 300); await page.mouse.wheel(-420, 0); await page.waitForTimeout(250);
   });
   await check('a spot on the board: the status line says why it has no other level', async () => {
     await page.keyboard.type(' and ');

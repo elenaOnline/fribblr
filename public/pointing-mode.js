@@ -1105,7 +1105,14 @@ class PointingMode {
     }
     const tree = linkTree(nodes), node = byKey.get(one.candidate.key); if (!node) return null;
     const a = {kind: 'node', node, members: [node], box: node, fit: 1, level: node.level};
-    const make = x => x && !x.raw ? {source: 'object', shape: {kind: 'rect', x: x.node.x, y: x.node.y, w: x.node.w, h: x.node.h}, label: this.snapName(x.node.c), what: this.snapName(x.node.c), score: 1, targets: [{candidate: x.node.c, whole: true}]} : null;
+    // A rung is one thing, or a run of things side by side (a container's contents): named as the gesture names several.
+    const make = x => {
+      if (!x || x.raw) return null;
+      const ms = x.members?.length ? x.members : x.node ? [x.node] : [], b = x.box || x.node;
+      if (!ms.length || !b) return null;
+      const name = ms.length === 1 ? this.snapName(ms[0].c) : `${ms.length} items`;
+      return {source: 'object', shape: {kind: 'rect', x: b.x, y: b.y, w: b.w, h: b.h}, label: name, what: name, score: 1, targets: ms.map(m => ({candidate: m.c, whole: true}))};
+    };
     // A part taken as drawn: one step up is the whole thing.
     const taken = best ? a : one.whole ? a : {raw: true, best: a};
     return {a: taken, tree, g: geom.kind === 'point' ? {kind: 'point'} : geom, opts: {zoom: v.zoom, loop: geom.kind !== 'rect'}, root: null, make};
