@@ -113,8 +113,10 @@ function likeness(G, c, loop, m) {
   let best;
   if (c.rects && c.rects.length > 1) { const [i, U] = G.inRects(c.rects.map(r => grow(r, m))); best = i / (G.area + U - i); }
   else { const i = G.inRect(R); best = i / (G.area + area(R) - i); }
-  if (loop) {
-    const rx = R.w / Math.SQRT2, ry = R.h / Math.SQRT2, i = G.inEllipse(c.box.x + c.box.w / 2, c.box.y + c.box.h / 2, rx, ry);
+  if (loop) for (const k of [Math.SQRT2, 1.15]) {
+    // the ellipse through the grown box's corners, and the flatter one a hand draws round a long thing (it cuts the
+    // corners a little)
+    const rx = R.w / 2 * k, ry = R.h / 2 * k, i = G.inEllipse(c.box.x + c.box.w / 2, c.box.y + c.box.h / 2, rx, ry);
     best = Math.max(best, i / (G.area + Math.PI * rx * ry - i));
   }
   return best;
@@ -174,10 +176,11 @@ export function pick(tree, g, {zoom = 1, loop = g.kind !== 'rect', within = null
   cands.sort((a, b) => b.fit - a.fit);
   const best = cands[0];
   if (!best || best.fit < floor) return {raw: true, best: best || null, cands};
-  // A tie: one thing over a run, then of the things the gesture holds (each at least RECALL inside) the larger (a
-  // button over its label), then the one more wholly inside the gesture.
+  // A tie: of the things the gesture holds (each at least RECALL inside) the larger (a button over its label, two lines
+  // over one), else the one more wholly inside the gesture; one thing over a run of things that covers the same.
   const tied = cands.filter(c => best.fit - c.fit <= TIE), held = c => c.r >= RECALL;
-  tied.sort((a, b) => ((a.kind === 'node') === (b.kind === 'node') ? 0 : a.kind === 'node' ? -1 : 1) || (held(b) - held(a)) || (held(a) && held(b) ? area(b.box) - area(a.box) : b.r - a.r));
+  const alike = (a, b) => boxIou(a.box, b.box) > 0.85;
+  tied.sort((a, b) => (alike(a, b) && (a.kind === 'node') !== (b.kind === 'node') ? (a.kind === 'node' ? -1 : 1) : 0) || (held(b) - held(a)) || (held(a) && held(b) ? area(b.box) - area(a.box) : b.r - a.r));
   return {...tied[0], cands};
 }
 // A text node's line strips (a sentence's own, a paragraph's lines), or null for one line or a box.
@@ -186,6 +189,7 @@ function stripsOfNode(n) {
   if (n.level === 'block' && n.kids) { const ls = n.kids.filter(k => k.level === 'line'); if (ls.length > 1) return ls; }
   return null;
 }
+const boxIou = (a, b) => { const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)), iy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)), i = ix * iy; return i / Math.max(1e-9, area(a) + area(b) - i); };
 const recallOf = (ms, r) => { let a = 0, s = 0; for (const n of ms) { a += area(n); s += r.get(n) * area(n); } return a ? s / a : 0; };
 const inside = (n, within) => { for (let p = n.up; p; p = p.up) if (within.has(p)) return true; return false; };
 function wordsOf(n) { const out = []; const walk = x => { if (x.level === 'word') out.push(x); else for (const k of x.kids) if (k.level !== 'sentence') walk(k); }; walk(n); return out.sort((a, b) => a.order - b.order); }
