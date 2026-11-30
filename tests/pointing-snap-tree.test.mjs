@@ -212,6 +212,35 @@ test('words under one line are "N words", never "on 1 lines"', () => {
   assert.equal(describeTake({kind: 'range', members: ws, box: ws[0], level: 'range'}), '4 words');
 });
 
+test('display type is text, never boxes: a heavy one-line heading whose letters touch is a line of its words, and stepping smaller from it gives a whole word', () => {
+  // tests/fixtures/pointing/headings.html, rendered by make-headings.mjs: hero headings set heavy and tight, so each
+  // word's letters touch (one component, with its letters' counters inside it), over a soft gradient, a chip and text.
+  const pic = readPng(new URL('headings.png', dir)), truth = JSON.parse(readFileSync(new URL('headings.json', dir), 'utf8'));
+  const sz = analysisSize(pic.width, pic.height), sm = downsample(pic, sz.scale);
+  const got = analyse(sm.data, sm.width, sm.height, {scale: sz.scale});
+  const t = linkTree([{id: 'root', level: 'item', x: 0, y: 0, w: pic.width, h: pic.height, parent: null}, ...got.nodes.map(n => ({...n, parent: n.parent ?? 'root'}))]);
+  const inside = (n, b) => n.x >= b.x - 6 && n.y >= b.y - 6 && n.x + n.w <= b.x + b.w + 6 && n.y + n.h <= b.y + b.h + 6;
+  for (const [id, wid] of [['h1text', 'h1words'], ['h2text', 'h2words']]) {
+    const h = B(truth[id]);
+    assert.deepEqual(got.nodes.filter(n => n.level === 'box' && iou(n, h) > 0.02).map(n => [n.x, n.y, n.w, n.h]), [], `no box in or over the heading ${id}`);
+    const words = got.nodes.filter(n => n.level === 'word' && inside(n, h));
+    assert.equal(words.length, truth[wid].length, `${id}: one word per word (${words.map(w => [w.x, w.w]).join(' ')})`);
+    for (const z of [0.25, 0.4]) for (const [how, g] of [['loop', loop(h, z)], ['marquee', marquee(h, z)]]) {
+      const a = pick(t, g, {zoom: z});
+      assert.ok(!a.raw && iou(a.box, h) > 0.75, `${id} ${how} at ${z}: ${describeTake(a)}`);
+      assert.equal(describeTake(a), 'line of text', `${id} ${how} at ${z} is named as text`);
+      const rungs = ladder(t, g, a, {zoom: z}), i = rungs.indexOf(a), down = rungs[i - 1];
+      assert.ok(down, `${id} ${how} at ${z}: a smaller part below the heading`);
+      assert.match(describeTake(down), /^(word|\d+ words)$/, `${id} ${how} at ${z}: one step smaller is words, not ${describeTake(down)}`);
+      // (a word's box from the page holds its line's height; the found one its ink: compared along the line)
+      const along = w => (Math.min(down.box.x + down.box.w, w[0] + w[2]) - Math.max(down.box.x, w[0])) / (Math.max(down.box.x + down.box.w, w[0] + w[2]) - Math.min(down.box.x, w[0]));
+      assert.ok(truth[wid].some(w => along(w) > 0.9), `${id} ${how} at ${z}: a whole word ${[down.box.x, down.box.w]}`);
+    }
+  }
+  // the chips are still boxes (an outline round a label is a frame)
+  assert.ok(got.nodes.some(n => n.level === 'box' && iou(n, B(truth.chip)) > 0.8), 'the chip is a box');
+});
+
 test('one ladder for a click too: from the clicked paragraph each step smaller takes the line under the point, then its word, and never anything larger', () => {
   const pic = readPng(new URL('headings.png', dir)), truth = JSON.parse(readFileSync(new URL('headings.json', dir), 'utf8'));
   const sz = analysisSize(pic.width, pic.height), sm = downsample(pic, sz.scale);

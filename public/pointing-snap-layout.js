@@ -262,7 +262,7 @@ export function analyse(rgba, w, h, {scale = 1, debug = null} = {}) {
     }
     comps.push({x0, y0, x1, y1, area, strong, peak: peak / 100, w: x1 - x0 + 1, h: y1 - y0 + 1});
   }
-  const MAXH = 70, glyphs = [], blobs = [], frames = [], found = [...boxes, ...rects];
+  const glyphs = [], blobs = [], frames = [], found = [...boxes, ...rects];
   const frameOf = c => found.find(b => Math.abs(b.x - c.x0) <= 4 && Math.abs(b.y - c.y0) <= 4 && Math.abs(b.x + b.w - 1 - c.x1) <= 4 && Math.abs(b.y + b.h - 1 - c.y1) <= 4);
   // A component that is mostly empty inside and encloses other ink (two or more components wholly inside its box, as
   // the letters of a label are) is a frame drawn round them, not a letter: the outline of a button, a pill or a window
@@ -278,10 +278,23 @@ export function analyse(rgba, w, h, {scale = 1, debug = null} = {}) {
     }
     return false;
   };
+  // A frame is an outline: a line across its middle meets its ink only at its two sides (and maybe an inner edge or
+  // two). Display type whose letters touch is one component too, and its letters' counters (the holes of e, a, o) are
+  // components inside it, so it "encloses" others as a frame does; but a line across a word's middle crosses every
+  // stroke of every letter. So a component the size of a line of type is a frame only when it is thin across its
+  // middle, both ways (the run count of a scan line, as in table-border detection); a larger one is no letter anyway.
+  const MAXH = 70;
+  const thin = c => {
+    const id = comps.indexOf(c), med = a => [...a].sort((p, q) => p - q)[a.length >> 1] || 0, rows = [], cols = [];
+    for (let y = Math.round(c.y0 + 0.3 * c.h); y <= c.y0 + 0.7 * c.h; y++) { let k = 0, on = false; for (let x = c.x0; x <= c.x1; x++) { const v = clab[y * w + x] === id; if (v && !on) k++; on = v; } rows.push(k); }
+    for (let x = Math.round(c.x0 + 0.3 * c.w); x <= c.x0 + 0.7 * c.w; x++) { let k = 0, on = false; for (let y = c.y0; y <= c.y1; y++) { const v = clab[y * w + x] === id; if (v && !on) k++; on = v; } cols.push(k); }
+    return med(rows) <= 4 && med(cols) <= 4;
+  };
+  const typeSized = c => c.h <= MAXH && c.w <= 12 * Math.max(c.h, 8);
   for (const c of comps) {
     if (c.strong < 2) continue;
     const own = c.w >= 10 && c.h >= 10 ? frameOf(c) : null;
-    if (c.w >= 24 && c.h >= 14 && c.area / (c.w * c.h) < 0.45 && encloses(c)) {
+    if (c.w >= 24 && c.h >= 14 && c.area / (c.w * c.h) < 0.45 && encloses(c) && (!typeSized(c) || thin(c))) {
       // (the outline of a box found by its fill or its sides: that box, now known to be closed; else a box of its own)
       if (own) own.frame = true; else frames.push({kind: 'box', x: c.x0, y: c.y0, w: c.w, h: c.h, conf: 0.6, frame: true});
       continue;
@@ -294,6 +307,20 @@ export function analyse(rgba, w, h, {scale = 1, debug = null} = {}) {
     } else blobs.push(c);
   }
 
+  // A component wholly inside a larger glyph's box is part of that glyph (the counter of a heavy letter, a mark inside
+  // an icon), not a letter of its own: a heading's e and a would otherwise be words of a line of their own.
+  {
+    const byX = glyphs.map((g, k) => k).sort((a, b) => glyphs[a].x0 - glyphs[b].x0), inner = new Set();
+    for (let i = 0; i < byX.length; i++) {
+      const G = glyphs[byX[i]];
+      if (G.w * G.h < 200) continue;
+      for (let j = i + 1; j < byX.length; j++) {
+        const g = glyphs[byX[j]]; if (g.x0 > G.x1) break;
+        if (g !== G && g.x1 < G.x1 && g.y0 > G.y0 && g.y1 < G.y1 && g.w * g.h * 2 <= G.w * G.h) inner.add(g);
+      }
+    }
+    if (inner.size) { const kept = glyphs.filter(g => !inner.has(g)); glyphs.length = 0; glyphs.push(...kept); }
+  }
   // 8. Lines: glyphs side by side (vertical overlap ≥ 50 % of the smaller, similar heights, a gap under about a glyph).
   const par = Int32Array.from(glyphs.keys()), find = a => { while (par[a] !== a) a = par[a] = par[par[a]]; return a; };
   const grid = new Map(), CELL = 32;
@@ -322,6 +349,10 @@ export function analyse(rgba, w, h, {scale = 1, debug = null} = {}) {
     const gaps = []; let reach = gs[0].x1;
     for (let k = 1; k < gs.length; k++) { gaps.push(gs[k].x0 - reach - 1); reach = Math.max(reach, gs[k].x1); }
     let thr = Math.max(2, 0.3 * lh);
+    const widths = gs.map(g => g.x1 - g.x0 + 1).sort((a, b) => a - b);
+    // Letters that touch (heavy display type, small type with the mask's 1 px reach) make each component a whole word:
+    // then every gap of the line is a word space, even when it has only one ("Release notes").
+    if (gaps.length === 1 && widths[0] >= 1.3 * lh && gaps[0] >= 1) thr = Math.max(0.5, 0.5 * gaps[0]);
     if (gaps.length >= 2) {
       const sorted = [...gaps].sort((a, b) => a - b), pre = [0]; for (const v of sorted) pre.push(pre.at(-1) + v);
       let best = null, bestV = -1;
@@ -333,7 +364,7 @@ export function analyse(rgba, w, h, {scale = 1, debug = null} = {}) {
       // Letters that touch (small type, the mask's 1 px reach) make each component a whole word: then every gap of a
       // line is a word space, and they are all alike, so the two-means finds no split.
       else {
-        const widths = gs.map(g => g.x1 - g.x0 + 1).sort((a, b) => a - b), med = sorted[sorted.length >> 1];
+        const med = sorted[sorted.length >> 1];
         if (widths[widths.length >> 1] >= 1.3 * lh && med >= 1) thr = Math.max(0.5, 0.5 * med);
       }
     }
