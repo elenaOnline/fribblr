@@ -594,7 +594,37 @@ function drawImg(img) {
 }
 
 export function createPixelSnap({threshold = .6, onReady = null} = {}) {
-  const prepared = new Map(); // url -> Promise<{nw, nh}> (worker) or Promise<PixelPicture> (main thread)
+  // Round 4: a picture's structure (pointing-snap-layout.js: words, lines, paragraphs, boxes), found once per picture
+  // in the worker and kept here, so the mode matches gestures against it on the pointer's path with no wait. Only a
+  // photo (a picture with hardly any flat ground or text) is left to round 2's edge regions below.
+  const structures = new Map(); // url -> {job: Promise, value: {nw, nh, photo, nodes} | null}
+  const structure = (item, el) => {
+    const p = pictureOf(item, el); if (!p) return null;
+    let s = structures.get(p.url);
+    if (!s) {
+      s = {value: null};
+      s.job = (async () => {
+        const url = new URL(p.url, location.href).href;
+        let r;
+        if (getWorker()) {
+          try { r = await ask({type: 'structure', url}); }
+          catch {
+            // a picture the worker cannot decode (an SVG) is drawn here from the card's own <img> and handed over
+            const d = drawImg(p.img); if (!d) throw new Error('unreadable');
+            r = await ask({type: 'structure-of', data: d.data, w: d.w, h: d.h, nw: d.nw, nh: d.nh, scale: d.w / d.nw}, [d.data.buffer]);
+          }
+        } else {
+          const {analyse} = await import('./pointing-snap-layout.js');
+          const d = drawImg(p.img) || await decode(p.url); r = {nw: d.nw, nh: d.nh, ...analyse(d.data, d.w, d.h, {scale: d.w / d.nw})};
+        }
+        s.value = r; api.onReady?.(null, null); return r;
+      })();
+      s.job.catch(() => structures.delete(p.url));
+      structures.set(p.url, s);
+    }
+    return s;
+  };
+  const prepared = new Map(); // url -> Promise<{nw, nh}> (worker) or Promise<PixelPicture> (main thread): round 2, photos only
   const done = new Set();
   const prepare = (item, el) => {
     const p = pictureOf(item, el); if (!p) return null;
@@ -606,8 +636,6 @@ export function createPixelSnap({threshold = .6, onReady = null} = {}) {
           let r;
           try { r = await ask({type: 'prepare', url}); }
           catch {
-            // a picture the worker cannot decode (an SVG: createImageBitmap has no document there) is drawn here
-            // from the card's own <img>, once, and handed over
             const d = drawImg(p.img); if (!d) throw new Error('unreadable');
             r = await ask({type: 'adopt', url, ...d}, [d.data.buffer]);
           }
@@ -620,8 +648,7 @@ export function createPixelSnap({threshold = .6, onReady = null} = {}) {
     }
     return prepared.get(p.url);
   };
-  const proposeAsync = async ({kind, geometry, item, el} = {}) => {
-    kind = kind || geometry?.kind;
+  const photoAsync = async ({kind, geometry, item, el} = {}) => {
     const p = pictureOf(item, el); if (!p || !geometry) return null;
     try {
       const pic = await prepare(item, el); if (!pic) return null;
@@ -629,10 +656,16 @@ export function createPixelSnap({threshold = .6, onReady = null} = {}) {
       return await ask({type: 'propose', url: new URL(p.url, location.href).href, kind, geometry, threshold});
     } catch { return null; }
   };
+  const READY = Object.freeze({ready: true}); // the structure is here: the mode matches against it (no proposal of ours)
+  const proposeAsync = async (req = {}) => {
+    const kind = req.kind || req.geometry?.kind, s = structure(req.item, req.el); if (!s) return null;
+    let v = null; try { v = await s.job; } catch { return null; }
+    return v.photo ? photoAsync({...req, kind}) : READY;
+  };
   let last = null, inFlight = false, queued = null;
   const run = req => {
     inFlight = true;
-    proposeAsync(req).then(answer => {
+    photoAsync(req).then(answer => {
       last = {req, answer, url: pictureOf(req.item, req.el)?.url};
       inFlight = false;
       if (queued) { const q = queued; queued = null; run(q); }
@@ -641,18 +674,23 @@ export function createPixelSnap({threshold = .6, onReady = null} = {}) {
   };
   const api = {
     onReady,
-    prepare: (item, el) => (prepare(item, el) || Promise.resolve(null)).catch(() => null),
-    ready(item, el) { const p = pictureOf(item, el); return !!p && done.has(p.url); },
+    prepare: (item, el) => (structure(item, el)?.job || Promise.resolve(null)).catch(() => null),
+    ready(item, el) { const p = pictureOf(item, el); return !!p && !!structures.get(p.url)?.value; },
+    /** The picture's structure when it is ready: {nw, nh, photo, nodes} in pixels of the file, else null (and it is asked for). */
+    tree({item, el} = {}) { const s = structure(item, el); return s?.value && !s.value.photo ? s.value : null; },
     proposeAsync,
     propose(req = {}) {
       const kind = req.kind || req.geometry?.kind, p = pictureOf(req.item, req.el);
       if (!p || !req.geometry) return null;
+      const s = structure(req.item, req.el);
+      if (!s?.value) return null;
+      if (!s.value.photo) return READY;
       const r = {...req, kind};
       if (last && last.url === p.url && sameGesture(last.req, r)) return last.answer;
       if (inFlight) queued = r; else run(r);
       return null;
     },
-    forget(item, el) { const p = pictureOf(item, el); if (p) { prepared.delete(p.url); done.delete(p.url); if (last?.url === p.url) last = null; ask({type: 'forget', url: new URL(p.url, location.href).href}); } },
+    forget(item, el) { const p = pictureOf(item, el); if (p) { structures.delete(p.url); prepared.delete(p.url); done.delete(p.url); if (last?.url === p.url) last = null; ask({type: 'forget', url: new URL(p.url, location.href).href}); } },
   };
   return api;
 }
