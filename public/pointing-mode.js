@@ -976,9 +976,23 @@ class PointingMode {
     const g = geom.kind === 'swath' ? (field?.loops ? {kind: 'path', points: geom.points} : {kind: 'rect', ...boundsOf(geom.points)}) : geom;
     const one = pick(linkTree([{id: 'card', level: 'item', x: c.x, y: c.y, w: c.w, h: c.h, parent: null}]), g, {zoom, loop: g.kind !== 'rect'});
     const cardFit = one.raw ? one.best?.fit ?? 0 : one.fit, regionFit = sameArea(g, r.shape);
-    if (regionFit >= F_MIN && regionFit > cardFit) return r;
-    if (cardFit >= F_MIN) return {source: 'object', shape: {kind: 'rect', x: c.x, y: c.y, w: c.w, h: c.h}, label: this.snapName(c), what: 'whole item', score: 1, targets: [{candidate: c, whole: true}]};
+    const whole = {source: 'object', shape: {kind: 'rect', x: c.x, y: c.y, w: c.w, h: c.h}, label: this.snapName(c), what: 'whole item', score: 1, targets: [{candidate: c, whole: true}]};
+    // A region that is (nearly) the whole picture is the picture: the item itself (as a click's box nearly the size of
+    // the picture is), so a loop round the picture gives the card however it was drawn.
+    const pic = this.pictureBox(c), rb = r.shape.kind === 'rect' ? r.shape : boundsOf(outlinePointsOf(r.shape));
+    const most = pic && sameArea({kind: 'rect', ...pic}, r.shape) >= 0.85 && rb.w * rb.h >= 0.85 * pic.w * pic.h;
+    if (regionFit >= F_MIN && regionFit > cardFit) return most ? whole : r;
+    if (cardFit >= F_MIN) return whole;
     return null;
+  }
+  // The box a card's picture is drawn in (object-fit taken into account), in board units; null when it shows none.
+  pictureBox(c) {
+    const img = c?.el?.querySelector?.('.workspace-card-preview img'); if (!img?.naturalWidth) return null;
+    const r = img.getBoundingClientRect(), fit = getComputedStyle(img).objectFit || 'fill', nw = img.naturalWidth, nh = img.naturalHeight;
+    let w = r.width, h = r.height;
+    if (fit === 'contain' || fit === 'scale-down' || fit === 'cover') { const k0 = (fit === 'cover' ? Math.max : Math.min)(r.width / nw, r.height / nh), k = fit === 'scale-down' ? Math.min(1, k0) : k0; w = nw * k; h = nh * k; }
+    const v = this.view(), a = this.toBoard(r.left + (r.width - w) / 2, r.top + (r.height - h) / 2, v), b = this.toBoard(r.left + (r.width + w) / 2, r.top + (r.height + h) / 2, v);
+    return {x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y};
   }
   // The tree of the one card under a gesture (or of the opened item), in board units (the opened item's own units
   // inside it), with the card itself as its root: {tree, root, card, source}. Null when no source has one.
