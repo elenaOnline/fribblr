@@ -38,6 +38,7 @@ import {kindOf} from './kinds.js';
 import {pointAnchorAt} from './feedback-geometry.js';
 import {toast} from './toasts.js';
 import {Attachments} from './pointing-attach.js';
+import {Gallery, GALLERY_KEY_ICON} from './pointing-gallery.js';
 import {resourceURL} from './workspace.js';
 import {syncPointingChips} from './pointing-thread.js';
 import {ReaderPlace, placeKey, textRangeIn, toTop} from './pointing-reader.js';
@@ -128,6 +129,7 @@ class PointingMode {
     this.ensureStyle();
     this.buildBar(); this.buildSheet(); this.buildLayer(); this.addEntry();
     this.attachments = new Attachments(this); // each reference's pictures, made as it is made (pointing-attach.js)
+    this.gallery = new Gallery(this, this.bar.querySelector('.pointing-attach-key')); // and the key that shows them all (pointing-gallery.js)
     // The user's unsent draft for this board, kept for the session (leaving the page and coming back loses nothing).
     addEventListener('pagehide', () => this.saveDraft());
     this.restoreDraft();
@@ -181,6 +183,7 @@ class PointingMode {
         html: `<svg viewBox="0 0 20 20" aria-hidden="true">${t.icon}</svg>`}))})}
       <button type="button" class="tk-btn tk-icon pointing-selected" aria-label="Point at the selection" aria-keyshortcuts="Alt+R" data-tip="Point at the selection">${ICON.selected}</button>
       <div class="pointing-field-wrap" data-tip-zone><div class="pointing-field" contenteditable="true" data-live-safe role="textbox" aria-multiline="true" aria-label="Message to the agent" data-height="sunken" data-placeholder="${PLACEHOLDER}"></div></div>
+      <button type="button" class="tk-btn tk-icon pointing-attach-key" aria-label="Attachments: none" aria-keyshortcuts="Alt+A" aria-haspopup="dialog" aria-expanded="false" aria-controls="pointing-gallery-content" aria-disabled="true">${GALLERY_KEY_ICON}<span class="pointing-attach-count">0</span></button>
       <button type="button" class="tk-btn tk-primary pointing-send" data-height="raised" aria-keyshortcuts="Enter">Send</button>
       <button type="button" class="tk-btn tk-icon pointing-leave" data-height="raised" aria-label="Leave pointing" aria-keyshortcuts="Escape" data-tip="Leave pointing">${ICON.close}</button>
       <p class="pointing-status" role="status" hidden></p>`;
@@ -423,6 +426,7 @@ class PointingMode {
   // and its chips go with the user's; each place keeps the view it had when the user first pointed there, for leaving.
   goTo(info) {
     this.cancelGesture();
+    this.gallery?.close();
     const same = this.reader && info && this.reader.info.frame === info.frame;
     if (same) this.reader.refresh(info);
     else if (this.reader) { this.unlockReader(); this.reader.destroy(); this.reader = null; }
@@ -470,6 +474,7 @@ class PointingMode {
     if (!this.active) return;
     this.cancelGesture();
     this.picker?.close();
+    this.gallery.close(); this.pickMark(null);
     this.active = false;
     pointingGuard.handler = null;
     this.readerKey?.setAttribute('aria-pressed', 'false');
@@ -551,6 +556,8 @@ class PointingMode {
       if (tool) { e.preventDefault(); if (!e.repeat) this.setTool(tool.id); return true; }
       // ⌥[ ⌥]: the wand's band narrower, wider (the brush-size keys of image editors, with ⌥ since plain ones type).
       if (e.code === 'BracketLeft' || e.code === 'BracketRight') { e.preventDefault(); this.sizeWand(e.code === 'BracketRight' ? 1 : -1); return true; }
+      // ⌥A: the attachments gallery (pointing-gallery.js): open it, go into it, or back to the composer.
+      if (e.code === 'KeyA') { e.preventDefault(); if (!e.repeat) this.gallery.key(); return true; }
       // ⌥R: a reference to what is selected on the board (else the item that had focus), without a pointer.
       if (e.code === 'KeyR') { e.preventDefault(); if (!e.repeat) this.pointSelection(); return true; }
       // Zoom without leaving the composer: ⌥ with the board's + − 0, and ⌥1 fits the board.
@@ -564,6 +571,8 @@ class PointingMode {
       if (this.gesture) { e.preventDefault(); this.cancelGesture(); return true; }
       if (this.picker?.open) { e.preventDefault(); this.picker.close(); return true; }
       if (inPopup(e)) return false;
+      // The gallery open while focus is in the composer: Escape closes it first (one layer at a time).
+      if (this.gallery.isOpen && (inField || inBar)) { e.preventDefault(); this.gallery.close({focus: true}); return true; }
       if (!inField && !inBar && this.owned(e.target, '[role=dialog],dialog,.calm-side,.board-map,.feedback-panel,.project-navigator')) return false;
       e.preventDefault(); this.leave(); return true;
     }
@@ -1217,6 +1226,12 @@ class PointingMode {
     if (x1 > 0 && x0 < r.width && y1 > 0 && y0 < Math.min(r.height, bar.top - r.top)) return;
     this.board.hooks.revealPlacements?.([{id: 'pointing', x: b.x, y: b.y, width: Math.max(b.w, 40), height: Math.max(b.h, 40)}]);
   }
+  // The gallery lights one reference's mark (a heavier outline and number); null puts it back.
+  pickMark(id) {
+    if (this.picked === id) return;
+    this.picked = id;
+    if (this.active && !this.sent) this.renderMarks();
+  }
   chips() { return [...this.field.querySelectorAll('.pointing-chip[data-mark]')].filter(c => this.marks.has(c.dataset.mark)); }
   typed(e) {
     if (this.field.dataset.placeholder !== PLACEHOLDER) this.field.dataset.placeholder = PLACEHOLDER;
@@ -1273,7 +1288,8 @@ class PointingMode {
     const below = !board && this.reader ? (x, y) => this.reader.nearTop(x, y, 24) : () => false;
     for (const m of marks) {
       const g = board ? this.geometry(m, !sent, v) : this.drawnGeometry(m);
-      const cls = `pointing-shape${sent && sent.focus === m.n ? ' pointing-focus' : ''}${g.gone ? ' pointing-gone' : ''}${g.inside ? ' pointing-inside' : ''}`;
+      const lit = sent ? sent.focus === m.n : this.picked === m.id;
+      const cls = `pointing-shape${lit ? ' pointing-focus' : ''}${g.gone ? ' pointing-gone' : ''}${g.inside ? ' pointing-inside' : ''}`;
       if (!g.shapes.length && !g.dot && !g.badge) continue;
       if (g.glitter && g.shapes.length) { sparkle.push({m, g}); } else for (const s of g.shapes) {
         if (s.kind === 'path') svg += `<path class="${cls}" data-n="${m.n}" d="${ringsOf(s).map(l => `M${l.map(([x, y]) => `${x + o.x} ${y + o.y}`).join('L')}Z`).join('')}"/>`;
@@ -1285,7 +1301,7 @@ class PointingMode {
       if (g.badge) {
         const key = g.inside ? `in:${m.targets.find(t => t.kind === 'placement')?.id}` : `${Math.round(g.badge.x * v.zoom / 16)}|${Math.round(g.badge.y * v.zoom / 16)}`;
         const row = rows.get(key) || rows.set(key, {x: g.badge.x, y: g.badge.y, items: []}).get(key);
-        row.items.push({n: m.n, gone: g.gone, note: g.note, inside: g.inside});
+        row.items.push({n: m.n, gone: g.gone, note: g.note, inside: g.inside, lit});
       }
       if (!sent && board) { // the chip says so too
         const chip = this.field.querySelector(`[data-mark="${m.id}"]`), num = chip?.querySelector('.pointing-n');
@@ -1296,7 +1312,7 @@ class PointingMode {
     for (const row of rows.values()) {
       // "Inside" once, after the last number of its row.
       const shared = row.items.every(i => i.inside) ? 'Inside' : null;
-      const one = (i, last) => { const note = shared ? (last ? shared : '') : i.note; return `<span class="pointing-badge${i.gone ? ' pointing-gone' : ''}" data-n="${i.n}"><b>${i.n}</b>${note ? `<span class="pointing-note">${esc(note)}</span>` : ''}</span>`; };
+      const one = (i, last) => { const note = shared ? (last ? shared : '') : i.note; return `<span class="pointing-badge${i.gone ? ' pointing-gone' : ''}${i.lit ? ' pointing-focus' : ''}" data-n="${i.n}"><b>${i.n}</b>${note ? `<span class="pointing-note">${esc(note)}</span>` : ''}</span>`; };
       const at = `left:${row.x + o.x}px;top:${row.y + o.y}px`, flip = below(row.x, row.y) ? ' pointing-badge-below' : '';
       if (row.items.length === 1) badges += one(row.items[0], true).replace('class="pointing-badge', `style="${at}" class="pointing-badge${flip}`);
       else badges += `<span class="pointing-badge-row${flip}" style="${at}">${row.items.sort((a, b) => a.n - b.n).map((i, k, all) => one(i, k === all.length - 1)).join('')}</span>`;
