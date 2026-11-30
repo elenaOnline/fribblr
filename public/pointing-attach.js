@@ -166,7 +166,7 @@ export class Attachments {
       if (!crop) return null;
       const area = m.tool === 'wand' ? (ctx, toCtx, k) => mode.cropSwath(ctx, toCtx, k, {shape: s}) : null;
       const context = await contextPicture(pic, b, boundaryPainter(s, {red, area, spot: m.shape.kind === 'point' ? m.shape : null}));
-      return {crop: {...crop, from: `the opened picture's own file, cut in the browser: ${crop.from}`}, context};
+      return {crop: {...crop, from: `the opened image's own file, cut in the browser: ${crop.from}`}, context};
     }
     const t = m.targets[0], snap = mode.board.snapshot;
     const card = mode.world.querySelector(`.workspace-card[data-placement="${CSS.escape(t.id)}"]`);
