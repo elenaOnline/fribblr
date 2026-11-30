@@ -89,6 +89,9 @@ const ROUND = v => Math.round(v * 10) / 10;
 const BLOCKS = new Set(['p', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'td', 'th', 'pre', 'dd', 'dt', 'figcaption', 'div', 'article', 'section', 'ul', 'ol', 'table']);
 const FAINT = 0.5;               // a snapped wand mark's own sweep, at half under the snapped outline's tint and dotted line (quiet over words)
 const READ = 3000;               // ms a release waits at most for a picture still being read (its tag says so meanwhile)
+// A region grown from a photo's pixels is offered only when it is plainly a part (round 4): it
+// covers at most this share of the picture, and is more like the gesture than the item is by at least this much.
+const PART_MAX = 0.5, PART_MARGIN = 0.15;
 const clip = (text, n) => { text = String(text || '').replace(/\s+/g, ' ').trim(); return text.length > n ? text.slice(0, n - 1).trimEnd() + '…' : text; };
 const TYPING = /^(insert|delete|history)/;
 const FIELD = 'input,textarea,select,[contenteditable="true"],[contenteditable=""]';
@@ -961,28 +964,36 @@ class PointingMode {
     const object = objectSnap(hits, {tool, gestureArea, name: c => this.snapName(c)});
     const region = this.photoRegion(inner, hits, geom, field);
     if (region !== undefined) return region || bestProposal([object, ...inner.filter(p => p.source !== 'pixels')]);
+    // (a photo still being read, or a region that is not plainly a part: as above, the item or the drawn shape)
     return bestProposal([object, ...inner]);
   }
-  // A region found in a photo (round 2's edge regions) is one thing in it, and the card round it is the other: the
-  // gesture takes whichever is more like what was drawn, as on every tree (pointing-snap-tree.js): the card by the
-  // tree rule, the region by how much of the gesture and the region are the same place (a region's outline is ragged,
-  // so its own area counts, never its box). A loop round the whole picture takes the card, never a region round part
-  // of it. Returns the region's proposal, the whole card's, null (neither fits: the drawn shape, or the board's own
-  // snap), or undefined (no region).
+  // A region found in a photo (round 2's edge regions) is the least predictable thing a snap can give (a ragged outline
+  // grown from pixels), so it is offered only when it is plainly a part: it covers at most PART_MAX of the picture, and
+  // it is more like the gesture than the item is by PART_MARGIN (wide enough that a loop drawn 10 px larger or smaller
+  // never flips between the region and the item; tests/pointing-snap-browser.mjs sweeps it). Every other gesture round
+  // a picture takes the item, by its card's outline or its picture's, whichever the gesture is more like; when neither
+  // fits, the drawn shape stands. A region taken has a ladder: out to the item, in to exactly what was drawn.
+  // Returns the region's proposal, the whole card's, null (neither fits: the drawn shape, or the board's own snap), or
+  // undefined (no region).
   photoRegion(inner, hits, geom, field) {
     const r = inner.find(p => p.source === 'pixels');
     if (!r || hits.targets.length !== 1 || !geom || geom.kind === 'point') return undefined;
     const c = hits.targets[0].candidate, zoom = this.view().zoom;
     const g = geom.kind === 'swath' ? (field?.loops ? {kind: 'path', points: geom.points} : {kind: 'rect', ...boundsOf(geom.points)}) : geom;
-    const one = pick(linkTree([{id: 'card', level: 'item', x: c.x, y: c.y, w: c.w, h: c.h, parent: null}]), g, {zoom, loop: g.kind !== 'rect'});
-    const cardFit = one.raw ? one.best?.fit ?? 0 : one.fit, regionFit = sameArea(g, r.shape);
+    const opts = {zoom, loop: g.kind !== 'rect'}, pic = this.pictureBox(c);
+    const fitOf = b => { const x = pick(linkTree([{id: 'n', level: 'item', x: b.x, y: b.y, w: b.w, h: b.h, parent: null}]), g, opts); return x.raw ? x.best?.fit ?? 0 : x.fit; };
+    const itemFit = Math.max(fitOf(c), pic ? fitOf(pic) : 0), regionFit = sameArea(g, r.shape);
     const whole = {source: 'object', shape: {kind: 'rect', x: c.x, y: c.y, w: c.w, h: c.h}, label: this.snapName(c), what: 'whole item', score: 1, targets: [{candidate: c, whole: true}]};
-    // A region that is (nearly) the whole picture is the picture: the item itself (as a click's box nearly the size of
-    // the picture is), so a loop round the picture gives the card however it was drawn.
-    const pic = this.pictureBox(c), rb = r.shape.kind === 'rect' ? r.shape : boundsOf(outlinePointsOf(r.shape));
-    const most = pic && sameArea({kind: 'rect', ...pic}, r.shape) >= 0.85 && rb.w * rb.h >= 0.85 * pic.w * pic.h;
-    if (regionFit >= F_MIN && regionFit > cardFit) return most ? whole : r;
-    if (cardFit >= F_MIN) return whole;
+    // (its share of the picture: the part of the picture's box it covers, by its own ragged area)
+    const share = pic ? sameArea({kind: 'rect', ...pic}, r.shape) : 1;
+    if (share <= PART_MAX && regionFit >= F_MIN && regionFit >= itemFit + PART_MARGIN) {
+      const rb = r.shape.kind === 'rect' ? r.shape : boundsOf(outlinePointsOf(r.shape));
+      const tree = linkTree([{id: '@item', level: 'item', x: c.x, y: c.y, w: c.w, h: c.h, parent: null}, {id: '@region', level: 'region', ...rb, parent: '@item'}]);
+      const [root, node] = tree.nodes, a = {kind: 'node', node, members: [node], box: node, fit: regionFit, level: 'region'};
+      this.lastPick = {a, tree, g, opts, root, drawn: 'below', make: x => x?.node === root ? whole : x?.node === node ? r : null};
+      return r;
+    }
+    if (itemFit >= F_MIN) return whole;
     return null;
   }
   // The box a card's picture is drawn in (object-fit taken into account), in board units; null when it shows none.
@@ -1124,7 +1135,8 @@ class PointingMode {
     for (let i = at - 1, last = size(rs[at] || {box: {w: 0, h: 0}}); i >= 0; i--) if (size(rs[i]) < last) { down.unshift(rs[i]); last = size(rs[i]); }
     let list = [...down, ...up];
     if (a?.raw) list = [null, ...list.filter(r => size(r) > d)];
-    else if (!click && (!list.length || d < size(list[0]))) list = [null, ...list];
+    // (a region grown from a photo's pixels is that drawn shape tidied to the picture's edges: one step in is the shape)
+    else if (c.drawn === 'below' || (!click && (!list.length || d < size(list[0])))) list = [null, ...list];
     L.list = list;
     L.i = Math.max(0, list.indexOf(a && !a.raw ? a : null));
     return L;
