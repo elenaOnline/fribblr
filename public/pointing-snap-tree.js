@@ -16,7 +16,8 @@
 // given share of the card any more (round 2's 80 % / 60 % rule is gone): the card is just the parent of what is in it.
 //
 // A node: {id, level, x, y, w, h, parent (id or null)} in the gesture's units, plus whatever the source keeps on it
-// (`el`, `label`). Levels, small to large: word, line, sentence, block, control, box, row, picture, element, item.
+// (`el`, `label`). Levels, small to large: word, line, sentence, block, control, box, row, picture, element, section
+// (a document's heading and what follows it), item.
 // `pick` answers {kind: 'node' | 'union' | 'range', node?, members, box, rects, fit, level} or {raw: true, best}.
 
 export const F_MIN = 0.5;        // below this best match, the drawn shape stands
@@ -232,7 +233,7 @@ export function pickPoint(tree, p, {zoom = 1, root = null} = {}) {
 // So is a box whose text is one row (a field with its label and its placeholder, a button with an icon): a control.
 function boxOfText(n) {
   const up = n.up;
-  if (!TEXT.has(n.level) || !up || TEXT.has(up.level) || up.level === 'item') return n;
+  if (!TEXT.has(n.level) || !up || TEXT.has(up.level) || up.level === 'item' || up.level === 'section') return n;
   if (up.kids.length === 1 && area(up) <= 4 * area(n)) return up;
   const oneRow = up.kids.every(k => k.y < n.y + n.h && k.y + k.h > n.y && k.h <= 1.6 * n.h && (!TEXT.has(k.level) || linesIn(k) <= 1));
   return oneRow && linesIn(n) <= 1 && up.h <= 4 * n.h ? up : n;
@@ -328,7 +329,7 @@ export function ladder(tree, g, answer, {zoom = 1, loop = g.kind !== 'rect', max
     // (one thing per level: the one the point is in, else the nearest within the slop, so a click between two words
     // takes the word it is nearer)
     const dist = n => Math.hypot(Math.max(0, n.x - g.x, g.x - n.x - n.w), Math.max(0, n.y - g.y, g.y - n.y - n.h));
-    const byLevel = new Map(), walk = n => { for (const k of n.kids || []) { if (at(k) && area(k) > 0) { const o = byLevel.get(k.level); if (!o || dist(k) < dist(o) || (dist(k) === dist(o) && area(k) < area(o))) byLevel.set(k.level, k); } walk(k); } };
+    const byLevel = new Map(), walk = n => { for (const k of n.kids || []) { if (at(k) && area(k) > 0 && k.level !== 'sentence') { const o = byLevel.get(k.level); if (!o || dist(k) < dist(o) || (dist(k) === dist(o) && area(k) < area(o))) byLevel.set(k.level, k); } walk(k); } };
     for (const m of answer.members) walk(m);
     const under = [...byLevel.values()].sort((p, q) => area(q) - area(p));
     let last = area(answer.box);
@@ -360,7 +361,7 @@ function commonUp(ns) {
 // ---------------------------------------------------------------- words for what was taken
 
 const NOUN = {word: ['word', 'words'], line: ['line of text', 'lines of text'], sentence: ['sentence', 'sentences'], block: ['paragraph', 'paragraphs'],
-  box: ['box', 'boxes'], row: ['row', 'rows'], picture: ['image', 'images'], control: ['control', 'controls'], element: ['element', 'elements'], item: ['whole item', 'whole items']};
+  box: ['box', 'boxes'], row: ['row', 'rows'], picture: ['image', 'images'], control: ['control', 'controls'], element: ['element', 'elements'], section: ['section', 'sections'], item: ['whole item', 'whole items']};
 /** What a pick took, in plain words: "paragraph", "3 lines of text", "words on 2 lines", "box", "4 boxes". */
 // The name says what the outline is: a paragraph of one line is a line of text, a line of one word is a word, and
 // several one-line blocks side by side are a line of text (a price and its note) or short texts in a row (a nav).

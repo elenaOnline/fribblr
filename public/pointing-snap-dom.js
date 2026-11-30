@@ -209,7 +209,52 @@ function treeNear({doc, win}, b) {
     idOf.set(el, id);
     if (TEXTY.has(k) && meets(box, near)) textNodes(el, id, nodes, doc, win, s);
   }
+  sectionsOf(order, nodes, idOf, boxes, near, meets, sid, doc, win);
   return {nodes};
+}
+// A document's sections, as its outline makes them: a heading and the elements after it up to the next heading of its
+// rank or higher, among one parent's children (a Markdown page's column). Each is a node (level 'section', named by its
+// heading) between that parent and the things in it, so a paragraph steps out to its section before the whole page.
+// Only sections near the gesture, and only with something besides their heading.
+function sectionsOf(order, nodes, idOf, boxes, near, meets, sid, doc, win) {
+  const rank = el => { const m = /^H([1-6])$/.exec(el.tagName || ''); return m ? +m[1] : el.getAttribute?.('role') === 'heading' ? (+el.getAttribute('aria-level') || 2) : 0; };
+  // (the parents of what is near whose children include a heading: a heading far above still opens the section)
+  const holders = new Set();
+  for (const el of order) { const p = el.parentElement; if (p && !holders.has(p) && [...p.children].some(rank)) holders.add(p); }
+  if (!holders.size) return;
+  const byEl = new Map(nodes.filter(n => n.el).map(n => [n.el, n]));
+  for (const holder of holders) {
+    const kids = [...holder.children], secs = [];
+    for (let i = 0; i < kids.length; i++) {
+      const r = rank(kids[i]); if (!r) continue;
+      let j = i + 1; while (j < kids.length && !(rank(kids[j]) && rank(kids[j]) <= r)) j++;
+      const members = kids.slice(i, j).filter(e => boxes.has(e));
+      if (members.length < 2 || members[0] !== kids[i]) continue;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const e of members) { const b = boxes.get(e); x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h); }
+      const box = {x: x0, y: y0, w: x1 - x0, h: y1 - y0};
+      if (!meets(box, near)) continue;
+      secs.push({from: i, to: j, rank: r, box, heading: kids[i], id: `sec:${sid(kids[i])}`});
+    }
+    if (!secs.length) continue;
+    // the innermost section holding child index k (the one of highest rank number that spans it)
+    const inner = (k, not = null) => secs.filter(q => q !== not && q.from <= k && k < q.to).sort((p, q) => (p.to - p.from) - (q.to - q.from))[0] || null;
+    let up = null; for (let p = holder; p; p = p.parentElement) if (idOf.has(p)) { up = idOf.get(p); break; }
+    for (const q of secs) {
+      const o = secs.filter(z => z !== q && z.from <= q.from && q.to <= z.to && (z.to - z.from) > (q.to - q.from)).sort((p, z) => (p.to - p.from) - (z.to - z.from))[0];
+      const title = collapse(q.heading.textContent || '').slice(0, 80);
+      nodes.push({id: q.id, level: 'section', ...q.box, parent: o ? o.id : up, title});
+    }
+    // the things in each section hang from it (those whose nearest named ancestor is not inside the section's element)
+    for (const n of nodes) {
+      if (!n.el || n.level === 'section') continue;
+      let m = n.el; while (m && m.parentElement !== holder) m = m.parentElement;
+      if (!m) continue;
+      const pe = nodes.find(x => x.id === n.parent)?.el;
+      if (pe && pe !== holder && m.contains(pe)) continue;
+      const q = inner(kids.indexOf(m)); if (q) n.parent = q.id;
+    }
+  }
 }
 // The lines, words and sentences of a block of text, in document coordinates (cached with the page's index).
 function textNodes(block, bid, out, doc, win, s) {
