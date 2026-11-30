@@ -162,7 +162,7 @@ export class Attachments {
       const pic = await loadPicture(m.picture); if (!pic) return null;
       const s = m.snap?.shape || m.shape, b = boundsOf(s, pic);
       const vector = /\.svgz?(?:$|[?#])/i.test(m.picture);
-      const crop = await cleanPicture(pic, b, {vector, screenSide: Math.max(b.w, b.h) * 2});
+      const crop = await cleanPicture(pic, b, {vector, screenSide: Math.max(b.w, b.h) * 2, keep: keptParts(m.snap && s)});
       if (!crop) return null;
       const area = m.tool === 'wand' ? (ctx, toCtx, k) => mode.cropSwath(ctx, toCtx, k, {shape: s}) : null;
       const context = await contextPicture(pic, b, boundaryPainter(s, {red, area, spot: m.shape.kind === 'point' ? m.shape : null}));
@@ -182,14 +182,14 @@ export class Attachments {
     const v = frame.visible, x0 = Math.max(ax, v.x), y0 = Math.max(ay, v.y), x1 = Math.min(bx, v.x + v.w), y1 = Math.min(by, v.y + v.h);
     if (x1 - x0 < 1 || y1 - y0 < 1) return null;
     const part = {x: x0, y: y0, w: x1 - x0, h: y1 - y0};
-    const crop = await cleanPicture(pic, part, {vector: frame.vector, screenSide: Math.max(r.w * box.width, r.h * box.height) * (devicePixelRatio || 1)});
+    // The mark's outline in the file's pixels: board -> screen (the board's view now) -> file.
+    const view = mode.view(), toScreen = (x, y) => [view.left + (x + view.ox) * view.zoom, view.top + (y + view.oy) * view.zoom];
+    const toFile = (x, y) => frame.toFile(...toScreen(x, y)), k = view.zoom / frame.screenScale;
+    const s = t.whole ? null : mapShape(m.snap?.shape || m.shape, toFile, k);
+    const crop = await cleanPicture(pic, part, {vector: frame.vector, screenSide: Math.max(r.w * box.width, r.h * box.height) * (devicePixelRatio || 1), keep: keptParts(m.snap && s)});
     if (!crop) return null;
     let context = null;
     if (!t.whole) {
-      // The mark's outline in the file's pixels: board -> screen (the board's view now) -> file.
-      const view = mode.view(), toScreen = (x, y) => [view.left + (x + view.ox) * view.zoom, view.top + (y + view.oy) * view.zoom];
-      const toFile = (x, y) => frame.toFile(...toScreen(x, y)), k = view.zoom / frame.screenScale;
-      const s = mapShape(m.snap?.shape || m.shape, toFile, k);
       const area = m.tool === 'wand' ? (ctx, toCtx, kk) => mode.cropSwath(ctx, toCtx, kk, {shape: s}) : null;
       context = await contextPicture(pic, part, boundaryPainter(s, {red, area}));
     }
@@ -299,6 +299,12 @@ function keyOf(m) {
 // A mark as the server's validator takes it (lib/feedback.mjs, the same fields a send carries).
 export function wireMark(m, n) {
   return {n, tool: m.tool, ...(m.via ? {via: m.via} : {}), at: m.at, end: m.end, boardId: m.boardId, ...(m.place ? {place: m.place} : {}), shape: m.shape, ...(m.snap ? {snap: m.snap} : {}), targets: m.targets, crop: null};
+}
+// The parts a snapped outline of several rings names (the lines of a sentence over two lines, each line's own strip):
+// the picture keeps only those and the rest of the rectangle round them is transparent. Null for one outline.
+function keptParts(s) {
+  if (!s || s.kind !== 'path' || !(s.rings?.length > 1)) return null;
+  return s.rings.map(r => { const xs = r.map(p => p[0]), ys = r.map(p => p[1]); return {x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys)}; });
 }
 // A shape's box in a picture's pixels; a point names the whole picture.
 function boundsOf(s, pic) {

@@ -76,7 +76,7 @@ const rounded = r => ({x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w
 // only past `PICTURE.maxSide`, enlarged with hard edges when tiny, a vector drawn at twice its size on screen
 // (`screenSide`, device px of its long side as the reviewer saw it). Returns {blob, type, width, height, from, pixels}:
 // `pixels` the part, in the file's pixels, and the file's size.
-export async function cleanPicture(pic, rect, {vector = false, screenSide = 0} = {}) {
+export async function cleanPicture(pic, rect, {vector = false, screenSide = 0, keep = null} = {}) {
   const nw = pic.naturalWidth, nh = pic.naturalHeight;
   const x0 = Math.max(0, Math.floor(rect.x)), y0 = Math.max(0, Math.floor(rect.y));
   const x1 = Math.min(nw, Math.ceil(rect.x + rect.w)), y1 = Math.min(nh, Math.ceil(rect.y + rect.h));
@@ -90,12 +90,20 @@ export async function cleanPicture(pic, rect, {vector = false, screenSide = 0} =
   const g = canvas.getContext('2d');
   if (!vector && k > 1) g.imageSmoothingEnabled = false;
   try { g.drawImage(pic, x0, y0, sw, sh, 0, 0, canvas.width, canvas.height); } catch { return null; }
+  // `keep`: the parts (file px) an outline of several rings names; everything else is made transparent, so the picture
+  // holds what was pointed at and not the neighbours its rectangle cuts through.
+  if (keep?.length) {
+    const kx = canvas.width / sw, ky = canvas.height / sh, pad = 2;
+    g.globalCompositeOperation = 'destination-in'; g.beginPath();
+    for (const r of keep) g.rect((r.x - x0 - pad) * kx, (r.y - y0 - pad) * ky, (r.w + 2 * pad) * kx, (r.h + 2 * pad) * ky);
+    g.fill(); g.globalCompositeOperation = 'source-over';
+  }
   let out; try { out = await encode(canvas, PICTURE.maxBytes); } catch { return null; } // a cross-origin picture taints the canvas
   if (!out) return null;
   const how = out.width === sw && out.height === sh ? 'at its own resolution'
     : vector ? `drawn at ${(out.width / sw).toFixed(1)}× (a vector picture)` : out.width > sw ? `enlarged ${(out.width / sw).toFixed(1)}× with hard edges (a small part)` : `scaled down to ${out.width}×${out.height} (its long side is capped at ${PICTURE.maxSide} px)`;
   return {...out, pixels: {x: x0, y: y0, w: sw, h: sh, width: nw, height: nh},
-    from: `pixels x ${x0}–${x1}, y ${y0}–${y1} of the ${nw}×${nh} px image file, ${how}${out.type === 'image/jpeg' ? ', JPEG (as PNG it was over 2 MB)' : ''}; nothing drawn on it`};
+    from: `pixels x ${x0}–${x1}, y ${y0}–${y1} of the ${nw}×${nh} px image file, ${how}${out.type === 'image/jpeg' ? ', JPEG (as PNG it was over 2 MB)' : ''}; nothing drawn on it${keep?.length ? `; only the ${keep.length} outlined parts are kept, the rest of that rectangle is transparent` : ''}`};
 }
 
 // The picture around a part: the whole picture, or for a very tall one (a full-page screenshot) a window round the part

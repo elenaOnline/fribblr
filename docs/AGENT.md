@@ -311,8 +311,10 @@ can open, the picture first, then where it sits, and a pointer:
 - **Picture** (`crop`): exactly what was pointed at, with nothing drawn on it. For a part of an image item (a
   screenshot, a photo) it is the image file's own pixels, cut at the file's resolution (scaled down only past 2000 px
   on the long side; a tiny part is enlarged with hard edges to 256 px), and `crop.pixels` gives the part in the
-  file's pixels and the file's size. For anything else it is a render of the board as saved, clipped to the area named
-  (the snapped outline, the drawn shape, or for a click the whole thing clicked).
+  file's pixels and the file's size. When the snap outlines several separate parts (a sentence over two lines is one
+  strip per line), the picture is the rectangle round them with everything outside those strips transparent, so the
+  neighbouring words that rectangle cuts through are not in it. For anything else it is a render of the board as
+  saved, clipped to the area named (the snapped outline, the drawn shape, or for a click the whole thing clicked).
 - **Where it sits** (`context`, when there is one): the same thing in its surroundings with its boundary drawn in the
   board's red. For a part of an image: the whole picture scaled down to 1024 px, or for a very tall one (a full-page
   screenshot) a window round the part. For anything else: the board render around the gesture (a margin of a quarter
