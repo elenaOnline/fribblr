@@ -1306,7 +1306,16 @@ class PointingMode {
     const at = this.insertAt && this.field.contains(this.insertAt.startContainer) ? this.insertAt : null;
     const resume = at ? this.caretNow() : null;
     this.focusField();
-    if (at) { const s0 = getSelection(); s0.removeAllRanges(); s0.addRange(at.cloneRange()); }
+    if (at) {
+      // Typing carried on at that caret while the chip waited, so it may now sit inside a word ("th|is"): a chip never
+      // splits a word, it goes after it.
+      const r0 = at.cloneRange(), node = r0.startContainer;
+      if (node.nodeType === 3) {
+        const text = node.nodeValue, i = r0.startOffset;
+        if (i > 0 && i < text.length && /\S/.test(text[i - 1]) && /\S/.test(text[i])) { const m = /\s/.exec(text.slice(i)); r0.setStart(node, m ? i + m.index : text.length); r0.collapse(true); }
+      }
+      const s0 = getSelection(); s0.removeAllRanges(); s0.addRange(r0);
+    }
     const s = getSelection(), r = s.rangeCount ? s.getRangeAt(0) : null;
     let before = '';
     if (r) { const pre = document.createRange(); pre.selectNodeContents(this.field); pre.setEnd(r.startContainer, r.startOffset); before = pre.toString().slice(-1); }
@@ -1852,7 +1861,8 @@ class PointingMode {
     if (!marks.length && !parts.some(p => p.text?.trim())) { this.focusField(); return null; }
     const board = this.board, snap = board.snapshot, boardId = snap.id;
     // A mark made inside an item says which (the sent card is read later, out of the item).
-    const label = m => `${m.n} ${clip(m.where && !m.targets[0]?.whole ? `${m.label} in ${m.where}` : m.label, 60)}`;
+    // A part of a picture already names its picture in its chip ("box · releases"): no second "in releases".
+    const label = m => `${m.n} ${clip(m.where && !m.targets[0]?.whole && m.snap?.source !== 'pixels' ? `${m.label} in ${m.where}` : m.label, 60)}`;
     const body = parts.map(p => 'mark' in p ? `@${label(marks[p.mark - 1])}` : p.text).join('').replace(/[ \t]{2,}/g, ' ').trim() || marks.map(m => `@${label(m)}`).join(' ');
     // Too long to send: said now, and the message stays where it is.
     if (body.length > MAX_TEXT) {

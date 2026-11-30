@@ -90,7 +90,9 @@ export class Gallery {
         const to = ev?.relatedTarget;
         if (!to || this.mode.bar.contains(to)) { e.preventDefault(); return; }
       }
-      if ((why === 'outside-press' || why === 'focus-out') && ev?.target instanceof Node && this.mode.bar.contains(ev.target)) { e.preventDefault(); return; }
+      // The composer and the step keys beside the newest number (a reference one level larger or smaller, whose new
+      // pictures then arrive in the grid) are part of pointing, not leaving it.
+      if ((why === 'outside-press' || why === 'focus-out') && ev?.target instanceof Node && (this.mode.bar.contains(ev.target) || this.mode.stepper?.contains(ev.target))) { e.preventDefault(); return; }
       this.closed();
     });
     root.addEventListener('openchangecomplete', e => {
