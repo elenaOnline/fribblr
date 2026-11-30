@@ -111,7 +111,8 @@ export function gestureMask(g, cells = 160) {
 function likeness(G, c, loop, m) {
   const R = grow(c.box, m);
   let best;
-  if (c.rects && c.rects.length > 1) { const [i, U] = G.inRects(c.rects.map(r => grow(r, m))); best = i / (G.area + U - i); }
+  // a loop can follow text's lines; a box cannot (round a sentence that starts mid-line it is the lines' box)
+  if (loop && c.rects && c.rects.length > 1) { const [i, U] = G.inRects(c.rects.map(r => grow(r, m))); best = i / (G.area + U - i); }
   else { const i = G.inRect(R); best = i / (G.area + area(R) - i); }
   if (loop) for (const k of [Math.SQRT2, 1.15]) {
     // the ellipse through the grown box's corners, and the flatter one a hand draws round a long thing (it cuts the
