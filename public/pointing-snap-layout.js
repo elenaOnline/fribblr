@@ -262,10 +262,26 @@ export function analyse(rgba, w, h, {scale = 1, debug = null} = {}) {
     }
     comps.push({x0, y0, x1, y1, area, strong, peak: peak / 100, w: x1 - x0 + 1, h: y1 - y0 + 1});
   }
-  const MAXH = 70, glyphs = [], blobs = [], found = [...boxes, ...rects];
+  const MAXH = 70, glyphs = [], blobs = [], frames = [], found = [...boxes, ...rects];
   const frameOf = c => found.some(b => Math.abs(b.x - c.x0) <= 4 && Math.abs(b.y - c.y0) <= 4 && Math.abs(b.x + b.w - 1 - c.x1) <= 4 && Math.abs(b.y + b.h - 1 - c.y1) <= 4);
+  // A component that is mostly empty inside and encloses other ink (two or more components wholly inside its box, as
+  // the letters of a label are) is a frame drawn round them, not a letter: the outline of a button, a pill or a window
+  // whose fill is a gradient or a shadow, so the flood fill of step 4 and the straight sides of step 5 miss it. It is a
+  // box (a connected component holding others is a frame: the rule of table and form detection).
+  const sortedX = comps.map((c, k) => k).sort((a, b) => comps[a].x0 - comps[b].x0);
+  const encloses = c => {
+    let k = 0, lo = 0, hi = sortedX.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (comps[sortedX[mid]].x0 <= c.x0) lo = mid + 1; else hi = mid; }
+    for (let i = lo; i < sortedX.length; i++) {
+      const o = comps[sortedX[i]]; if (o.x0 >= c.x1) break;
+      if (o !== c && o.strong >= 2 && o.x1 < c.x1 && o.y0 > c.y0 && o.y1 < c.y1 && o.w * o.h < 0.5 * c.w * c.h && ++k >= 2) return true;
+    }
+    return false;
+  };
   for (const c of comps) {
     if (c.strong < 2) continue;
+    // (A box's own outline, found by its fill or its sides too, is that box: kept as the outline, which is closed.)
+    if (c.w >= 24 && c.h >= 14 && c.area / (c.w * c.h) < 0.45 && encloses(c)) { frames.push({kind: 'box', x: c.x0, y: c.y0, w: c.w, h: c.h, conf: 0.6, frame: true}); continue; }
     if (c.w >= 10 && c.h >= 10 && frameOf(c)) continue; // a box's own outline (a bordered button), not a glyph
     if ((c.w > 40 && c.h <= 3) || (c.h > 40 && c.w <= 3)) continue; // a thin line
     if (c.h <= MAXH && c.w <= 12 * Math.max(c.h, 8)) {
@@ -368,15 +384,15 @@ export function analyse(rgba, w, h, {scale = 1, debug = null} = {}) {
   //     background lattice; boxes that cross cannot both be real (keep the one with more straight perimeter).
   const iou = (a, b) => { const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)), iy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)), I = ix * iy; return I / (a.w * a.h + b.w * b.h - I); };
   const boxList = [];
-  for (const b of [...rects, ...boxes, ...bands, ...pics]) {
+  for (const b of [...rects, ...boxes, ...frames, ...bands, ...pics]) {
     if (b.w < 12 || b.h < 8) continue;
-    if (b.kind === 'box') {
+    if (b.kind === 'box' && !b.frame) {
       const o = ringFlat(b.x, b.y, b.x + b.w, b.y + b.h, 3), i = ringFlat(b.x + 4, b.y + 4, b.x + b.w - 4, b.y + b.h - 4, 3), g = Math.max(o, i);
       if (g < 0.5) continue;
       b.conf = b.conf * Math.min(1, g / 0.8);
     }
     const dup = boxList.find(o => iou(o, b) > 0.88);
-    if (dup) { dup.conf = Math.max(dup.conf, b.conf); continue; }
+    if (dup) { if (b.frame && !dup.frame) Object.assign(dup, {kind: 'box', x: b.x, y: b.y, w: b.w, h: b.h, frame: true}); dup.conf = Math.max(dup.conf, b.conf); continue; }
     boxList.push(b);
   }
   const inkIn = b => glyphs.some(g => g.x0 >= b.x && g.y0 >= b.y && g.x1 <= b.x + b.w && g.y1 <= b.y + b.h);
@@ -390,8 +406,10 @@ export function analyse(rgba, w, h, {scale = 1, debug = null} = {}) {
     return !inA && !inB;
   };
   for (const b of boxList) b.straight = (b.w * (hCov(b.y, b.x, b.x + b.w) + hCov(b.y + b.h - 1, b.x, b.x + b.w)) + b.h * (vCov(b.x, b.y, b.y + b.h) + vCov(b.x + b.w - 1, b.y, b.y + b.h))) / (2 * (b.w + b.h));
+  // A closed outline round text is a box by construction (even with round ends): it is kept first, and a box found on
+  // its edges that crosses it (a pill's guessed ends) gives way.
   const kept = [];
-  for (const b of boxList.filter(b => !b.drop).sort((p, q) => (Math.round(q.straight * 10) - Math.round(p.straight * 10)) || (p.w * p.h - q.w * q.h))) {
+  for (const b of boxList.filter(b => !b.drop).sort((p, q) => (!!q.frame - !!p.frame) || (Math.round(q.straight * 10) - Math.round(p.straight * 10)) || (p.w * p.h - q.w * q.h))) {
     if (b.kind !== 'picture' && kept.some(k => crosses(k, b))) continue;
     kept.push(b);
   }
@@ -421,6 +439,6 @@ export function analyse(rgba, w, h, {scale = 1, debug = null} = {}) {
   // A picture of a screen is mostly flat ground; a photo hardly any. A photo's tree is not used (pointing-snap-pixels.js).
   // A picture with almost no text is not a screen either (a gradient's banding makes straight-edged "boxes").
   const photo = ground < 0.35 || lines.length < 3;
-  if (debug) Object.assign(debug, {rects, boxes, bands, kept, boxList});
+  if (debug) Object.assign(debug, {rects, boxes, frames, bands, kept, boxList, comps});
   return {w, h, scale, ground: Math.round(ground * 100) / 100, noise: Math.round(noise * 100) / 100, photo, nodes};
 }

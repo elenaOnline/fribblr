@@ -179,3 +179,35 @@ test('a list of cards cut into strips (header, body, footer): each card is one b
     assert.ok(iou(key.box, r) > 0.8, `the reset key at ${z}: ${describeTake(key)} ${[key.box.x, key.box.y, key.box.w, key.box.h]}`);
   }
 });
+
+test('a button drawn with a gradient and a shadow is a box, named box (not word); a window of a title bar and a body is one box; a price and its note are a line of text', () => {
+  // tests/fixtures/pointing/controls.html, rendered by make-controls.mjs: a pill button with a gradient fill and a soft
+  // shadow, a light one beside it, a price with its note, and a window made of a title bar and a body.
+  const pic = readPng(new URL('controls.png', dir)), truth = JSON.parse(readFileSync(new URL('controls.json', dir), 'utf8'));
+  const sz = analysisSize(pic.width, pic.height), sm = downsample(pic, sz.scale);
+  const got = analyse(sm.data, sm.width, sm.height, {scale: sz.scale});
+  const t = linkTree([{id: 'root', level: 'item', x: 0, y: 0, w: pic.width, h: pic.height, parent: null}, ...got.nodes.map(n => ({...n, parent: n.parent ?? 'root'}))]);
+  for (const z of [0.25, 0.4]) {
+    for (const id of ['buy', 'ghost']) {
+      const b = B(truth[id]), m = pick(t, marquee(b, z, 6), {zoom: z}), l = pick(t, loop(b, z), {zoom: z});
+      for (const [how, a] of [['marquee', m], ['loop', l]]) {
+        assert.ok(!a.raw && iou(a.box, b) > 0.75, `${id} ${how} at ${z}: ${describeTake(a)} ${[a.box?.x, a.box?.y, a.box?.w, a.box?.h]}`);
+        assert.equal(describeTake(a), 'box', `${id} ${how} at ${z} is named for its outline`);
+      }
+    }
+    const w = B(truth.win), win = pick(t, marquee(w, z), {zoom: z});
+    assert.ok(iou(win.box, w) > 0.85, `window at ${z}: ${describeTake(win)}`);
+    assert.equal(describeTake(win), 'box', `the window at ${z}`);
+    const p = B(truth.price), price = pick(t, loop(p, z), {zoom: z});
+    assert.ok(iou(price.box, p) > 0.6, `price at ${z}: ${describeTake(price)}`);
+    assert.equal(describeTake(price), 'line of text', `the price at ${z}`);
+  }
+});
+
+test('words under one line are "N words", never "on 1 lines"', () => {
+  const nodes = [{id: 'r', level: 'item', x: 0, y: 0, w: 1000, h: 400, parent: null}, {id: 'b', level: 'block', x: 100, y: 40, w: 600, h: 60, parent: 'r', lines: 2},
+    {id: 'l1', level: 'line', x: 100, y: 40, w: 600, h: 20, parent: 'b'}, {id: 'l2', level: 'line', x: 100, y: 70, w: 600, h: 20, parent: 'b'}];
+  for (let i = 0; i < 6; i++) { nodes.push({id: `a${i}`, level: 'word', x: 100 + i * 100, y: 40, w: 80, h: 20, parent: 'l1'}); nodes.push({id: `c${i}`, level: 'word', x: 100 + i * 100, y: 70, w: 80, h: 20, parent: 'l2'}); }
+  const tr = linkTree(nodes), ws = tr.nodes.filter(n => /^a[1-4]$/.test(n.id));
+  assert.equal(describeTake({kind: 'range', members: ws, box: ws[0], level: 'range'}), '4 words');
+});

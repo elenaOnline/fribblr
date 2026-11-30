@@ -342,22 +342,28 @@ const NOUN = {word: ['word', 'words'], line: ['line of text', 'lines of text'], 
   box: ['box', 'boxes'], row: ['row', 'rows'], picture: ['image', 'images'], control: ['control', 'controls'], element: ['element', 'elements'], item: ['whole item', 'whole items']};
 /** What a pick took, in plain words: "paragraph", "3 lines of text", "words on 2 lines", "box", "4 boxes". */
 // The name says what the outline is: a paragraph of one line is a line of text, a line of one word is a word, and
-// several one-line blocks side by side are a row of short texts (a nav, a price and its note), not paragraphs.
+// several one-line blocks side by side are a line of text (a price and its note) or short texts in a row (a nav).
 export function describeTake(a) {
   if (!a || a.raw) return 'as drawn';
-  if (a.kind === 'range') return `${a.members.length} words on ${new Set(a.members.map(w => w.up)).size} lines`;
+  if (a.kind === 'range') { const k = new Set(a.members.map(w => w.up)).size, n = a.members.length; return k > 1 ? `${n} words on ${k} lines` : n === 1 ? 'word' : `${n} words`; }
   const n = a.members.length, noun = NOUN[a.level] || ['part', 'parts'];
+  // Boxes that meet edge to edge and fill the rectangle round them (a window's title bar and its body) are outlined as
+  // one rectangle, and are one box.
+  if (a.kind === 'union' && a.level === 'box' && n > 1 && a.members.reduce((s, m) => s + area(m), 0) >= 0.95 * area(unionBox(a.members))) return 'box';
   if (TEXT.has(a.level) && a.level !== 'word' && a.level !== 'sentence') {
     const ms = a.members, one = ms.every(m => linesOf(m) <= 1);
     if (n === 1 && one) return wordsIn(ms[0]) === 1 ? 'word' : 'line of text';
     if (one && ms.every(m => wordsIn(m) === 1)) return `${n} words`;
-    if (one) return sideBySide(ms) ? `${n} short texts in a row` : `${n} lines of text`;
+    // Texts side by side close enough to read as one line (a price and its note, a label and its value) are a line of
+    // text; spread out (a nav), they are short texts in a row.
+    if (one) return !sideBySide(ms) ? `${n} lines of text` : oneLine(ms) ? 'line of text' : `${n} short texts in a row`;
   }
   return n === 1 ? noun[0] : `${n} ${noun[1]}`;
 }
 const linesOf = m => m.level === 'line' ? 1 : m.level === 'block' ? (m.kids?.filter(k => k.level === 'line').length || m.lines || 1) : 1;
 // Words in a line or a one-line block (0 when the source does not say: then it is not taken for one word).
 const wordsIn = m => { const ws = m.level === 'line' ? m.kids?.filter(k => k.level === 'word') : m.kids?.flatMap(k => k.level === 'line' ? k.kids.filter(w => w.level === 'word') : k.level === 'word' ? [k] : []); return ws?.length || 0; };
+const oneLine = ms => { const s = [...ms].sort((p, q) => p.x - q.x), h = Math.max(...ms.map(m => m.h)); return s.every((m, i) => !i || m.x - (s[i - 1].x + s[i - 1].w) <= 1.5 * h); };
 const sideBySide = ms => { const c = ms.map(m => m.y + m.h / 2), h = Math.max(...ms.map(m => m.h)); return Math.max(...c) - Math.min(...c) < h * 0.6; };
 
 /**
