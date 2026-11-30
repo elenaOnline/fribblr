@@ -217,9 +217,9 @@ try{
     await until(async()=>(await key.textContent()).trim()==='40',20000);
     await settled();
     // At 1000 x 610 the composer stays low (its field scrolls) and the newest chip is in view in it.
-    const bar=await page.locator('.pointing-bar').boundingBox(),fr=await field.boundingBox(),last=await field.locator('.pointing-chip').last().boundingBox();
+    const bar=await page.locator(".pointing-bar").boundingBox(),fr=await field.boundingBox(),newest=await field.locator(".pointing-chip").last().boundingBox();
     assert.ok(bar.height<=120,`the composer is ${bar.height} px tall`);
-    assert.ok(last.y>=fr.y-1&&last.y+last.height<=fr.y+fr.height+1,`the newest chip is in view: ${JSON.stringify({fr,last})}`);
+    assert.ok(newest.y>=fr.y-1&&newest.y+newest.height<=fr.y+fr.height+1,`the newest chip is in view: ${JSON.stringify({fr,newest})}`);
     await key.click();await until(isOpen);
     assert.equal(await tiles.count(),40);
     const g=await page.locator('.pointing-gallery').boundingBox();

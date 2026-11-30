@@ -80,8 +80,8 @@ try{
       const b=await centre(card('Hero B'));await page.mouse.click(b.x,b.y);
       await page.keyboard.type('please');
       const all=await chips();
-      assert.equal(all.length,2,`two chips: ${all}`);assert.match(all[0],/^2\s*Login mock/);assert.match(all[1],/^3\s*Hero B/);
-      assert.match((await field.textContent()).replace(/\s+/g,' '),/^change this 2 ?Login mock to look more like this 3 ?Hero B please$/,'mark 1 was deleted: its number is not used again in this draft');
+      assert.equal(all.length,2,`two chips: ${all}`);assert.match(all[0],/^2\s*part of Login mock/,"a part taken as drawn says so");assert.match(all[1],/^3\s*Hero B/);
+      assert.match((await field.textContent()).replace(/\s+/g,' '),/^change this 2 ?part of Login mock to look more like this 3 ?Hero B please$/,'mark 1 was deleted: its number is not used again in this draft');
       assert.equal(await page.locator('.pointing-marks .pointing-badge').count(),2,'two marks on the board');
     });
     await check(`${tag} Backspace takes a chip and its mark; Undo brings both back`,async()=>{
@@ -116,7 +116,7 @@ try{
       const t=await until(async()=>(await listFeedback(config,{boardId,includeBodies:true})).threads.find(t=>t.pointing));
       assert.ok(t,'a pointing thread');threadId=t.id;
       assert.equal(t.status,'sent');assert.deepEqual(t.to,{kind:'agent'});
-      assert.match(t.body,/^change this @1 Login mock to look more like this @2 Hero B and @3 Pricing or @4 .+ @5 Pricing$/);
+      assert.match(t.body,/^change this @1 part of Login mock to look more like this @2 Hero B and @3 Pricing or @4 .+ @5 Pricing$/);
       const p=t.pointing;assert.equal(p.source,'typed');assert.equal(p.marks.length,5);
       assert.deepEqual(p.parts.filter(x=>'mark' in x).map(x=>x.mark),[1,2,3,4,5]);
       assert.deepEqual(p.marks.map(m=>m.tool),['marquee','click','lasso','wand','keyboard']);
