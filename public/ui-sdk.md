@@ -1520,13 +1520,23 @@ a bar where the rail was (`section.pointing-bar`, `data-height="float"`) and a `
   press on them that moves is a gesture, `stepPress` in the guard) take it one level larger or smaller. One ladder for
   every reference, however it was made (`rungsOf`): smallest to largest, each rung larger than the one below, so a
   smaller part is never larger. From a click it steps in to what lies under the clicked point (a paragraph's line, then
-  its word); from a drag to the best smaller thing inside. The drawn shape is a rung only when it is smaller than every
-  other (a click has none: as drawn, a click names the whole item). At either end a step stays put and the status line
-  says so. A thing on the board itself has the board's nesting as its ladder (`boardPick`: a block, its container). A
-  note shown on its card has its words as a tree (`noteSnap`). A photo (little flat ground or text) has no tree and
-  keeps the round-2 edge regions; a region and the card round it compete by how like the gesture each is
-  (`photoRegion`: the card by the tree rule, the region by its own area, never its box), so a loop round the whole
-  picture takes the card.
+  its word, never its sentence); from a drag to the best smaller thing inside. A click in a live page or a document (on
+  its card or in the opened item) keeps the element the DOM source named and finds it on the page's tree for its ladder
+  (`clickPick`): in to its line and word, out to the section round it, then the card or item. A document's sections are
+  nodes of the page's tree (`sectionsOf` in `pointing-snap-dom.js`: a heading and what follows it to the next heading of
+  its rank or higher, named `section "<heading>"`). The drawn shape is a rung only when it is smaller than every other
+  (a click has none: as drawn, a click names the whole item), and below a region found in a photo (that region is the
+  drawn shape tidied to the picture's edges). At either end a step stays put and the status line says so. A thing on
+  the board itself has the board's nesting as its ladder (`boardPick`: a block, its container). A reference made with
+  ⌥R or the @ list, or brought back with the draft after a reload, gets its ladder on its first step (`ladderFor`). One
+  that has a single level says why (`oneLevel`: a spot, several things together, the opened item as shown, a whole item:
+  point inside it for a part); no reference answers both keys with nothing. A note shown on its card has its words as a
+  tree (`noteSnap`). A photo (little flat ground or text) has no tree and keeps the round-2 edge regions, offered only
+  when a region is plainly a part (`photoRegion`): at most half the picture
+  (`PART_MAX`) and more like the gesture than the item by `PART_MARGIN` (0.15), the item being the card's outline or its
+  picture's, whichever the gesture is more like. Otherwise a gesture round a picture takes the item (or, fitting
+  neither, stays as drawn), so a loop drawn a few px larger or smaller never flips between a ragged region and the item;
+  `tests/pointing-ladder-browser.mjs` sweeps a loop in 2 px steps to hold that.
 - What lands is what the outline and tag showed at release (`commitGesture`). A source that answers later (the pixel
   worker's region in a photo) counts only with the answer on screen when the button came up (`g.shown`); one that
   arrives later never replaces it. The one wait is for a picture whose structure is still being read (`reading(request)`
