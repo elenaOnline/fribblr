@@ -1,0 +1,131 @@
+// Round 4 snapping: the structure of a picture of a screen (pointing-snap-layout.js) and the rule that picks a level
+// from a gesture (pointing-snap-tree.js), on a plain sample page rendered to PNG (tests/fixtures/pointing/, made by
+// make-screen.mjs). Gestures are made as a hand makes them: a marquee a little outside the thing, a loop with room
+// round it, a click off centre, an underline a little below the words. Zoom is screen px per picture px: 0.25 is a
+// desktop screenshot card a few hundred px wide on a board (the reviewer's usual view), 0.5 zoomed in.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {readPng, downsample} from './helpers/png.mjs';
+import {analyse, analysisSize} from '../public/pointing-snap-layout.js';
+import {linkTree, pick, pickPoint, pickUnderline, ladder, describeTake, outlineOf, F_MIN} from '../public/pointing-snap-tree.js';
+
+const dir = new URL('./fixtures/pointing/', import.meta.url);
+const img = readPng(new URL('screen.png', dir));
+const truth = JSON.parse(readFileSync(new URL('screen.json', dir), 'utf8'));
+const size = analysisSize(img.width, img.height);
+const small = downsample(img, size.scale);
+const found = analyse(small.data, small.width, small.height, {scale: size.scale});
+const root = {id: 'root', level: 'item', x: 0, y: 0, w: img.width, h: img.height, parent: null};
+const tree = linkTree([root, ...found.nodes.map(n => ({...n, parent: n.parent ?? 'root'}))]);
+
+const B = ([x, y, w, h]) => ({x, y, w, h});
+const iou = (a, b) => { const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)), iy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)), i = ix * iy; return i / (a.w * a.h + b.w * b.h - i); };
+// a marquee `m` screen px outside a box (uneven, as a hand draws it)
+const marquee = (b, z, m = 10) => ({kind: 'rect', x: b.x - m / z, y: b.y - (m * .6) / z, w: b.w + (m * 1.7) / z, h: b.h + (m * 1.4) / z});
+// a loop round a box: an ellipse with room, wobbling a little
+const loop = (b, z, m = 12) => ({kind: 'path', points: Array.from({length: 64}, (_, i) => { const t = i / 64 * Math.PI * 2, wob = 1 + .03 * Math.sin(5 * t); return [b.x + b.w / 2 + (b.w / 2 * 1.1 + m / z) * Math.cos(t) * wob, b.y + b.h / 2 + (b.h / 2 * 1.15 + m / z) * Math.sin(t) * wob]; })});
+// a loop that follows strips (text on several lines): round each strip, as a staircase
+const stairs = (rs, z, m = 8) => { const r = [], l = []; for (const s of rs) { r.push([s.x + s.w + m / z, s.y - m / z], [s.x + s.w + m / z, s.y + s.h + m / z]); l.push([s.x - m / z, s.y - m / z], [s.x - m / z, s.y + s.h + m / z]); } return {kind: 'path', points: [...r, ...l.reverse()]}; };
+const area = b => b.w * b.h;
+
+test('a picture of a screen: cards, a button and a field are boxes; a paragraph is a block of its lines and words', () => {
+  assert.equal(found.photo, false);
+  const boxes = found.nodes.filter(n => n.level === 'box');
+  for (const id of ['card', 'card2', 'btn', 'field']) assert.ok(boxes.some(b => iou(b, B(truth[id])) > 0.85), `${id} found as a box`);
+  const para = found.nodes.find(n => n.level === 'block' && iou(n, B(truth.para)) > 0.8);
+  assert.ok(para, 'the paragraph is one block');
+  const lines = found.nodes.filter(n => n.level === 'line' && n.parent === para.id);
+  assert.equal(lines.length, truth.paraLines.length, 'with its lines');
+  assert.ok(found.nodes.filter(n => n.level === 'word' && lines.some(l => l.id === n.parent)).length >= 30, 'and its words');
+  const card = boxes.find(b => iou(b, B(truth.card)) > 0.85), btn = boxes.find(b => iou(b, B(truth.btn)) > 0.85);
+  assert.equal(btn.parent, card.id, 'the button sits in the card');
+});
+
+for (const z of [0.25, 0.5]) {
+  test(`a loop round a sentence takes the sentence's words across its lines, not a word (zoom ${z})`, () => {
+    const words = tree.nodes.filter(n => n.level === 'word' && n.y > truth.para[1] - 4 && n.y < truth.para[1] + truth.para[3]).sort((a, b) => a.order - b.order);
+    // "The second sentence starts here and runs on … of the column.": the last 4 words of line 1 and the first 15 of line 2
+    const lineOf = w => w.up, l1 = words.filter(w => lineOf(w) === lineOf(words[0])), l2 = words.filter(w => lineOf(w) !== lineOf(words[0]) && w.order > l1.at(-1).order);
+    assert.ok(l1.length >= 14, 'the first line has its words');
+    const meant = [...l1.slice(-4), ...l2.filter(w => lineOf(w) === lineOf(l2[0])).slice(0, 15)];
+    const strips = [...new Set(meant.map(lineOf))].map(l => { const on = meant.filter(w => lineOf(w) === l); return {x: on[0].x, y: l.y, w: on.at(-1).x + on.at(-1).w - on[0].x, h: l.h}; });
+    const got = pick(tree, stairs(strips, z, 5), {zoom: z}); // round small text a hand keeps close (Fitts)
+    assert.ok(!got.raw, 'it snaps');
+    assert.equal(got.members.length, 19, `took ${describeTake(got)}`);
+    assert.equal(got.kind, 'range');
+    assert.match(describeTake(got), /words on 2 lines/);
+    assert.equal(outlineOf(got, tree).rings.length, 2, 'outlined line by line');
+  });
+
+  test(`a loop round two lines of a paragraph takes those two lines (zoom ${z})`, () => {
+    const lines = truth.paraLines.slice(0, 2).map(B);
+    const got = pick(tree, loop({x: lines[0].x, y: lines[0].y, w: Math.max(...lines.map(l => l.w)), h: lines[1].y + lines[1].h - lines[0].y}, z, 8), {zoom: z});
+    assert.ok(!got.raw);
+    assert.equal(describeTake(got), '2 lines of text');
+  });
+
+  test(`nested boxes by the gesture's size: round the button, the button; round the card, the card; round the picture, all of it (zoom ${z})`, () => {
+    const btn = pick(tree, marquee(B(truth.btn), z), {zoom: z});
+    assert.ok(iou(btn.box, B(truth.btn)) > 0.85, `button: ${describeTake(btn)}`);
+    const card = pick(tree, marquee(B(truth.card), z, 14), {zoom: z});
+    assert.ok(iou(card.box, B(truth.card)) > 0.85, `card: ${describeTake(card)}`);
+    const cardLoop = pick(tree, loop(B(truth.card), z), {zoom: z});
+    assert.ok(iou(cardLoop.box, B(truth.card)) > 0.85, 'a loop round the card too');
+    const all = pick(tree, marquee(root, z, 12), {zoom: z});
+    assert.equal(all.node, root, 'round the whole picture: the whole item, not the logo');
+  });
+
+  test(`an inner thing wins whenever the gesture is plainly about it, however big it is in its card (zoom ${z})`, () => {
+    // the field is most of the card's width: round 2's 60 % rule would have taken the card
+    const field = pick(tree, loop(B(truth.field), z, 10), {zoom: z});
+    assert.ok(iou(field.box, B(truth.field)) > 0.85, describeTake(field));
+  });
+}
+
+test('a click takes the smallest thing under it: in text, its paragraph; on a button, the button', () => {
+  const p = truth.paraLines[1];
+  const para = pickPoint(tree, {x: p[0] + p[2] * 0.4, y: p[1] + p[3] / 2}, {zoom: 0.25, root});
+  assert.equal(describeTake(para), 'paragraph');
+  const b = truth.btn, btn = pickPoint(tree, {x: b[0] + b[2] * 0.6, y: b[1] + b[3] * 0.5}, {zoom: 0.25, root});
+  assert.ok(iou(btn.box, B(b)) > 0.85, `the button, not its label: ${describeTake(btn)}`);
+  const f = truth.field, fld = pickPoint(tree, {x: f[0] + f[2] * 0.7, y: f[1] + f[3] * 0.5}, {zoom: 0.25, root});
+  assert.ok(iou(fld.box, B(f)) > 0.85, 'a field');
+});
+
+test('an underline takes the line of text above it; under part of it, those words', () => {
+  const l = truth.paraLines[0], y = l[1] + l[3] + 6;
+  const whole = pickUnderline(tree, Array.from({length: 30}, (_, i) => [l[0] - 10 + i * (l[2] + 20) / 29, y + Math.sin(i) * 2]), {zoom: 0.5, width: 112});
+  assert.equal(describeTake(whole), 'line of text');
+  const part = pickUnderline(tree, Array.from({length: 12}, (_, i) => [l[0] + i * (l[2] * 0.3) / 11, y]), {zoom: 0.5, width: 112});
+  assert.equal(part.level === 'word' || part.kind === 'union' || part.kind === 'range', true);
+  assert.ok(part.members.length >= 3 && part.members.length <= 6, `${part.members.length} words`);
+});
+
+test('nothing there, or two halves of two things: the drawn shape stands', () => {
+  // empty ground below the paragraphs
+  const empty = pick(tree, {kind: 'rect', x: 120, y: 700, w: 500, h: 250}, {zoom: 0.25});
+  assert.ok(empty.raw);
+  // the lower half of one card and the upper half of the next
+  const c1 = B(truth.card), c2 = B(truth.card2);
+  const across = pick(tree, {kind: 'rect', x: c1.x - 10, y: c1.y + c1.h * 0.55, w: c1.w + 20, h: c2.y + c2.h * 0.45 - c1.y - c1.h * 0.55}, {zoom: 0.25});
+  assert.ok(across.raw || across.fit < F_MIN + 0.1, `fit ${across.fit?.toFixed(2)} ${describeTake(across)}`);
+});
+
+test('a photo (no flat ground, no text) has no tree: what is drawn stands', () => {
+  let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const w = 400, h = 300, data = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) { const v = 90 + 120 * rnd(); data[i * 4] = v; data[i * 4 + 1] = v * 0.8 + 30 * rnd(); data[i * 4 + 2] = 60 + 50 * rnd(); data[i * 4 + 3] = 255; }
+  assert.equal(analyse(data, w, h).photo, true);
+});
+
+test('stepping: from the button one level larger is the card, then the whole picture; smaller from the card is in it', () => {
+  const z = 0.25, g = marquee(B(truth.btn), z), btn = pick(tree, g, {zoom: z});
+  const rungs = ladder(tree, g, btn, {zoom: z, loop: false});
+  const at = rungs.indexOf(btn);
+  assert.ok(at >= 0);
+  const out = rungs.slice(at + 1);
+  assert.ok(out.some(r => iou(r.box, B(truth.card)) > 0.85), 'the card is a step out');
+  assert.equal(out.at(-1).node, root, 'the last step out is the whole picture');
+  for (let i = 1; i < rungs.length; i++) assert.ok(area(rungs[i].box) >= area(rungs[i - 1].box), 'smallest first');
+});
