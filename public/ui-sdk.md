@@ -1596,7 +1596,7 @@ a bar where the rail was (`section.pointing-bar`, `data-height="float"`) and a `
   chords are the composer's (they move the caret by word and line), so stepping by keyboard goes through those keys.
   Not yet: shapes inside the Drawxide whiteboard (one canvas: its marks are page px over it, and the chip says so),
   PDF pages (window px, said on the chip), sent item marks drawn inside the reader.
-- Checked in `tests/pointing-browser.mjs` (1280 and 390), `tests/pointing-reader-browser.mjs` (inside the opened item,
+- Checked in `tests/pointing-snap-tree.test.mjs` and `tests/pointing-snap-browser.mjs` (round 4: a picture's structure, the rule, the step keys, on a generated sample page), `tests/pointing-browser.mjs` (1280 and 390), `tests/pointing-reader-browser.mjs` (inside the opened item,
   the sources on cards, a message from both places), `tests/pointing-wand-browser.mjs` (the wand, snapping,
   clicks, the look at 1x and 2x, light and dark), `tests/pointing-review-browser.mjs` (round 2's review fixes with a
   pointer paced like a hand) and `tests/pointing.test.mjs` (geometry, the wand's area, snapping,
