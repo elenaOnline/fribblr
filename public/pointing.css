@@ -125,3 +125,13 @@ html[data-appearance="dark"], html[data-theme="night"]:not([data-document-mode="
 .pointing-badge-row { position: absolute; display: flex; gap: 3px; transform-origin: 0 0; transform: scale(calc(1 / (var(--canvas-zoom, 1) * var(--pointing-k, 1)))) translate(-2px, calc(-100% - 3px)); }
 .pointing-badge-row > .pointing-badge { position: static; transform: none; }
 .pointing-badge.pointing-badge-below, .pointing-badge-row.pointing-badge-below { transform: scale(calc(1 / (var(--canvas-zoom, 1) * var(--pointing-k, 1)))) translate(3px, 3px); }
+
+/* A reference's level, one larger or one smaller: two small keys beside the newest number (pointing-mode.js stepMark). */
+.pointing-step {
+  position: fixed; z-index: 36; transform: translateY(-50%); display: flex; gap: 1px; padding: 1px;
+  background: var(--surface-frame); border-radius: var(--shape-cap); box-shadow: 0 0 0 1px var(--line-edge);
+}
+.pointing-step[hidden] { display: none; }
+.pointing-step .tk-btn { width: 20px; min-width: 20px; height: 18px; min-height: 18px; padding: 0; border: 0; background: transparent; display: grid; place-items: center; color: var(--ink); }
+.pointing-step .tk-btn:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.pointing-step svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
