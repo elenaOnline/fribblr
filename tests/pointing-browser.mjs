@@ -7,7 +7,7 @@
 // moved while the reviewer types, and Send clears at once, lets the reviewer's type on while it sends, and gives a failed message back.
 // The review's fixes (team/pointing/STATUS.md, 2026-11-25): an @ name with spaces keeps the list open and Enter picks;
 // a press on the bar keeps focus in the field; a number on screen is never used twice; ⌥R, the @ list's Selected
-// group, ⌥ zoom and Tab out of the bar; panels stay open; the wand's ring goes with the pointer; the 20-mark and length
+// group, ⌥ zoom and Tab out of the bar; panels stay open; the wand's ring goes with the pointer; the 40-mark and length
 // limits and an app that isn't answering said plainly; the draft survives a reload. At 1280 also: a click points at the
 // whole thing with its spot and content coordinates (page px, image px), text counts where its words are drawn, an
 // arrow by its line, a slow wand circle round a sticky is the whole sticky, and an open thread card clears its marks.
@@ -305,11 +305,11 @@ try{
       assert.ok(await until(async()=>(await ink())===0,2000),'nothing left on the board');
       await page.keyboard.press('Alt+KeyP');
     });
-    await check(`${tag} limits and failures in plain words: the 21st mark, a message too long, the app not answering`,async()=>{
+    await check(`${tag} limits and failures in plain words: the 41st mark, a message too long, the app not answering`,async()=>{
       await enterMode();await emptyField();
-      const {b}=await centre(card('Login mock'));for(let i=0;i<21;i++)await page.mouse.click(b.x+30+(i%10)*12,b.y+50+Math.floor(i/10)*12);
-      assert.equal((await chips()).length,20,'the 21st was not taken');
-      assert.equal(await page.locator('.pointing-status').textContent(),'A message can have at most 20 marks. Send this one, or delete a mark first.');
+      const {b}=await centre(card('Login mock'));for(let i=0;i<41;i++)await page.mouse.click(b.x+30+(i%10)*12,b.y+40+Math.floor(i/10)*12);
+      assert.equal((await chips()).length,40,'the 41st was not taken');
+      assert.equal(await page.locator('.pointing-status').textContent(),'A message can have at most 40 marks. Send this one, or delete a mark first.');
       await emptyField();
       await page.evaluate(()=>document.execCommand('insertText',false,'x'.repeat(25000)));
       await page.keyboard.press('Enter');

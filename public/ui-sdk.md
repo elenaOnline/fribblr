@@ -972,7 +972,7 @@ Board (the Keyboard shortcuts sheet, `keyboardShortcuts()`; handlers in `workspa
 | E | Edit the selected (or focused) Markdown document |
 | C, ⇧C | Comment tool (Enter or Space on a focused item drops the pin), show or hide comments |
 | N | Quick jot |
-| P | Point and type (`pointing-mode.js`): inside it ⌥/Alt + M · L · W · P pick Marquee · Lasso · Wand · Point; ⌥/Alt + [ · ] make the wand narrower, wider; ⌘ (Ctrl off a Mac) held while pointing takes exactly what the user drew (no snapping); ⌥/Alt + R points at the selection (else the item that had focus); ⌥/Alt + = · − · 0 · 1 zoom in, out, 100%, fit; Enter sends (never while the @ list is open); Escape leaves |
+| P | Point and type (`pointing-mode.js`): inside it ⌥/Alt + M · L · W · P pick Marquee · Lasso · Wand · Point; ⌥/Alt + [ · ] make the wand narrower, wider; ⌘ (Ctrl off a Mac) held while pointing takes exactly what the user drew (no snapping); ⌥/Alt + R points at the selection (else the item that had focus); ⌥/Alt + A opens the attachments gallery, goes into it, or back to the composer (`pointing-gallery.js`); ⌥/Alt + = · − · 0 · 1 zoom in, out, 100%, fit; Enter sends (never while the @ list is open); Escape leaves |
 | ? | Keyboard shortcuts |
 | Shift+F10, context-menu key | Card menu on a focused card; board menu on the focused canvas |
 | ⌥ / Alt + F10 | The drawn-object bar, from anywhere outside a field (`whiteboard.js` `focusBarKey`); Escape on the bar returns to its object |
@@ -1398,9 +1398,23 @@ in-place editor has no toolbar.
 `data-note-anchor` attribute on the opener, so card handlers never hear it. Saving holds it open; Escape, a press
 outside, Tab out and × keep the draft; Cancel drops it. Focus returns to the opener control.
 
-**Point and type.** `pointing-mode.js`, `pointing-reader.js`, `pointing-guard.js`, `pointing-geometry.js`, `pointing-wand.js`, `pointing-snap.js`, `pointing-thread.js`, `pointing.css`.
+**Point and type.** `pointing-mode.js`, `pointing-gallery.js`, `pointing-attach.js`, `pointing-reader.js`, `pointing-guard.js`, `pointing-geometry.js`, `pointing-wand.js`, `pointing-snap.js`, `pointing-thread.js`, `pointing.css`.
 A mode, not a popup: P (or the rail's Point and type key, its own `ui-toolbar-group` appended to `#edit-tools`) shows
 a bar where the rail was (`section.pointing-bar`, `data-height="float"`) and a `<canvas>` sheet over `#viewport`.
+- The attachments gallery (`pointing-gallery.js`): a key at the composer's side (`.pointing-attach-key`, before Send)
+  with the count in mono, always present at a fixed width so the composer never changes size; with no references it
+  is `aria-disabled` and its tip says why. It opens a non-modal `sharedPopover` (`#pointing-gallery`, hosted in the
+  reader's dialog when the bar is there), anchored to the bar (and its status line), side top: an even grid of the
+  draft's pictures (`attachments.list()`, the server's own draft files), each with its number, name and size, or
+  "Being made", or the reason it has none. Opened code-side (`api.open`), so the key writes `aria-haspopup`,
+  `aria-controls` and `aria-expanded` itself; `initial-focus` and `final-focus` are `none`. A pointer open leaves focus
+  in the composer; ⌥A or Enter on the key focuses the grid (one tab stop, arrows, Home, End; Enter/Space enlarges,
+  Backspace/Delete removes by deleting the chip, so ⌘Z in the composer brings it back; other letters go to the
+  composer). It stays open while the reviewer points and types: the guard keeps sheet and bar presses from the SDK, and
+  `openchange` refuses `focus-out` to the bar or to nothing. Escape (in it, or in the composer while it is open) closes
+  one layer: enlarged, then the gallery, then the mode. A press anywhere else closes it. Hovering or focusing a tile
+  lights its mark (`pickMark`: `pointing-focus` on the shape and number); Show on board closes the gallery, reveals the
+  mark and leaves it lit until the next typing or reference.
 - Keys stay in the composer (a contenteditable `role=textbox`, `data-height="sunken"`, with the comment card's @
   picker, `attachPicker`). Plain letters type, so the tools take ⌥/Alt + a letter, matched by `event.code` (⌥M types
   µ on a Mac): `aria-keyshortcuts="Alt+M"` etc. on the tool keys, a single-choice `ui-toggle-group` (`choiceHTML`,

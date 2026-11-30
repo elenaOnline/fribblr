@@ -1,0 +1,325 @@
+// The composer's attachments gallery (pointing mode, round 4): every reference of the draft as the agent will receive
+// it, before sending. A key at the side of the composer shows how many there are and opens a panel above it, an even
+// grid of the references' pictures, each numbered as its chip and its mark on the board, with its name beneath (the
+// arrangement of a folder opened from the macOS Dock; fribblr's own float, no translucency).
+//
+// The pictures are the files the server holds for the draft (pointing-attach.js `list()`), so what shows here is
+// exactly what the agent gets. A reference whose picture is still being made says so; one with none says why.
+//
+// Keys: ⌥A opens the gallery with focus on its grid (from the composer, ⌥A again goes back to the composer and the
+// gallery closes; if the gallery was opened by pointer and focus is still in the composer, ⌥A goes into the grid).
+// In the grid: arrows, Home, End move; Enter or Space enlarges; Delete or Backspace removes the reference; any other
+// typing goes to the composer. Enlarged: ← → step, Escape goes back to the grid. Escape in the grid, or anywhere while
+// it is open, closes it, and focus is back in the composer.
+//
+// While it is open, pointing at the board keeps working: a new reference appears in the grid as it is made. Typing
+// in the composer keeps it open too. A press anywhere else (the top bar, a panel) closes it.
+import {sharedPopover} from './popups.js';
+import {esc} from './comment-refs.js';
+
+const TILE = 200, GAP = 10, PAD = 12, MAX_WIDTH = 980;
+const ICON = {
+  // An even grid of four pictures.
+  key: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.2"/><rect x="11" y="3" width="6" height="6" rx="1.2"/><rect x="3" y="11" width="6" height="6" rx="1.2"/><rect x="11" y="11" width="6" height="6" rx="1.2"/></svg>',
+  remove: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 6 8 8m0-8-8 8"/></svg>',
+  prev: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 4.5-5.5 5.5 5.5 5.5"/></svg>',
+  next: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 4.5 5.5 5.5-5.5 5.5"/></svg>',
+  back: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.2"/><rect x="11" y="3" width="6" height="6" rx="1.2"/><rect x="3" y="11" width="6" height="6" rx="1.2"/><rect x="11" y="11" width="6" height="6" rx="1.2"/></svg>',
+};
+export const GALLERY_KEY_ICON = ICON.key;
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const size = p => p?.width ? `${p.width} × ${p.height} px` : '';
+// A reason as a sentence (the server's notes start lower case: "the mark lies outside the rendered board.").
+const sentence = text => { const t = String(text || '').trim(); return t ? t[0].toUpperCase() + t.slice(1) : t; };
+
+export class Gallery {
+  constructor(mode, button) {
+    this.mode = mode; this.button = button;
+    this.items = [];           // attachments.list(), in chip order
+    this.ui = null;            // {root, content}, made on first open
+    this.isOpen = false;
+    this.current = null;       // mark id of the tile with the grid's one tab stop
+    this.enlarged = null;      // mark id shown enlarged, or null for the grid
+    this.picked = null;        // mark id lit on the board
+    this.count = button.querySelector('.pointing-attach-count');
+    button.addEventListener('click', e => this.press(e));
+    mode.attachments.subscribe(list => this.update(list));
+    // Typing in the composer puts the board's light back to plain (a reference shown from here stays lit until then).
+    mode.field.addEventListener('input', () => { if (!this.isOpen) this.pick(null); });
+    this.onResize = () => { if (this.isOpen) this.layout(); };
+    this.sync();
+  }
+
+  // ---------- the key ----------
+  sync() {
+    const n = this.items.length;
+    this.count.textContent = String(n);
+    const empty = n === 0;
+    if (empty) this.button.setAttribute('aria-disabled', 'true'); else this.button.removeAttribute('aria-disabled');
+    this.button.setAttribute('aria-label', empty ? 'Attachments: none' : `Attachments: ${n}`);
+    this.button.dataset.tip = empty ? 'No attachments yet. Point at something to add one.' : `Attachments (${n}): check each one before sending`;
+  }
+  press(e) {
+    if (!this.items.length) return;
+    if (this.isOpen) this.close({focus: true});
+    else this.open({keyboard: e.detail === 0});
+  }
+  // ⌥A, from the composer or the gallery.
+  key() {
+    if (!this.isOpen) { if (this.items.length) this.open({keyboard: true}); else this.mode.notify?.('No attachments yet. Point at something to add one.'); return; }
+    if (this.ui.content.contains(document.activeElement)) this.close({focus: true});
+    else this.focusCurrent();
+  }
+
+  // ---------- the panel ----------
+  parts() {
+    if (this.ui) return this.ui;
+    const ui = this.ui = sharedPopover({id: 'pointing-gallery', label: 'Attachments', className: 'pointing-gallery'});
+    const {root, content} = ui;
+    root.setAttribute('modal', 'false');
+    content.id = 'pointing-gallery-content';
+    for (const [k, v] of [['side', 'top'], ['align', 'center'], ['side-offset', '8'], ['collision-padding', '12'], ['initial-focus', 'none'], ['final-focus', 'none']]) content.setAttribute(k, v);
+    content.tabTrigger = () => this.button;
+    root.addEventListener('openchange', e => {
+      if (e.detail.value) return;
+      const why = e.detail.reason, ev = e.detail.event;
+      // Focus moving to the composer (the field, its keys) or to nothing in particular (a press on the board keeps it
+      // where it was) is not leaving: pointing and typing go on with the gallery open.
+      if (why === 'focus-out') {
+        const to = ev?.relatedTarget;
+        if (!to || this.mode.bar.contains(to)) { e.preventDefault(); return; }
+      }
+      if ((why === 'outside-press' || why === 'focus-out') && ev?.target instanceof Node && this.mode.bar.contains(ev.target)) { e.preventDefault(); return; }
+      this.closed();
+    });
+    root.addEventListener('openchangecomplete', e => {
+      if (e.detail.value || this.isOpen) return;
+      const now = document.activeElement;
+      if (this.mode.active && (!now || now === document.body || content.contains(now))) this.mode.focusField();
+    });
+    content.addEventListener('click', e => this.clicked(e));
+    content.addEventListener('keydown', e => this.keydown(e));
+    // Pointing at a tile lights its mark on the board (still: a heavier line, nothing moves).
+    content.addEventListener('pointerover', e => { const id = e.target.closest?.('[data-mark-id]')?.dataset.markId; if (id && this.isOpen && !this.enlarged) this.pick(id); });
+    content.addEventListener('pointerleave', () => { if (this.isOpen && !this.enlarged) this.pick(this.focusedId()); });
+    content.addEventListener('focusin', e => {
+      const id = e.target.closest?.('.pg-tile')?.dataset.markId;
+      if (id) { this.current = id; this.syncTabStop(); this.pick(id); }
+    });
+    return ui;
+  }
+  open({keyboard = false} = {}) {
+    const {root, content} = this.parts();
+    const host = this.mode.bar.closest('dialog[open]') || document.body;
+    if (root.parentElement !== host) host.append(root);
+    this.isOpen = true; this.enlarged = null;
+    if (!this.items.some(i => i.markId === this.current)) this.current = this.items[0]?.markId || null;
+    this.button.setAttribute('aria-expanded', 'true');
+    this.render();
+    addEventListener('resize', this.onResize);
+    const bar = this.mode.bar, status = this.mode.status;
+    // Above the composer, and above its status line when that shows.
+    const anchor = {getBoundingClientRect: () => {
+      const r = bar.getBoundingClientRect(), s = status && !status.hidden ? status.getBoundingClientRect() : null;
+      return s && s.height ? new DOMRect(r.left, Math.min(r.top, s.top), r.width, r.bottom - Math.min(r.top, s.top)) : r;
+    }};
+    const go = () => { if (this.isOpen) { root.api.open({anchor}); if (keyboard) requestAnimationFrame(() => this.focusCurrent()); } };
+    if (root.api) go(); else customElements.whenDefined('ui-popover').then(() => requestAnimationFrame(go));
+  }
+  close({focus = false} = {}) {
+    if (!this.isOpen) return;
+    const inside = this.ui.content.contains(document.activeElement);
+    this.closed();
+    this.ui.root.api?.close?.({reason: 'imperative'});
+    if ((focus || inside) && this.mode.active) this.mode.focusField();
+  }
+  closed() {
+    if (!this.isOpen) return;
+    this.isOpen = false; this.enlarged = null;
+    this.button.setAttribute('aria-expanded', 'false');
+    removeEventListener('resize', this.onResize);
+    if (this.picked && !this.shown) this.pick(null);
+    this.shown = false;
+  }
+
+  // ---------- keeping up with the draft ----------
+  update(list) {
+    const added = list.filter(i => !this.items.some(o => o.markId === i.markId));
+    const key = list.map(sig).join('|'), same = key === this.seen;
+    this.items = list; this.seen = key;
+    this.sync();
+    if (!this.isOpen) { if (this.picked && !list.some(i => i.markId === this.picked)) this.pick(null); else if (added.length) this.pick(null); return; }
+    if (!list.length) { this.close({focus: true}); return; }
+    if (same && !this.refocus) return;
+    const hadFocus = this.ui.content.contains(document.activeElement) || this.refocus;
+    if (!list.some(i => i.markId === this.current)) this.current = this.after ?? list[0].markId;
+    if (this.enlarged && !list.some(i => i.markId === this.enlarged)) this.enlarged = this.after ?? null;
+    this.after = undefined;
+    this.render();
+    if (hadFocus) { this.refocus = false; this.focusCurrent(); }
+    // A reference made while it is open: its tile comes into view (it moved because the reviewer pointed).
+    if (added.length && !this.enlarged) this.tileOf(added.at(-1).markId)?.scrollIntoView({block: 'nearest'});
+  }
+
+  // ---------- drawing ----------
+  layout() {
+    const {content} = this.ui, n = this.items.length;
+    const room = Math.min(MAX_WIDTH, innerWidth - 2 * 16);
+    const fit = Math.max(1, Math.floor((room - 2 * PAD + GAP) / (TILE + GAP)));
+    this.cols = this.enlarged ? fit : Math.min(fit, Math.max(1, n));
+    const grid = this.cols * TILE + (this.cols - 1) * GAP + 2 * PAD;
+    content.style.width = `${Math.min(room, this.enlarged ? Math.max(grid, Math.min(room, 760)) : grid)}px`;
+    content.style.setProperty('--pg-cols', this.cols);
+  }
+  render() {
+    const {content} = this.parts();
+    this.layout();
+    if (this.enlarged) return this.renderEnlarged();
+    const scroller = content.querySelector('.pg-grid'), top = scroller?.scrollTop || 0;
+    const making = this.items.filter(i => i.pictures[0]?.state === 'making').length;
+    const none = this.items.filter(i => i.pictures[0]?.state === 'none').length;
+    const meta = [making && `${making} being made`, none && `${none} without a picture`].filter(Boolean).join(' · ');
+    content.dataset.view = 'grid';
+    const head = `<header class="pg-head"><h2 class="pg-title">${plural(this.items.length, 'attachment')}</h2>${meta ? `<p class="pg-meta">${esc(meta)}</p>` : ''}</header>`;
+    // Tiles keep their element (and loaded picture) while what they show is the same.
+    const old = new Map([...content.querySelectorAll('.pg-item')].map(el => [el.dataset.sig, el]));
+    content.innerHTML = `${head}<ul class="pg-grid" role="list" aria-label="Attachments">${this.items.map(i => old.has(sig(i)) ? `<li data-keep="${esc(sig(i))}"></li>` : this.tileHTML(i)).join('')}</ul>`;
+    for (const slot of content.querySelectorAll('li[data-keep]')) slot.replaceWith(old.get(slot.dataset.keep));
+    this.syncTabStop();
+    const grid = content.querySelector('.pg-grid'); grid.scrollTop = top;
+  }
+  tileHTML(i) {
+    const crop = i.pictures.find(p => p.role === 'crop') || {state: 'none'}, m = this.mode.marks.get(i.markId);
+    const name = i.label || m?.label || 'Reference';
+    let face, meta, said;
+    if (crop.state === 'ready') { face = `<img src="${esc(crop.url)}" alt="" decoding="async" loading="lazy" draggable="false">`; meta = size(crop); said = `picture ${size(crop)}`; }
+    else if (crop.state === 'making') { face = '<span class="pg-state">Being made</span>'; meta = 'Being made'; said = 'picture being made'; }
+    else { face = `<span class="pg-state pg-why">${esc(sentence(crop.reason) || 'No picture.')}</span>`; meta = 'No picture'; said = `no picture: ${sentence(crop.reason)}`; }
+    return `<li class="pg-item" data-sig="${esc(sig(i))}" data-mark-id="${esc(i.markId)}" data-state="${crop.state}">
+      <button type="button" class="pg-tile" tabindex="-1" data-mark-id="${esc(i.markId)}" aria-keyshortcuts="Enter Space Backspace Delete" aria-label="${esc(`${i.n}: ${name}, ${said}`)}">
+        <span class="pg-face" data-height="sunken">${face}<b class="pointing-n">${i.n}</b></span>
+        <span class="pg-name">${esc(name)}</span><span class="pg-size">${esc(meta)}</span>
+      </button>
+      <button type="button" class="tk-btn tk-icon pg-remove" tabindex="-1" data-remove="${esc(i.markId)}" aria-label="${esc(`Remove ${i.n}`)}" data-tip="Remove this reference">${ICON.remove}</button>
+    </li>`;
+  }
+  renderEnlarged() {
+    const {content} = this.ui, k = this.items.findIndex(i => i.markId === this.enlarged), i = this.items[k];
+    if (!i) { this.enlarged = null; return this.render(); }
+    content.dataset.view = 'one';
+    const name = i.label || this.mode.marks.get(i.markId)?.label || 'Reference';
+    const crop = i.pictures.find(p => p.role === 'crop') || {state: 'none'}, ctx = i.pictures.find(p => p.role === 'context');
+    const figure = (p, title) => {
+      if (p?.state === 'ready') return `<figure class="pg-fig"><span class="pg-frame" data-height="sunken"><img src="${esc(p.url)}" alt="${esc(`${title} for ${i.n}`)}" draggable="false"></span><figcaption>${title} <span>${esc(size(p))}</span></figcaption></figure>`;
+      const said = p?.state === 'making' ? 'Being made' : (sentence(p?.reason) || 'No picture.');
+      return `<figure class="pg-fig"><span class="pg-frame pg-empty" data-height="sunken"><span class="pg-state${p?.state === 'making' ? '' : ' pg-why'}">${esc(said)}</span></span><figcaption>${title}</figcaption></figure>`;
+    };
+    const here = this.mode.reader ? '' : `<button type="button" class="tk-btn pg-show" data-show="${esc(i.markId)}" data-tip="Close the gallery and bring this reference into view on the board">Show on board</button>`;
+    content.innerHTML = `<header class="pg-head pg-head-one">
+        <b class="pointing-n">${i.n}</b><h2 class="pg-title">${esc(name)}</h2><p class="pg-meta">${k + 1} of ${this.items.length}</p>
+        <span class="pg-keys">
+          <button type="button" class="tk-btn tk-icon" data-step="-1" aria-label="Previous attachment" aria-keyshortcuts="ArrowLeft" data-tip="Previous"${k ? '' : ' aria-disabled="true"'}>${ICON.prev}</button>
+          <button type="button" class="tk-btn tk-icon" data-step="1" aria-label="Next attachment" aria-keyshortcuts="ArrowRight" data-tip="Next"${k < this.items.length - 1 ? '' : ' aria-disabled="true"'}>${ICON.next}</button>
+          ${here}
+          <button type="button" class="tk-btn pg-remove-one" data-remove="${esc(i.markId)}" aria-keyshortcuts="Backspace Delete">Remove</button>
+          <button type="button" class="tk-btn tk-icon pg-back" data-back aria-label="All attachments" aria-keyshortcuts="Escape" data-tip="All attachments">${ICON.back}</button>
+        </span>
+      </header>
+      <div class="pg-one${ctx ? '' : ' pg-one-alone'}" tabindex="-1" aria-label="${esc(`${i.n}: ${name}`)}">${figure(crop, 'Picture')}${ctx ? figure(ctx, 'Where it sits') : ''}</div>`;
+  }
+
+  // ---------- acting ----------
+  tileOf(id) { return this.ui?.content.querySelector(`.pg-tile[data-mark-id="${CSS.escape(id)}"]`); }
+  focusedId() { return document.activeElement?.closest?.('.pg-tile')?.dataset.markId || (this.enlarged ?? null); }
+  syncTabStop() {
+    for (const t of this.ui.content.querySelectorAll('.pg-tile')) t.tabIndex = t.dataset.markId === this.current ? 0 : -1;
+  }
+  focusCurrent() {
+    if (!this.isOpen) return;
+    if (this.enlarged) { this.ui.content.querySelector('.pg-one')?.focus({preventScroll: true}); return; }
+    const t = this.tileOf(this.current) || this.ui.content.querySelector('.pg-tile');
+    if (t) { t.focus({preventScroll: true}); t.scrollIntoView({block: 'nearest'}); }
+  }
+  enlarge(id) {
+    this.enlarged = id; this.current = id; this.pick(id);
+    this.render();
+    this.ui.content.querySelector('.pg-one')?.focus({preventScroll: true});
+  }
+  back() {
+    const id = this.enlarged; this.enlarged = null;
+    this.render(); this.current = id; this.syncTabStop(); this.focusCurrent();
+  }
+  step(d) {
+    const k = this.items.findIndex(i => i.markId === this.enlarged), next = this.items[k + d];
+    if (next) this.enlarge(next.markId);
+  }
+  // The reference goes from the draft as if its chip were deleted in the composer (⌘Z there brings it back).
+  remove(id) {
+    const field = this.mode.field, chip = field.querySelector(`.pointing-chip[data-mark="${CSS.escape(id)}"]`);
+    if (!chip) return;
+    const k = this.items.findIndex(i => i.markId === id), neighbour = this.items[k + 1] || this.items[k - 1];
+    this.after = neighbour?.markId ?? null;
+    this.refocus = this.ui.content.contains(document.activeElement);
+    const caret = this.mode.caretNow?.() || null, s = getSelection();
+    field.focus({preventScroll: true});
+    const r = document.createRange(); r.setStartBefore(chip);
+    const next = chip.nextSibling;
+    if (next?.nodeType === Node.TEXT_NODE && /^[  ]/.test(next.data)) r.setEnd(next, 1); else r.setEndAfter(chip);
+    s.removeAllRanges(); s.addRange(r);
+    document.execCommand('delete');
+    if (caret && field.contains(caret.startContainer)) { s.removeAllRanges(); s.addRange(caret); this.mode.caret = caret.cloneRange(); }
+    // (Focus comes back to the gallery in update(), once the draft's next pass has the list without it.)
+    this.mode.announce?.(`Reference ${this.items[k]?.n ?? ''} removed. ${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘Z' : 'Ctrl+Z'} in the message brings it back.`);
+  }
+  // Close, and bring the reference into view on the board with its mark lit (until the next typing or reference).
+  show(id) {
+    const m = this.mode.marks.get(id);
+    this.shown = true; this.pick(id);
+    this.close({focus: true});
+    if (m && !this.mode.reader) this.mode.reveal(m);
+  }
+  pick(id) {
+    if (this.picked === id) return;
+    this.picked = id;
+    this.mode.pickMark?.(id);
+  }
+
+  clicked(e) {
+    const t = e.target;
+    const rm = t.closest('[data-remove]'); if (rm) { this.remove(rm.dataset.remove); return; }
+    const step = t.closest('[data-step]'); if (step) { if (step.getAttribute('aria-disabled') !== 'true') this.step(Number(step.dataset.step)); return; }
+    if (t.closest('[data-back]')) { this.back(); return; }
+    const show = t.closest('[data-show]'); if (show) { this.show(show.dataset.show); return; }
+    const tile = t.closest('.pg-tile'); if (tile) this.enlarge(tile.dataset.markId);
+  }
+  keydown(e) {
+    if (e.isComposing) return;
+    const plain = !e.altKey && !e.ctrlKey && !e.metaKey;
+    if (this.enlarged) {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.back(); return; }
+      if (!plain) return;
+      if (e.target.closest('button') && (e.key === 'Enter' || e.key === ' ')) return;
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); this.step(e.key === 'ArrowLeft' ? -1 : 1); return; }
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); this.remove(this.enlarged); return; }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.back(); return; }
+    } else {
+      const tile = e.target.closest('.pg-tile');
+      if (tile && plain) {
+        const ids = this.items.map(i => i.markId), k = ids.indexOf(tile.dataset.markId), c = this.cols || 1;
+        const to = {ArrowLeft: k - 1, ArrowRight: k + 1, ArrowUp: k - c, ArrowDown: k + c, Home: 0, End: ids.length - 1}[e.key];
+        if (to !== undefined) { e.preventDefault(); if (to >= 0 && to < ids.length) { this.current = ids[to]; this.syncTabStop(); this.focusCurrent(); } return; }
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.enlarge(tile.dataset.markId); return; }
+        if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); this.remove(tile.dataset.markId); return; }
+      }
+    }
+    // Typing goes on in the composer (the gallery stays open).
+    if (plain && e.key.length === 1 && e.key !== ' ' && !e.target.closest('input,textarea')) this.mode.focusField();
+  }
+}
+
+// What a tile shows: when this changes, the tile is drawn again.
+function sig(i) {
+  const c = i.pictures.find(p => p.role === 'crop') || {};
+  return JSON.stringify([i.markId, i.n, i.label, c.state, c.url || '', c.reason || '']);
+}

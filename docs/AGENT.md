@@ -290,8 +290,8 @@ with the reviewer's sentence, `[n]` where the reviewer pointed, then one line pe
 ```text
 change this [1] to look more like this [2]
 
-[1] marquee, 0.9 s, board landing: part of card "Login mock" (html; placement P, item I), region x 0.10–0.43, y 0.30–0.40 of the card's own box (fractions 0 to 1 from its top left); in the page (1280 px wide): x 120–480 px, y 900–1010 px. Now (card): still there, not moved. Crop: /abs/path/1.png (894×655 px; …).
-[2] point, 3.2 s, board landing: card "Hero B" (image; placement P2, item I2), whole; the reviewer clicked at x 0.44, y 0.52 of it; in the image (1200 × 800 px): at x 528 px, y 416 px. Now (card): removed from the board since. Crop: /abs/path/2.png (…).
+[1] marquee, 0.9 s, board landing: part of card "Login mock" (html; placement P, item I), region x 0.10–0.43, y 0.30–0.40 of the card's own box (fractions 0 to 1 from its top left); in the page (1280 px wide): x 120–480 px, y 900–1010 px. Now (card): still there, not moved. Picture: /abs/path/1.png (1400×367 px; board render: …; exactly the area named, nothing drawn on it: …). Where it sits: /abs/path/1-context.png (1400×655 px; board render: …; the gesture drawn dashed in red …). Open it on the board: http://127.0.0.1:PORT/boards/landing/#items/P
+[2] marquee, 3.2 s, board landing: part of card "Pricing page" (image; placement P2, item I2), region x 0.08–0.92, y 0.30–0.41 of the card's own box (fractions 0 to 1 from its top left); in the image (2000 × 6400 px): x 120–1880 px, y 1920–2620 px. Now (card): still there, not moved. Picture: /abs/path/2.png (1760×700 px; the image item's own file, cut in the browser: pixels x 120–1880, y 1920–2620 of the 2000×6400 px image file, at its own resolution; nothing drawn on it). Where it sits: /abs/path/2-context.jpg (320×1024 px; the part of the 2000×6400 px image round it (x 0–2000, y 770–3770), scaled down to 320×1024, with the part outlined in red). Image file: /abs/screens/pricing--desk.png (resource screens:pricing--desk.png). The part is x 120–1880, y 1920–2620 px of the 2000×6400 px file. Open it on the board: http://127.0.0.1:PORT/boards/landing/#items/P2
 ```
 
 Each line says the tool, when (seconds after the reviewer began typing), the board, what was hit
@@ -305,19 +305,35 @@ tell, the target also carries `content`, the same place in the item's own coordi
 CSS pixels of an HTML page at the width the card renders it, pixels of an image file, or
 fractions of a card's content area under its title. Trust `content` over the fractions
 when the card has been resized, and for HTML that scales with the card's width.
-Empty space is a valid mark (a board position). The crop is an image file you can open:
-a render of the board around what the reviewer pointed at, with the reviewer's gesture drawn dashed in the
-board's red (a click on a whole object shows the object with a red dot at the spot), or
-for a part of an image item the image's own pixels. The margin around a gesture is a
-quarter of its larger side, so a column of a row still shows the row. If there is no picture the line says why
-(`No crop: …`) and the objects and region are still exact; never assume a picture exists.
+Empty space is a valid mark (a board position). Each reference comes with up to two pictures you
+can open, the picture first, then where it sits, and a pointer:
+
+- **Picture** (`crop`): exactly what was pointed at, with nothing drawn on it. For a part of an image item (a
+  screenshot, a photo) it is the image file's own pixels, cut at the file's resolution (scaled down only past 2000 px
+  on the long side; a tiny part is enlarged with hard edges to 256 px), and `crop.pixels` gives the part in the
+  file's pixels and the file's size. For anything else it is a render of the board as saved, clipped to the area named
+  (the snapped outline, the drawn shape, or for a click the whole thing clicked).
+- **Where it sits** (`context`, when there is one): the same thing in its surroundings with its boundary drawn in the
+  board's red. For a part of an image: the whole picture scaled down to 1024 px, or for a very tall one (a full-page
+  screenshot) a window round the part. For anything else: the board render around the gesture (a margin of a quarter
+  of its larger side) with the gesture drawn dashed, a click as a dot, the wand's area as its glitter.
+- **The pointer**: the ids (placement, item), for an image item its file (`targets[].source.file`, absolute, and its
+  `resource`), and `targets[].link`, a link that opens the board on that item. When you need more of the picture than
+  the crop shows, open the file and read the part at `crop.pixels`.
+
+A reference with no area of its own (a click on empty board space) has only the picture of the place, with a ring.
+If there is no picture the line says why (`No crop: …`) and the objects and region are still exact; never assume a
+picture exists. Pictures are PNG, or JPEG when a PNG would be over 2 MB (a photo); every picture is at most 2 MB and
+2048 px on its long side.
 
 The same data is structured under `pointing`: `source` (`typed`; later `voice`),
 `startedAt`, `sentAt`, `appearance`, `parts` (the reviewer's text runs and `{mark:n}` in reading
 order, each run with `at`/`end` in ms from `startedAt`), and `marks` (`n`, `tool`, `at`,
 `end`, `boardId`, `shape` in board coordinates, `targets` with `kind`, `id`, `boardId`,
-`itemId`, `itemKind`, `title`, `whole`, `region`, `spot`, `content` (`{x,y,w,h,unit:"px"|"fraction",of}`; `w` and `h` are 0 for a spot), `now`, and `crop` with absolute `path`,
-`width`, `height`, `from`, `box`). `refs` lists the same objects. Answer in the same
+`itemId`, `itemKind`, `title`, `whole`, `region`, `spot`, `content` (`{x,y,w,h,unit:"px"|"fraction",of}`; `w` and `h` are 0 for a spot), `now`, `link` (placements),
+`source` (image items: `{file, resource}`), and `crop` with absolute `path`, `url`,
+`width`, `height`, `from`, `box`, `pixels?` (`{x,y,w,h,width,height}`, for a part of an image file), plus `context`
+with the same fields when there is one). `refs` lists the same objects. Answer in the same
 thread with `feedback.reply`, with `changes` for what you changed, as for any comment.
 Only a message sent from the fribblr page has crops; a pointing thread written through the
 CLI or tools has `crop:null` and a note.
@@ -346,11 +362,13 @@ Round 2 adds the following, all optional on a mark:
   `element` as their common ancestor, when the reviewer meant several: 2 to 12) and `text` (a range in a document:
   `quote`, `prefix?`, `suffix?`, `start?`, `end?`, as for text comments, so you can find it in the source).
 
-Crops follow. For a mark on the board the render is the board as saved; the wand's area is drawn as the same glitter
+Pictures follow. For a mark on the board the render is the board as saved; the wand's area is drawn as the same glitter
 the reviewer saw, a snapped mark shows the outline it snapped to (dashed, full red) and the raw gesture faint. For a mark inside
 an opened item the crop is a render of the item itself, not the reviewer's screen: an HTML page loaded fresh at the reviewer's frame's size
 divided by the reviewer's zoom, scrolled where the reviewer was, the version the reviewer looked at (`place.version`), or, for a snapped or element
-mark, the snapped outline or the element's box with context. Its `from` says what it is and what it cannot reproduce
+mark, the snapped outline or the element's box with context; it is one picture with the mark drawn on it (no separate
+clean picture yet). A mark inside an opened image is cut from the image file like a part of an image card: a clean
+picture and a context view. Its `from` says what it is and what it cannot reproduce
 (text typed into the page, state its scripts built up, a running app's session). If the version is gone, the item is
 deleted, or it is a PDF or video, there is no crop and the line says why. Deleting a pointing thread removes its crops
 (`<workspaceRoot>/pointing/<threadId>/`); on server start, crop folders of threads that no longer exist are removed.

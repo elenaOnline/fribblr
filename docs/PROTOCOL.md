@@ -759,7 +759,7 @@ addressed thread for an agent moves it to sent. An unchanged status commits noth
 Refs and changes in list results add `exists`, `state` and `currentLabel`.
 Pointing messages (fribblr): `addComment` accepts an optional `pointing` object
 (`v:1`, `source` typed|voice, `startedAt`, `sentAt`, `appearance` light|dark, `parts`
-of at most 60 text runs and `{mark:n}`, `marks` of at most 20 with `n`, `tool`
+of at most 100 text runs and `{mark:n}`, `marks` of at most 40 with `n` (1 to 40), `tool`
 marquee|lasso|laser|point|keyboard|wand|click, `via` (a click only: marquee|lasso|wand|point), `at`, `end`, `boardId`, `place` (absent or `{kind:"board",boardId}`, or `{kind:"item",itemId,boardId,placementId?,version?,view:{zoom 0.05–64,scrollX,scrollY ≥ 0,width,height 1–20000,unit?,visible?:{x,y,w,h}}}`: the mark was made inside the opened item and its coordinates are the item's own; `boardId` is the mark's board), `shape` rect|path (at most
 400 points)|point|swath (`{kind:"swath",width,points}`, 2 to 400 points: the wand's band), `snap` (`{source:"object"|"dom"|"pixels",label ≤ 120,shape}`, `shape` a rect or a path of at least 3 points: the outline the reference was tidied to; a path naming several objects also carries `rings` (2 to 12 closed outlines of at least 3 points each, at most 800 points in all; `points` stays the first ring); `shape` above stays the raw gesture), `targets` of at most 12 with `kind` placement|decoration|board, `id`,
 `boardId`, `itemId`, `itemKind`, `title`, `whole`, `region` as 0..1 fractions of the
@@ -770,17 +770,31 @@ own coordinates, `unit` `px` (CSS px of an HTML page, pixels of an image file; 0
 `w` and `h` 0 for a spot, `of` a name of at most 80 characters such as `page 1280 px wide`;
 `element` (`{tag,role?,name?,text?,id?,selector,path,box:{x,y,w,h},frameUrl?}`: a DOM element, `box` in page px; `frameUrl` an app path or a loopback address; tag ≤ 40, name ≤ 200, text ≤ 300, selector and path ≤ 600), `elements` (2 to 12 such elements, only with `element` as their common ancestor) and `text` (`{quote ≤ 20,000,prefix?,suffix? ≤ 2,000,start?,end?}`, the text-comment anchor shape); unknown keys are refused). A `board` target is a board the reviewer picked with @ and has no card on
 the board, so it gets no crop of its own. Refusals state the limit in words (`A message can
-be at most 20,000 characters.`, `A message can have at most 20 references.`). A mark may carry `crop:{dataUrl,from?,box?}`, PNG or JPEG of at most 2 MB
-whose bytes are checked. Through `POST /api/operations` the server renders any other
-mark's crop (headless Chrome-family browser, `CHROMIUM_EXECUTABLE`; one render at a
-time), writes the files to `<workspaceRoot>/pointing/<threadId>/<n>.png|jpg` and only
-then writes the thread, removing the files if that fails; stored marks keep
-`crop:{path (relative to the workspace root),width,height,from,box}` or `crop:null` with
-`cropNote`, and each placement or drawing target keeps `placed`, its box when sent. A mark with `place.kind:"item"` is cropped from a render of the item itself (its saved HTML page at the reviewer's frame size divided by zoom, scrolled where the reviewer was, the version `place.version` names; an image at its own size; a document as the reader draws it), never the reviewer's screen; `crop.from` says what the render cannot reproduce, and a gone version, a deleted item, a PDF/video or a remote page gets a note instead. `view.visible` (finite x, y; w and h above 0, in the marks' own coordinates) is the part of the item that was on screen: the crop shows it, or the mark with context when the mark lay partly outside it; without it a zoomed item's crop is stated to show the whole window. A render failure becomes a plain note naming what could not be drawn, never the browser's exception. Comment pins and every thread's pointing marks are hidden in board crops. A wand's swath is drawn on the crop as its glitter. Deleting a pointing thread's first message removes `<workspaceRoot>/pointing/<threadId>/`; starting the server removes such folders whose thread no longer exists. Any
+be at most 20,000 characters.`, `A message can have at most 20 references.`). Pictures never travel inside an
+operation: a mark may name pictures already on the server, `crop:{draft,from? ≤ 800,box?,pixels?}` and
+`context:{draft,from?,box?,pixels?}` (`context` only with `crop`; `pixels` `{x,y,w,h,width,height}`, integers, the
+part of an image file in its own pixels and the file's size); a `dataUrl` is refused. A draft picture is uploaded on its
+own: `POST /api/pointing/drafts` with the picture's bytes as the body (`Content-Type: image/png` or `image/jpeg`, at
+most 2 MB and 2048 px on its long side, bytes checked; the same origin and `x-tinka-workspace` checks as any write)
+answers `{id,url,width,height,bytes,type,extension,at}`; `GET`/`HEAD /api/pointing/drafts/<id>` serves it and `DELETE`
+removes it. `POST /api/pointing/renders` with `{appearance?,marks}` (marks as in a message, validated the same way)
+renders them now and answers `{pictures:[{n,crop:{draft,url,width,height,bytes,type,from,box?},context?}|{n,note}]}`;
+a send that names those drafts keeps the render's own `from` and `box`. Draft pictures not sent within a day are
+removed (on start and at most every ten minutes after an upload; at most 600 wait at once, oldest out first). Through
+`POST /api/operations` the server copies each named draft picture into the thread's folder and renders any other mark
+(headless Chrome-family browser, `CHROMIUM_EXECUTABLE`; one render at a time): a board render makes a clean picture of
+exactly the area named (`crop`, nothing drawn) and the view with the gesture drawn (`context`), JPEG when a PNG would
+be over 2 MB. Files go to `<workspaceRoot>/pointing/<threadId>/<n>.png|jpg` and `<n>-context.png|jpg`, and only then
+is the thread written, removing the files if that fails; once it is written the draft copies are removed. A named draft
+picture that is gone refuses the message with 409, `code:"POINTING_PICTURE_MISSING"` and `missing` (the mark numbers),
+before any render. Stored marks keep `crop:{path (relative to the workspace root),width,height,from,box?,pixels?}` or
+`crop:null` with `cropNote`, optionally `context` of the same shape, and each placement or drawing target keeps
+`placed`, its box when sent. A mark with `place.kind:"item"` is cropped from a render of the item itself (its saved HTML page at the reviewer's frame size divided by zoom, scrolled where the reviewer was, the version `place.version` names; an image at its own size; a document as the reader draws it), never the reviewer's screen; `crop.from` says what the render cannot reproduce, and a gone version, a deleted item, a PDF/video or a remote page gets a note instead. `view.visible` (finite x, y; w and h above 0, in the marks' own coordinates) is the part of the item that was on screen: the crop shows it, or the mark with context when the mark lay partly outside it; without it a zoomed item's crop is stated to show the whole window. A render failure becomes a plain note naming what could not be drawn, never the browser's exception. Comment pins and every thread's pointing marks are hidden in board crops. A wand's swath is drawn on the crop as its glitter. Deleting a pointing thread's first message removes `<workspaceRoot>/pointing/<threadId>/`; starting the server removes such folders whose thread no longer exists. Any
 other writer (CLI, tools) gets `crop:null` and a note. `feedback.list` with bodies adds
-`pointing.read` (plain text), absolute `crop.path`, `crop.url` and each target's `now`
-(state, current label and box). `GET /api/pointing/<threadId>/<n>` serves a crop image
-read-only. A request body over 1 MB is accepted (up to 16 MB) only for a pointing
+`pointing.read` (plain text), absolute `crop.path` and `context.path`, `crop.url` and `context.url`, and on each target
+its `now` (state, current label and box), `link` (a placement: the board opened on it, `#items/<placementId>`) and, for
+an image item, `source:{file,resource}` (the image file's absolute path). `GET /api/pointing/<threadId>/<n>` and
+`/<n>-context` serve the pictures read-only. A request body over 1 MB is accepted (up to 2 MB) only for a pointing
 `addComment`.
 
 GET `/api/feedback` accepts boardId,itemId,threadId,resolved,limit,cursor and

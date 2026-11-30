@@ -17,7 +17,8 @@ import {addPointingComment,renderQueue} from '../lib/pointing-send.mjs';
 import {markBox,glitterOf,layersOf,itemRenderSource,cropMarks,ringsOf,plainFailure,renderFailed} from '../lib/pointing-crop.mjs';
 import {callTool} from '../lib/tools.mjs';
 import {inflateSync} from 'node:zlib';
-import {decodeCropDataUrl,pointingRoot,sweepCrops} from '../lib/pointing-files.mjs';
+import {decodePicture,pointingRoot,sweepCrops,saveDraftPicture,draftPicture,draftsRoot,sweepDraftPictures} from '../lib/pointing-files.mjs';
+import {renderDraftPictures} from '../lib/pointing-send.mjs';
 import {listen,closeAppServer} from '../server.mjs';
 
 const robin={id:'robin',label:'Robin',kind:'human'};
@@ -28,7 +29,7 @@ function jpegBytes(width,height){
   const sof=Buffer.from([0xff,0xc0,0,11,8,height>>8,height&255,width>>8,width&255,1,1,0x11,0]);
   return Buffer.concat([Buffer.from([0xff,0xd8,0xff,0xe0,0,16,0x4a,0x46,0x49,0x46,0,1,1,0,0,1,0,1,0,0]),sof,Buffer.from([0xff,0xd9])]);
 }
-const jpegUrl=`data:image/jpeg;base64,${jpegBytes(40,30).toString('base64')}`;
+
 const exists=file=>stat(file).then(()=>true,()=>false);
 
 async function fixture(t){
@@ -100,33 +101,72 @@ test('a reused thread id is refused without touching the first thread\'s crops',
   assert.deepEqual((await readdir(path.join(pointingRoot(f.config),'pt1'))).sort(),['1.png','2.png']);
 });
 
-test('a client\'s own pixels win over the render for that mark; the render covers the rest',async t=>{
+test('pictures already on the server (a draft\'s) win over the render for that mark; the render covers the rest',async t=>{
   const f=await fixture(t),log=[];
-  const pointing=message(f);pointing.marks[0].crop={dataUrl:jpegUrl,from:'the image file at full size',box:{x:5,y:6,w:7,h:8}};
+  const crop=await saveDraftPicture(f.config,jpegBytes(40,30)),context=await saveDraftPicture(f.config,png);
+  const pointing=message(f);
+  pointing.marks[0].crop={draft:crop.id,from:'the image file at full size',box:{x:5,y:6,w:7,h:8},pixels:{x:10,y:20,w:40,h:30,width:1600,height:4000}};
+  pointing.marks[0].context={draft:context.id,from:'the whole picture, the part outlined'};
   await addPointingComment(f.config,operation(f,pointing),{url:'http://127.0.0.1:1/',cropper:fakeCropper(log)});
   assert.deepEqual(log[0].marks,[2],'the cropper was asked only for mark 2');
   const [first,second]=(await threadOf(f)).pointing.marks;
   assert.equal(first.crop.width,40);assert.equal(first.crop.height,30);assert.equal(first.crop.from,'the image file at full size');assert.deepEqual(first.crop.box,{x:5,y:6,w:7,h:8});
-  assert.ok(first.crop.path.endsWith('1.jpg'));assert.equal(second.crop.from,'fake render of mark 2');
+  assert.deepEqual(first.crop.pixels,{x:10,y:20,w:40,h:30,width:1600,height:4000});
+  assert.ok(first.crop.path.endsWith('/pt1/1.jpg'));assert.ok(first.context.path.endsWith('/pt1/1-context.png'));assert.equal(first.context.url,'/api/pointing/pt1/1-context');
+  assert.equal(second.crop.from,'fake render of mark 2');assert.equal(second.context,undefined);
   assert.equal((await readFile(first.crop.path)).length,jpegBytes(40,30).length);
+  // The draft copies went once the thread was written.
+  assert.equal(await draftPicture(f.config,crop.id),null);assert.equal(await draftPicture(f.config,context.id),null);
 });
 
-test('bad crop pixels are refused before any render or write',async t=>{
+test('a picture is never inside an operation; a draft picture that is gone refuses the message, naming the marks',async t=>{
   const f=await fixture(t),log=[];
-  const refuse=async(dataUrl,why)=>{
-    const pointing=message(f);pointing.marks[0].crop={dataUrl};
-    await assert.rejects(addPointingComment(f.config,operation(f,pointing),{url:'http://127.0.0.1:1/',cropper:fakeCropper(log)}),{status:400},why);
-  };
-  await refuse(`data:image/png;base64,${Buffer.from('this is not a picture at all, just words').toString('base64')}`,'text labelled png');
-  await refuse(`data:image/jpeg;base64,${PNG_1X1}`,'png bytes labelled jpeg');
-  await refuse(`data:image/gif;base64,${PNG_1X1}`,'gif');
-  await refuse('data:image/png;base64,not base64!','not base64');
-  await refuse(`data:image/png;base64,${Buffer.concat([png.subarray(0,33),Buffer.alloc(2*1024*1024)]).toString('base64')}`,'over 2 MB');
-  assert.equal(log.length,0);assert.equal(await exists(path.join(pointingRoot(f.config),'pt1')),false);
-  assert.equal((await listFeedback(f.config,{})).threads.length,0);
-  // the decoder itself
-  assert.deepEqual({...decodeCropDataUrl(pngUrl),bytes:undefined},{bytes:undefined,extension:'png',width:1,height:1});
-  assert.equal(decodeCropDataUrl(jpegUrl).extension,'jpg');
+  const pointing=message(f);pointing.marks[0].crop={dataUrl:`data:image/png;base64,${PNG_1X1}`};
+  await assert.rejects(addPointingComment(f.config,operation(f,pointing),{url:'http://127.0.0.1:1/',cropper:fakeCropper(log)}),{status:400,message:/uploaded on its own first/});
+  const gone=message(f);gone.marks[1].crop={draft:'p'+'0'.repeat(24)};
+  await assert.rejects(addPointingComment(f.config,operation(f,gone),{url:'http://127.0.0.1:1/',cropper:fakeCropper(log)}),error=>error.status===409&&error.code==='POINTING_PICTURE_MISSING'&&error.missing.join()==='2'&&!/draft|POINTING/.test(error.message));
+  assert.equal(log.length,0,'no render before the refusal');assert.equal((await listFeedback(f.config,{})).threads.length,0);
+});
+
+test('a picture\'s bytes are checked and bounded: PNG or JPEG, at most 2 MB and 2048 px on its long side',async t=>{
+  const f=await fixture(t);
+  assert.deepEqual({...decodePicture(png),bytes:undefined},{bytes:undefined,extension:'png',type:'image/png',width:1,height:1});
+  assert.equal(decodePicture(jpegBytes(40,30)).extension,'jpg');
+  const refuse=(bytes,why,status=400)=>assert.throws(()=>decodePicture(bytes),error=>error.status===status&&!/IHDR|SOF|parse/i.test(error.message),why);
+  refuse(Buffer.from('this is not a picture at all, just words'),'text');
+  refuse(Buffer.alloc(0),'empty');
+  refuse(Buffer.concat([png.subarray(0,33),Buffer.alloc(2*1024*1024)]),'over 2 MB',413);
+  const wide=Buffer.from(png);wide.writeUInt32BE(4000,16);refuse(wide,'4000 px wide',413);
+  refuse(jpegBytes(3000,10),'3000 px wide JPEG',413);
+  await assert.rejects(saveDraftPicture(f.config,Buffer.from('words')),{status:400});
+  assert.deepEqual(await readdir(draftsRoot(f.config)).catch(()=>[]),[],'nothing written for a refused picture');
+});
+
+test('a draft\'s pictures that are never sent go after a day (and the oldest past the count); sent ones are not touched',async t=>{
+  const f=await fixture(t);
+  const a=await saveDraftPicture(f.config,png),b=await saveDraftPicture(f.config,png),c=await saveDraftPicture(f.config,png);
+  assert.ok(a.url.endsWith(a.id));assert.ok(await draftPicture(f.config,a.id));
+  const later=Date.now()+25*60*60*1000;
+  assert.deepEqual((await sweepDraftPictures(f.config,{now:Date.now(),maxFiles:2})).length,1,'the oldest past the count');
+  assert.deepEqual((await sweepDraftPictures(f.config,{now:later})).length,2,'the rest after a day');
+  assert.deepEqual(await readdir(draftsRoot(f.config)),[]);
+  for(const p of [a,b,c])assert.equal(await draftPicture(f.config,p.id),null);
+});
+
+test('preview renders for a draft: each mark\'s clean picture and its context become draft pictures, reused by the send',async t=>{
+  const f=await fixture(t),log=[];
+  const clean={png,width:1,height:1,from:'clean render',box:{x:1,y:2,w:3,h:4}};
+  const cropper=async({marks})=>{log.push(marks.map(m=>m.n));return marks.map(m=>m.n===1?{png,width:1,height:1,from:'drawn render',box:{x:0,y:0,w:9,h:9},clean}:{note:'No crop: the board has nothing drawn to place the region by.'});};
+  const marks=message(f).marks;
+  const out=await renderDraftPictures(f.config,{appearance:'light',marks},{url:'http://127.0.0.1:1/',cropper});
+  assert.equal(out[0].crop.from,'clean render');assert.equal(out[0].context.from,'drawn render');assert.match(out[1].note,/nothing drawn/);
+  const pointing=message(f);pointing.marks[0].crop={draft:out[0].crop.draft};pointing.marks[0].context={draft:out[0].context.draft};
+  await addPointingComment(f.config,operation(f,pointing),{url:'http://127.0.0.1:1/',cropper});
+  assert.deepEqual(log,[[1,2],[2]],'the send rendered only the mark without a picture');
+  const [first]=(await threadOf(f)).pointing.marks;
+  assert.equal(first.crop.from,'clean render','the server\'s own description, not the client\'s');assert.deepEqual(first.crop.box,{x:1,y:2,w:3,h:4});assert.equal(first.context.from,'drawn render');
+  // A bad mark is refused before any render.
+  await assert.rejects(renderDraftPictures(f.config,{marks:[{...marks[0],tool:'pen'}]},{url:'http://127.0.0.1:1/',cropper}),{status:400});
 });
 
 test('the validator: appearance, unknown keys, stored-only fields and forged crop paths are refused',async t=>{
@@ -135,10 +175,13 @@ test('the validator: appearance, unknown keys, stored-only fields and forged cro
   const cases=[
     p=>{p.appearance='sepia';},
     p=>{p.marks[0].crop={path:'pointing/pt1/1.png',width:1,height:1,from:'forged'};},
-    p=>{p.marks[0].crop={dataUrl:pngUrl,extra:1};},
+    p=>{p.marks[0].crop={draft:'p'+'1'.repeat(24),extra:1};},
     p=>{p.marks[0].crop={from:'no pixels'};},
     p=>{p.marks[0].targets[0].placed={x:0,y:0,w:1,h:1};},
-    p=>{p.marks[0].crop={dataUrl:pngUrl,box:{x:0,y:0,w:-1,h:1}};},
+    p=>{p.marks[0].crop={draft:'p'+'1'.repeat(24),box:{x:0,y:0,w:-1,h:1}};},
+    p=>{p.marks[0].crop={draft:'../../etc/passwd'};},
+    p=>{p.marks[0].context={draft:'p'+'1'.repeat(24)};},
+    p=>{p.marks[0].crop={draft:'p'+'1'.repeat(24),pixels:{x:0,y:0,w:0,h:1,width:1,height:1}};},
   ];
   for(const [i,change] of cases.entries()){const p=message(f);change(p);await assert.rejects(send(p),{status:400},`case ${i}`);}
   assert.equal(await exists(pointingRoot(f.config)),false);
@@ -169,7 +212,7 @@ test('renders run one at a time',async t=>{
 
 test('a pointing thread written without the server (CLI, tools, an agent) has no crops and says so; client pixels are not kept',async t=>{
   const f=await fixture(t);
-  const pointing=message(f);pointing.marks[0].crop={dataUrl:pngUrl};
+  const pointing=message(f);pointing.marks[0].crop={draft:'p'+'1'.repeat(24)};
   await f.op(operation(f,pointing));
   const marks=(await threadOf(f)).pointing.marks;
   for(const mark of marks){assert.equal(mark.crop,null);assert.match(mark.cropNote,/^No crop: .*did not come through the running app/);}
@@ -184,7 +227,7 @@ test('pointing.read: the reviewer sentence with [n], then each mark with what it
   assert.equal(lines[0],'change this [1] to look more like this [2]');assert.equal(lines[1],'');
   assert.match(lines[2],new RegExp(`^\\[1\\] marquee, 0\\.9 s, board landing: part of card "Login mock" \\(html; placement ${f.login.placementId}, item ${f.login.itemId}\\), region x 0\\.10–0\\.43, y 0\\.30–0\\.40 of the card's own box`));
   assert.match(lines[2],/Now \(card\): still there, not moved\./);
-  assert.match(lines[2],new RegExp(`Crop: ${path.join(f.config.workspaceRoot,'pointing','pt1','1.png').replace(/[.*+?^${}()|[\]\\]/g,'\\$&')} \\(1×1 px; fake render of mark 1\\)\\.$`));
+  assert.match(lines[2],new RegExp(`Picture: ${path.join(f.config.workspaceRoot,'pointing','pt1','1.png').replace(/[.*+?^${}()|[\]\\]/g,'\\$&')} \\(1×1 px; fake render of mark 1\\)\\. Open it on the board: http://127\\.0\\.0\\.1:\\d+/boards/landing/#items/${f.login.placementId}$`));
   assert.match(lines[3],new RegExp(`^\\[2\\] point, 3\\.2 s, board landing: card "Hero B" \\(image; placement ${f.hero.placementId}, item ${f.hero.itemId}\\), whole\\. Now \\(card\\): still there, not moved\\.`));
   assert.match(lines.at(-1),/^Times are seconds after the reviewer began typing \(2026-11-24T10:00:00.000Z\)\. Reply in this thread with feedback\.reply\.$/);
   // later: the first card is moved and resized, the second is removed from the board
@@ -270,8 +313,8 @@ test('what a person reads when a message is refused names the limit, not a field
   await assert.rejects(()=>f.op({type:'addComment',id:'a3',boardId:'landing',author:robin,body:'  '}),{message:'A message cannot be empty.'});
   const refs=Array.from({length:21},(_,i)=>({kind:'item',id:`item-${i}`,label:'x'}));
   await assert.rejects(()=>f.op({type:'addComment',id:'a4',boardId:'landing',author:robin,body:'hi',refs}),{message:'A message can have at most 20 references.'});
-  const marks=Array.from({length:21},(_,n)=>({n:n+1,tool:'point',at:0,end:0,boardId:'landing',shape:{kind:'point',x:1,y:1},targets:[],crop:null}));
-  await assert.rejects(()=>f.op(operation(f,message(f,{marks}),{id:'a5'})),{message:'A message can have at most 20 marks.'});
+  const marks=Array.from({length:41},(_,n)=>({n:n+1,tool:'point',at:0,end:0,boardId:'landing',shape:{kind:'point',x:1,y:1},targets:[],crop:null}));
+  await assert.rejects(()=>f.op(operation(f,message(f,{marks}),{id:'a5'})),{message:'A message can have at most 40 marks.'});
 });
 
 test('crop boxes: context grows with the gesture, a whole-object click shows the object, a picked board has no card to find',()=>{
@@ -328,21 +371,44 @@ test('the crop route serves a thread\'s own crops and nothing else',async t=>{
   assert.equal((await fetch(`${base}api/pointing/pt1/1`,{method:'POST',headers:{'content-type':'application/json'},body:'{}'})).status>=400,true);
 });
 
-test('through the running server: a message with a client crop is written whole, and a body over 1 MB only passes for a pointing message',async t=>{
+test('through the running server: pictures are uploaded on their own, the message names them, and stays small',async t=>{
   const f=await fixture(t);
   const server=await listen(f.config,{port:0});t.after(()=>closeAppServer(server));
   const base=`http://127.0.0.1:${server.address().port}/`;
-  const post=body=>fetch(`${base}api/operations`,{method:'POST',headers:{'content-type':'application/json',origin:base.slice(0,-1),'x-tinka-workspace':f.config.workspaceId},body:JSON.stringify(body)});
-  // Both marks bring their own pixels, so no browser is needed here.
-  const pointing=message(f);for(const mark of pointing.marks)mark.crop={dataUrl:pngUrl};
+  const headers={origin:base.slice(0,-1),'x-tinka-workspace':f.config.workspaceId};
+  const post=body=>fetch(`${base}api/operations`,{method:'POST',headers:{...headers,'content-type':'application/json'},body:JSON.stringify(body)});
+  const upload=(bytes,type='image/png',extra={})=>fetch(`${base}api/pointing/drafts`,{method:'POST',headers:{...headers,'content-type':type,...extra},body:bytes});
+  // One picture per request; each answers with its id, size and where to see it.
+  const saved=[];for(let i=0;i<2;i++){const r=await upload(png);assert.equal(r.status,200,await r.clone().text());saved.push(await r.json());}
+  assert.equal(saved[0].width,1);assert.match(saved[0].url,/^\/api\/pointing\/drafts\/p[a-f0-9]{24}$/);
+  assert.equal((await fetch(`${base}${saved[0].url.slice(1)}`)).status,200);
+  // Refused: not a picture, the wrong type, another origin, no workspace header, over the bound.
+  assert.equal((await upload(Buffer.from('words'))).status,400);
+  assert.equal((await upload(png,'application/json')).status,415);
+  assert.equal((await fetch(`${base}api/pointing/drafts`,{method:'POST',headers:{'content-type':'image/png',origin:'http://evil.example','x-tinka-workspace':f.config.workspaceId},body:png})).status,403);
+  assert.equal((await fetch(`${base}api/pointing/drafts`,{method:'POST',headers:{'content-type':'image/png',origin:base.slice(0,-1)},body:png})).status,403);
+  assert.equal((await upload(Buffer.alloc(2*1024*1024+10))).status,413);
+  // A dropped one goes.
+  const third=await (await upload(png)).json();
+  assert.equal((await fetch(`${base}api/pointing/drafts/${third.id}`,{method:'DELETE',headers})).status,200);
+  assert.equal((await fetch(`${base}api/pointing/drafts/${third.id}`)).status,404);
+  const pointing=message(f);pointing.marks.forEach((mark,i)=>{mark.crop={draft:saved[i].id};});
   const response=await post(operation(f,pointing));
   assert.equal(response.status,200,await response.clone().text());
   const thread=await threadOf(f);
   assert.ok(thread.pointing.marks.every(mark=>mark.crop&&mark.crop.path.endsWith('.png')));
   assert.equal((await fetch(`${base}${thread.pointing.marks[1].crop.url.slice(1)}`)).status,200);
-  // 1 MB+ of anything else is refused as before
+  assert.equal((await fetch(`${base}${saved[0].url.slice(1)}`)).status,404,'the draft copy went with the send');
+  // A gone picture: 409 with the marks, in plain words.
+  const again=message(f);again.marks[0].crop={draft:saved[0].id};
+  const missing=await post(operation(f,again,{id:'pt9'}));
+  assert.equal(missing.status,409);const said=await missing.json();
+  assert.equal(said.code,'POINTING_PICTURE_MISSING');assert.deepEqual(said.missing,[1]);assert.equal(said.error,'A picture of this message was no longer on the server');
+  // Over 2 MB is refused for any operation, a pointing message too: its pictures are never in it.
   const big=await post({type:'addComment',boardId:'landing',author:robin,body:'x'.repeat(1_100_000)});
   assert.equal(big.status,413);
+  const heavy=message(f);heavy.parts[0].text='y'.repeat(2_100_000);
+  assert.equal((await post(operation(f,heavy,{id:'pt8'}))).status,413);
 });
 
 const browser=process.env.CHROMIUM_EXECUTABLE;
@@ -355,13 +421,17 @@ test('end to end: the server renders the crops of a real board with a headless b
   const response=await post(operation(f,pointing));
   assert.equal(response.status,200,await response.clone().text());
   const marks=(await threadOf(f)).pointing.marks;
-  assert.match(marks[0].crop.from,/the gesture drawn dashed in red \(#B33830\)/);assert.match(marks[1].crop.from,/the spot the reviewer clicked marked with a dot in red/);
-  for(const mark of marks){
-    assert.ok(mark.crop,`mark ${mark.n} has a crop: ${mark.cropNote}`);
-    const bytes=await readFile(mark.crop.path);
-    assert.equal(bytes.subarray(1,4).toString(),'PNG');assert.equal(bytes.readUInt32BE(16),mark.crop.width);assert.ok(mark.crop.width>50);
-    assert.ok(mark.crop.box&&mark.crop.box.w>0);
+  // The clean picture first (exactly the area named, nothing drawn), then the view with the gesture drawn as its context.
+  assert.match(marks[0].crop.from,/exactly the area named, nothing drawn on it: board box x 30 y 60 w 100 h 20/);
+  assert.match(marks[0].context.from,/the gesture drawn dashed in red \(#B33830\)/);assert.match(marks[1].context.from,/the spot the reviewer clicked marked with a dot in red/);
+  for(const mark of marks)for(const picture of [mark.crop,mark.context]){
+    assert.ok(picture,`mark ${mark.n} has its pictures: ${mark.cropNote}`);
+    const bytes=await readFile(picture.path);
+    assert.equal(bytes.subarray(1,4).toString(),'PNG');assert.equal(bytes.readUInt32BE(16),picture.width);assert.ok(picture.width>50);
+    assert.ok(picture.box&&picture.box.w>0);
   }
+  assert.deepEqual(marks[0].crop.box,{x:30,y:60,w:100,h:20});
+  assert.ok(marks[0].context.box.w>100,'the context has room round the area');
 });
 
 
@@ -426,7 +496,7 @@ test('round 2 pointing.read: a click on a button inside an opened, scrolled page
   assert.match(line,/On card "Login mock" \(html; placement \S+, item \S+\)\./);
   assert.doesNotMatch(line,/region x|fractions 0 to 1/,'the card\'s own fractions mean nothing inside the item');
   assert.match(line,/Element: <button> "Sign in"; id signin; selector button#signin; path main > form#login > button#signin; box x 132, y 1220, 105×38 px of the page \(document coordinates, scroll included; the page was scrolled to y 900, so it sat at y 320 in the reviewer's view\); in the frame \/resources\/work\/login\.html\?tinka=off\./);
-  assert.match(line,/Now \(card\): still there, not moved\. Crop: /);
+  assert.match(line,/Now \(card\): still there, not moved\. Picture: /);
 });
 
 test('round 2 pointing.read: click via, the wand and what it covered, snapping to an object, a union, a text range, mixed places',async t=>{
