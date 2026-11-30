@@ -263,7 +263,7 @@ export function analyse(rgba, w, h, {scale = 1, debug = null} = {}) {
     comps.push({x0, y0, x1, y1, area, strong, peak: peak / 100, w: x1 - x0 + 1, h: y1 - y0 + 1});
   }
   const MAXH = 70, glyphs = [], blobs = [], frames = [], found = [...boxes, ...rects];
-  const frameOf = c => found.some(b => Math.abs(b.x - c.x0) <= 4 && Math.abs(b.y - c.y0) <= 4 && Math.abs(b.x + b.w - 1 - c.x1) <= 4 && Math.abs(b.y + b.h - 1 - c.y1) <= 4);
+  const frameOf = c => found.find(b => Math.abs(b.x - c.x0) <= 4 && Math.abs(b.y - c.y0) <= 4 && Math.abs(b.x + b.w - 1 - c.x1) <= 4 && Math.abs(b.y + b.h - 1 - c.y1) <= 4);
   // A component that is mostly empty inside and encloses other ink (two or more components wholly inside its box, as
   // the letters of a label are) is a frame drawn round them, not a letter: the outline of a button, a pill or a window
   // whose fill is a gradient or a shadow, so the flood fill of step 4 and the straight sides of step 5 miss it. It is a
@@ -280,9 +280,13 @@ export function analyse(rgba, w, h, {scale = 1, debug = null} = {}) {
   };
   for (const c of comps) {
     if (c.strong < 2) continue;
-    // (A box's own outline, found by its fill or its sides too, is that box: kept as the outline, which is closed.)
-    if (c.w >= 24 && c.h >= 14 && c.area / (c.w * c.h) < 0.45 && encloses(c)) { frames.push({kind: 'box', x: c.x0, y: c.y0, w: c.w, h: c.h, conf: 0.6, frame: true}); continue; }
-    if (c.w >= 10 && c.h >= 10 && frameOf(c)) continue; // a box's own outline (a bordered button), not a glyph
+    const own = c.w >= 10 && c.h >= 10 ? frameOf(c) : null;
+    if (c.w >= 24 && c.h >= 14 && c.area / (c.w * c.h) < 0.45 && encloses(c)) {
+      // (the outline of a box found by its fill or its sides: that box, now known to be closed; else a box of its own)
+      if (own) own.frame = true; else frames.push({kind: 'box', x: c.x0, y: c.y0, w: c.w, h: c.h, conf: 0.6, frame: true});
+      continue;
+    }
+    if (own) continue; // a box's own outline (a bordered button), not a glyph
     if ((c.w > 40 && c.h <= 3) || (c.h > 40 && c.w <= 3)) continue; // a thin line
     if (c.h <= MAXH && c.w <= 12 * Math.max(c.h, 8)) {
       if (c.w > 4 * MAXH && c.area / (c.w * c.h) < 0.2) continue; // a frame drawn as one component
