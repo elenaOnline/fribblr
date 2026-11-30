@@ -972,7 +972,7 @@ Board (the Keyboard shortcuts sheet, `keyboardShortcuts()`; handlers in `workspa
 | E | Edit the selected (or focused) Markdown document |
 | C, ⇧C | Comment tool (Enter or Space on a focused item drops the pin), show or hide comments |
 | N | Quick jot |
-| P | Point and type (`pointing-mode.js`): inside it ⌥/Alt + M · L · W · P pick Marquee · Lasso · Wand · Point; ⌥/Alt + [ · ] make the wand narrower, wider; ⌘ (Ctrl off a Mac) held while pointing takes exactly what the user drew (no snapping); ↑ · ↓ while the button is held, ⌥/Alt + ↑ · ↓ after, take the reference at the caret one level larger or smaller; ⌥/Alt + R points at the selection (else the item that had focus); ⌥/Alt + A opens the attachments gallery, goes into it, or back to the composer (`pointing-gallery.js`); ⌥/Alt + = · − · 0 · 1 zoom in, out, 100%, fit; Enter sends (never while the @ list is open); Escape leaves |
+| P | Point and type (`pointing-mode.js`): inside it ⌥/Alt + M · L · W · P pick Marquee · Lasso · Wand · Point; ⌥/Alt + [ · ] make the wand narrower, wider; ⌘ (Ctrl off a Mac) held while pointing takes exactly what the user drew (no snapping); ↑ · ↓ while the button is held, ⌥/Alt + ↑ · ↓ after, take the reference at the caret (or the one chosen: its chip clicked, its gallery tile focused) one level larger or smaller; ⌥/Alt + R points at the selection (else the item that had focus); ⌥/Alt + A opens the references gallery, goes into it, or back to the composer (`pointing-gallery.js`); ⌥/Alt + = · − · 0 · 1 zoom in, out, 100%, fit; Enter sends (never while the @ list is open); Escape leaves |
 | ? | Keyboard shortcuts |
 | Shift+F10, context-menu key | Card menu on a focused card; board menu on the focused canvas |
 | ⌥ / Alt + F10 | The drawn-object bar, from anywhere outside a field (`whiteboard.js` `focusBarKey`); Escape on the bar returns to its object |
@@ -1401,10 +1401,13 @@ outside, Tab out and × keep the draft; Cancel drops it. Focus returns to the op
 **Point and type.** `pointing-mode.js`, `pointing-gallery.js`, `pointing-attach.js`, `pointing-reader.js`, `pointing-guard.js`, `pointing-geometry.js`, `pointing-wand.js`, `pointing-snap.js`, `pointing-thread.js`, `pointing.css`.
 A mode, not a popup: P (or the rail's Point and type key, its own `ui-toolbar-group` appended to `#edit-tools`) shows
 a bar where the rail was (`section.pointing-bar`, `data-height="float"`) and a `<canvas>` sheet over `#viewport`.
-- The attachments gallery (`pointing-gallery.js`): a key at the composer's side (`.pointing-attach-key`, before Send)
+- The references gallery (`pointing-gallery.js`; it says references, as the rest of pointing does): a key at the composer's side (`.pointing-attach-key`, before Send)
   with the count in mono, always present at a fixed width so the composer never changes size; with no references it
   is `aria-disabled` and its tip says why. It opens a non-modal `sharedPopover` (`#pointing-gallery`, hosted in the
-  reader's dialog when the bar is there), anchored to the bar (and its status line), side top: an even grid of the
+  reader's dialog when the bar is there), hung from a fixed top edge under the top bar (as near it as 640 px of panel
+  allows) and centred on the bar, with every column from the first reference, so it never moves or changes width while
+  open; its height is the room down to the bar (and its status line), and the header says how many tiles are below the
+  grid's edge. An even grid of the
   draft's pictures (`attachments.list()`, the server's own draft files), each with its number, name and size, or
   "Being made", or the reason it has none. Opened code-side (`api.open`), so the key writes `aria-haspopup`,
   `aria-controls` and `aria-expanded` itself; `initial-focus` and `final-focus` are `none`. A pointer open leaves focus
@@ -1500,11 +1503,15 @@ a bar where the rail was (`section.pointing-bar`, `data-height="float"`) and a `
   else the drawn shape stands); a click takes the smallest thing under it, raised to its paragraph or to the control
   whose text it is; a wand loop is a lasso, a flat pass under text takes the line above it (or the words it ran under),
   a sweep the thing its centre line spans. Nothing has to be a share of the card: the card is the root of the tree.
-  While dragging, what it will take is named in a red tag under the outline ("3 lines of text", "box", "as drawn").
-  Each such mark keeps its ladder of levels (in memory, not sent): ↑ ↓ during the drag, ⌥↑ ⌥↓ after (the chip before
-  the caret, else the first after it; `stepMark`), or the two small keys beside the newest number
-  (`.pointing-step`, Larger part / Smaller part) take it one level larger or smaller; below the smallest is the drawn
-  shape. A photo (little flat ground or text) has no tree and keeps the round-2 edge regions.
+  While dragging, what it will take is named in a red tag under the outline, in the chip's own words ("3 lines of
+  text", "box", "label \"Name\"", "as drawn"), on board things too. A thing is compared with the gesture drawn round it
+  with room and the one drawn tight to its edge (a marquee tight round a button is the button, not its label).
+  Each such mark keeps its ladder of levels (in memory, not sent): ↑ ↓ during the drag, ⌥↑ ⌥↓ after (the reference
+  chosen by clicking its chip or focusing its gallery tile, else the chip before the caret, else the first after it;
+  `stepMark`), or the two small keys beside that reference's number (`.pointing-step`, Larger part / Smaller part; a
+  press on them that moves is a gesture, `stepPress` in the guard) take it one level larger or smaller; below the
+  smallest is the drawn shape. A thing on the board itself has the board's nesting as its ladder (`boardPick`: a block,
+  its container). A note shown on its card has its words as a tree (`noteSnap`). A photo (little flat ground or text) has no tree and keeps the round-2 edge regions.
 - A click (no drag) with any tool is recorded as `tool: "click"` with the active tool in `via`.
 - Keyboard-only: ⌥R (and the bar's Point at the selection key, `aria-keyshortcuts="Alt+R"`, `aria-disabled` with
   nothing to point at) makes one whole mark over the board's selection, else the item that had focus when the user entered;
