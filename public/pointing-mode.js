@@ -478,8 +478,10 @@ class PointingMode {
       this.boardSheet.hidden = true; this.layer.hidden = !this.sent;
       this.sheet = r.sheet; this.ctx = r.ctx; this.sheet.hidden = false; this.sheet.dataset.tool = this.tool;
       // Zooming out never leaves the item while pointing (as on the board); leaving the mode gives it back.
-      info.canvas.locked = true; info.canvas.gate?.reset?.(); info.canvas.apply?.();
       if (!this.savedReader || this.savedReader.key !== r.key) this.savedReader = {key: r.key, frame: info.frame, view: {...info.canvas.view}, fitted: info.canvas.fitted, expanded: !!info.canvas.expanded, scroll: r.scroll()};
+      // The composer now floats over the stage's foot: fit keeps the item above it (reader-canvas.js coverBottom), and
+      // the item can be moved up from under it.
+      info.canvas.locked = true; info.canvas.gate?.reset?.(); if (info.canvas.resize) info.canvas.resize(); else info.canvas.apply?.();
     } else {
       const footer = document.querySelector('.canvas-footer');
       if (footer && this.bar.nextElementSibling !== footer) footer.before(this.bar);
@@ -584,7 +586,16 @@ class PointingMode {
     const t = e.target;
     if (!(t instanceof Node) || !this.bar.contains(t) || t.closest?.('.cref-picker')) return false;
     if (!this.field.contains(t)) { this.barPress = true; if (e.type === 'mousedown') e.preventDefault(); }
+    // A press on the composer's own ground over something that could be pointed at: it is not a reference, and says so.
+    if (e.type === 'pointerdown' && !t.closest?.('button,a,input,[role=textbox],.pointing-field,.pointing-chip,.pointing-status') && this.underBar(e.clientX, e.clientY))
+      this.notify('That spot is under the composer. Scroll it up into view to point at it.');
     return true;
+  }
+  // Whether something to point at lies under the composer at a screen point.
+  underBar(x, y) {
+    const r = this.sheetRect; if (!r || x < r.left || x > r.right || y < r.top || y > r.bottom) return false;
+    if (this.reader) { const w = this.reader.info.window.getBoundingClientRect(); return x >= w.left && x <= w.right && y >= w.top && y <= w.bottom; }
+    return !!this.thingAt(x, y, this.candidates());
   }
   // The panel, menu, dialog or field `t` is in that keeps its own keys; inside the reader, the reader's dialog itself
   // is the place the user points at, not one of those.

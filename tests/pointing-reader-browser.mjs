@@ -74,6 +74,15 @@ try{
     assert.equal(await page.evaluate(()=>document.activeElement?.classList.contains('pointing-field')),true,'keys go to the composer');
   });
   let signIn;
+  await check('at 1000 x 610 the item at fit sits above the composer while pointing, also as the field grows to several lines',async()=>{
+    await page.setViewportSize({width:1000,height:610});await page.waitForTimeout(500);
+    const fits=async()=>{const w=await page.locator('#reader-window').boundingBox(),b=await page.locator('#reader-dialog .pointing-bar').boundingBox();return {gap:Math.round(b.y-(w.y+w.height)),h:Math.round(b.height)};};
+    let f=await fits();assert.ok(f.gap>=0,`the item above the composer: ${JSON.stringify(f)}`);
+    await page.keyboard.type('a longer message that wraps '.repeat(8));await page.waitForTimeout(500);
+    f=await fits();assert.ok(f.h>60,`the field grew: ${f.h}`);assert.ok(f.gap>=0,`still above it: ${JSON.stringify(f)}`);
+    await page.keyboard.press(process.platform==='darwin'?'Meta+a':'Control+a');await page.keyboard.press('Backspace');
+    await page.setViewportSize({width:1280,height:860});await page.waitForTimeout(500);
+  });
   await check('the wheel scrolls the page; a click on the button names it: tag, name, selector, its box in page px with the scroll',async()=>{
     await page.mouse.move(640,400);
     // scroll until the button is in the middle of what shows (it starts 1400 px down)

@@ -145,6 +145,15 @@ try{
     await page.keyboard.down(process.platform==='darwin'?'Meta':'Control');await drag(...around(bold,4));await page.keyboard.up(process.platform==='darwin'?'Meta':'Control');
     const c=(await chips()).at(-1);assert.match(c,/^part of .*"bold/,c);
   });
+  await check('a press on the composer\'s own ground over a card makes no reference and says the spot is under the composer',async()=>{
+    const spot=await mode(m=>{const b=m.bar.getBoundingClientRect();for(const y of [b.top+4,b.bottom-4])for(let x=b.left+4;x<b.right-4;x+=6){const e=document.elementFromPoint(x,y);if(e&&m.bar.contains(e)&&!e.closest('button,a,input,.pointing-field,.pointing-chip,.pointing-status')&&m.underBar(x,y))return [x,y];}return null;});
+    assert.ok(spot,'a spot of the composer over a card');
+    const n=(await chips()).length;
+    await page.mouse.click(...spot);await page.waitForTimeout(200);
+    assert.equal((await chips()).length,n,'no reference');
+    assert.match(await page.locator('.pointing-status').textContent(),/under the composer/);
+    await page.keyboard.type(' ');
+  });
   await check('Enter pressed while a released gesture waits for a source that answers later: the reference goes in that message',async()=>{
     // a source that answers 90 ms after it is asked (as the picture worker does on a picture not yet hovered)
     await mode(m=>{m.addSnapSource({propose:()=>null,proposeAsync:()=>new Promise(r=>setTimeout(()=>r(null),90))},{late:true,accepts:c=>/A form/.test(c.item?.title||'')});});
