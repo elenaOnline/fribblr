@@ -346,7 +346,7 @@ export class Gallery {
     const m = this.mode.marks.get(id);
     this.shown = true; this.pick(id);
     this.close({focus: true});
-    if (m && !this.mode.reader) this.mode.reveal(m);
+    if (m && !this.mode.reader) this.mode.reveal(m, {centre: true});
   }
   pick(id) {
     if (this.picked === id) return;

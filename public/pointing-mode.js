@@ -1488,12 +1488,20 @@ class PointingMode {
     if (mark) this.reveal(mark);
   }
   // A mark made without the pointer that is off screen: the board brings it into view (leaving puts the view back).
-  // Bring a reference into view: when it is not wholly in the part of the board that is free (below the top bar, above
-  // the composer, beside an open map), the board moves so it sits in the middle of that part (its top, when it is taller).
-  reveal(mark) {
+  // Bring a reference into view. By default only when none of it shows (as the board reveals what it adds). `centre`
+  // (the gallery's Show on board): when it is not wholly in the part of the board that is free (below the top bar,
+  // above the composer, beside an open map), the board moves so it sits in the middle of that part (its top, when it is
+  // taller).
+  reveal(mark, {centre = false} = {}) {
     const g = this.geometry(mark, true), pts = g.shapes.flatMap(outlinePoints);
     if (!pts.length) return;
     const b = boundsOf(pts), v = this.view(), [x0, y0] = this.toScreen(b.x, b.y, v), [x1, y1] = this.toScreen(b.x + b.w, b.y + b.h, v);
+    if (!centre) {
+      const r = this.sheetRect, bar = this.bar.getBoundingClientRect();
+      if (x1 > 0 && x0 < r.width && y1 > 0 && y0 < Math.min(r.height, bar.top - r.top)) return;
+      this.board.hooks.revealPlacements?.([{id: 'pointing', x: b.x, y: b.y, width: Math.max(b.w, 40), height: Math.max(b.h, 40)}]);
+      return;
+    }
     const r = this.sheetRect, bar = this.bar.getBoundingClientRect(), map = document.querySelector('.board-map:not([hidden])')?.getBoundingClientRect();
     const right = map && map.width > 0 && map.left > r.left + r.width / 2 ? map.left - r.left : r.width;
     const f = {x0: 24, y0: 24, x1: right - 24, y1: Math.min(r.height, bar.top - r.top) - 24};
