@@ -22,6 +22,7 @@
 export const F_MIN = 0.5;        // below this best match, the drawn shape stands
 export const TIE = 0.05;         // matches closer than this are a tie
 export const MARGIN = 8;         // the room a person leaves round a thing they circle, screen px
+export const TIGHT = 3;          // or drawn tight to its edge (round a button or a card's border), screen px
 const UNION_COST = 0.97;         // a run of things must match a little better than one thing
 const RECALL = 0.75;             // a thing less than this much inside the gesture is marked down (the gesture cut it)
 const TEXT = new Set(['word', 'line', 'sentence', 'block']);
@@ -131,7 +132,7 @@ function likeness(G, c, loop, m) {
  * (stepping in). `floor`: the match below which the drawn shape stands.
  */
 export function pick(tree, g, {zoom = 1, loop = g.kind !== 'rect', within = null, floor = F_MIN, margin = MARGIN} = {}) {
-  const G = gestureMask(g), m = margin / zoom, gb = G.box;
+  const G = gestureMask(g), m = margin / zoom, mt = Math.min(margin, TIGHT) / zoom, gb = G.box;
   const near = n => n.x < gb.x + gb.w + m && n.x + n.w > gb.x - m && n.y < gb.y + gb.h + m && n.y + n.h > gb.y - m;
   const live = [];
   for (const n of tree.nodes) if (near(n) && area(n) > 0 && (!within || inside(n, within))) live.push(n);
@@ -148,7 +149,7 @@ export function pick(tree, g, {zoom = 1, loop = g.kind !== 'rect', within = null
     cands.push({kind: 'node', node: n, members: [n], box: n, r: r.get(n), level: n.level, rects: stripsOfNode(n)});
   }
   // Runs of siblings: the children of one node, of one level, that the gesture took (each at least half inside, or each
-  // nearly wholly inside: the two readings of its edge), when not all of them (all of them is the parent).
+  // nearly wholly inside: the two readings of its edge).
   const parents = new Set();
   for (const n of live) if (n.up && r.get(n) >= 0.5) parents.add(n.up);
   for (const p of parents) {
@@ -156,7 +157,8 @@ export function pick(tree, g, {zoom = 1, loop = g.kind !== 'rect', within = null
     for (const k of p.kids) (byLevel.get(k.level) || byLevel.set(k.level, []).get(k.level)).push(k);
     for (const [level, kids] of byLevel) for (const cut of [0.5, 0.85]) {
       const mem = kids.filter(k => (r.get(k) ?? 0) >= cut);
-      if (mem.length < 2 || (mem.length === kids.length && kids.length === p.kids.length)) continue;
+      // (all of them is the parent only when they fill it: four links in a wide header are a row of their own)
+      if (mem.length < 2 || (mem.length === kids.length && kids.length === p.kids.length && boxIou(unionBox(mem), p) > 0.85)) continue;
       cands.push({kind: 'union', parent: p, members: mem, box: unionBox(mem), r: recallOf(mem, r), level, rects: level === 'line' ? mem : null});
     }
   }
@@ -173,7 +175,10 @@ export function pick(tree, g, {zoom = 1, loop = g.kind !== 'rect', within = null
       cands.push({kind: 'range', parent: b, members: run, box: unionBox(run), r: recallOf(run, r), level: 'range', rects: stripsOf(run)});
     }
   }
-  for (const c of cands) c.fit = likeness(G, c, loop, m) * (c.kind === 'node' ? 1 : UNION_COST) * Math.min(1, c.r / RECALL);
+  // Either gesture a person draws round a thing counts, the one with room or the one tight to its edge: at a board's
+  // zoom a button is a few screen px larger than its label, so "round the label with room" and "tight round the button"
+  // are the same size, and only the tight reading tells the button apart.
+  for (const c of cands) c.fit = Math.max(likeness(G, c, loop, m), likeness(G, c, loop, mt)) * (c.kind === 'node' ? 1 : UNION_COST) * Math.min(1, c.r / RECALL);
   cands.sort((a, b) => b.fit - a.fit);
   const best = cands[0];
   if (!best || best.fit < floor) return {raw: true, best: best || null, cands};
@@ -336,13 +341,24 @@ function commonUp(ns) {
 const NOUN = {word: ['word', 'words'], line: ['line of text', 'lines of text'], sentence: ['sentence', 'sentences'], block: ['paragraph', 'paragraphs'],
   box: ['box', 'boxes'], row: ['row', 'rows'], picture: ['image', 'images'], control: ['control', 'controls'], element: ['element', 'elements'], item: ['whole item', 'whole items']};
 /** What a pick took, in plain words: "paragraph", "3 lines of text", "words on 2 lines", "box", "4 boxes". */
+// The name says what the outline is: a paragraph of one line is a line of text, a line of one word is a word, and
+// several one-line blocks side by side are a row of short texts (a nav, a price and its note), not paragraphs.
 export function describeTake(a) {
   if (!a || a.raw) return 'as drawn';
   if (a.kind === 'range') return `${a.members.length} words on ${new Set(a.members.map(w => w.up)).size} lines`;
   const n = a.members.length, noun = NOUN[a.level] || ['part', 'parts'];
-  if (a.kind === 'node' && a.level === 'block' && (a.node.lines === 1 || a.node.kids?.filter(k => k.level === 'line').length === 1)) return 'line of text';
+  if (TEXT.has(a.level) && a.level !== 'word' && a.level !== 'sentence') {
+    const ms = a.members, one = ms.every(m => linesOf(m) <= 1);
+    if (n === 1 && one) return wordsIn(ms[0]) === 1 ? 'word' : 'line of text';
+    if (one && ms.every(m => wordsIn(m) === 1)) return `${n} words`;
+    if (one) return sideBySide(ms) ? `${n} short texts in a row` : `${n} lines of text`;
+  }
   return n === 1 ? noun[0] : `${n} ${noun[1]}`;
 }
+const linesOf = m => m.level === 'line' ? 1 : m.level === 'block' ? (m.kids?.filter(k => k.level === 'line').length || m.lines || 1) : 1;
+// Words in a line or a one-line block (0 when the source does not say: then it is not taken for one word).
+const wordsIn = m => { const ws = m.level === 'line' ? m.kids?.filter(k => k.level === 'word') : m.kids?.flatMap(k => k.level === 'line' ? k.kids.filter(w => w.level === 'word') : k.level === 'word' ? [k] : []); return ws?.length || 0; };
+const sideBySide = ms => { const c = ms.map(m => m.y + m.h / 2), h = Math.max(...ms.map(m => m.h)); return Math.max(...c) - Math.min(...c) < h * 0.6; };
 
 /**
  * How an answer is outlined: one box, or (several things with something else between them, or text on several lines)

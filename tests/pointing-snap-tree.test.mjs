@@ -129,3 +129,53 @@ test('stepping: from the button one level larger is the card, then the whole pic
   assert.equal(out.at(-1).node, root, 'the last step out is the whole picture');
   for (let i = 1; i < rungs.length; i++) assert.ok(area(rungs[i].box) >= area(rungs[i - 1].box), 'smallest first');
 });
+
+// Round 5 (the reviewer's findings on pictures of screens).
+test('a marquee drawn tight round a bordered button takes the button, though its label with room is the same size', () => {
+  // A button 116 x 56 px with a one-word label 64 x 22 px centred in it, seen at 0.4 screen px per picture px: the label
+  // with 8 screen px of room (20 px here) is about the button's size, and only the tight reading tells them apart.
+  const nodes = [{id: 'r', level: 'item', x: 0, y: 0, w: 2000, h: 1200, parent: null},
+    {id: 'btn', level: 'box', x: 1808, y: 796, w: 116, h: 56, parent: 'r'},
+    {id: 'b', level: 'block', x: 1836, y: 814, w: 64, h: 22, parent: 'btn', lines: 1},
+    {id: 'l', level: 'line', x: 1836, y: 814, w: 64, h: 22, parent: 'b'},
+    {id: 'w', level: 'word', x: 1836, y: 814, w: 64, h: 22, parent: 'l'}];
+  const t = linkTree(nodes), z = 0.4;
+  const tight = pick(t, {kind: 'rect', x: 1808 - 2 / z, y: 796 - 2 / z, w: 116 + 4 / z, h: 56 + 4 / z}, {zoom: z});
+  assert.equal(tight.node?.id, 'btn', describeTake(tight));
+  // the label circled with room, well inside the button's edge, is still the label
+  const label = pick(t, {kind: 'rect', x: 1836 - 6 / z, y: 814 - 5 / z, w: 64 + 12 / z, h: 22 + 10 / z}, {zoom: z});
+  assert.notEqual(label.node?.id, 'btn', `the label: ${describeTake(label)}`);
+  assert.equal(describeTake(label), 'word', 'a one-word line is named a word');
+});
+
+test('names say what the outline is: a row of one-line texts is not paragraphs, a one-word line is a word', () => {
+  const nodes = [{id: 'r', level: 'item', x: 0, y: 0, w: 1000, h: 400, parent: null}];
+  ['Tour', 'Privacy', 'Support', 'Press'].forEach((w, i) => {
+    nodes.push({id: `b${i}`, level: 'block', x: 100 + i * 120, y: 40, w: 80, h: 20, parent: 'r', lines: 1});
+    nodes.push({id: `l${i}`, level: 'line', x: 100 + i * 120, y: 40, w: 80, h: 20, parent: `b${i}`});
+    nodes.push({id: `w${i}`, level: 'word', x: 100 + i * 120, y: 40, w: 80, h: 20, parent: `l${i}`});
+  });
+  const t = linkTree(nodes);
+  const nav = pick(t, {kind: 'rect', x: 90, y: 30, w: 470, h: 40}, {zoom: 1});
+  assert.equal(describeTake(nav), '4 words');
+});
+
+test('a list of cards cut into strips (header, body, footer): each card is one box, nothing spans two; a loop takes the card, a tight marquee the low-contrast button', () => {
+  // tests/fixtures/pointing/cards.html, rendered by make-cards.mjs: a page of rounded cards on a light ground, as in a
+  // picture of a website, and a low-contrast rounded "reset" key beside a field.
+  const pic = readPng(new URL('cards.png', dir)), truth = JSON.parse(readFileSync(new URL('cards.json', dir), 'utf8'));
+  const sz = analysisSize(pic.width, pic.height), sm = downsample(pic, sz.scale);
+  const got = analyse(sm.data, sm.width, sm.height, {scale: sz.scale});
+  const boxes = got.nodes.filter(n => n.level === 'box');
+  for (const id of ['c1', 'c2', 'c3', 'c4']) assert.ok(boxes.some(b => iou(b, B(truth[id])) > 0.9), `card ${id} is one box`);
+  const c1 = B(truth.c1), c3 = B(truth.c3);
+  assert.deepEqual(boxes.filter(b => b.y < c1.y + c1.h - 20 && b.y + b.h > c3.y + 20 && b.w < 0.6 * pic.width).map(b => [b.x, b.y, b.w, b.h]), [], 'nothing spans the gap between stacked cards');
+  const t = linkTree([{id: 'root', level: 'item', x: 0, y: 0, w: pic.width, h: pic.height, parent: null}, ...got.nodes.map(n => ({...n, parent: n.parent ?? 'root'}))]);
+  for (const z of [0.25, 0.4]) {
+    const card = pick(t, loop(c1, z), {zoom: z});
+    assert.equal(card.kind, 'node', `one thing, not ${describeTake(card)}`);
+    assert.ok(iou(card.box, c1) > 0.9, `the card at ${z}: ${[card.box.x, card.box.y, card.box.w, card.box.h]}`);
+    const r = B(truth.reset), key = pick(t, {kind: 'rect', x: r.x - 2 / z, y: r.y - 2 / z, w: r.w + 4 / z, h: r.h + 4 / z}, {zoom: z});
+    assert.ok(iou(key.box, r) > 0.8, `the reset key at ${z}: ${describeTake(key)} ${[key.box.x, key.box.y, key.box.w, key.box.h]}`);
+  }
+});

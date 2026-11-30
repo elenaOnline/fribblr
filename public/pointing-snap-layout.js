@@ -42,7 +42,7 @@ export function analysisSize(W, H) {
 }
 
 /** The tree of a picture's RGBA at the analysis size; `scale` (analysis px per file px) maps the answer back. */
-export function analyse(rgba, w, h, {scale = 1} = {}) {
+export function analyse(rgba, w, h, {scale = 1, debug = null} = {}) {
   const n = w * h;
   // 1. ΔE to the right (dx) and lower (dy) neighbour, and grad = the largest ΔE to any of the 4 neighbours. Lab is
   //    made one row ahead and not kept (two rows at a time), and the differences are stored as ΔE x 100 in 16 bits.
@@ -133,6 +133,8 @@ export function analyse(rgba, w, h, {scale = 1} = {}) {
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) hPre[y * (w + 1) + x + 1] = hPre[y * (w + 1) + x] + mark[y * w + x];
   }
   const vCov = (x, ya, yb) => { x = Math.round(x); ya = Math.max(0, Math.round(ya)); yb = Math.min(h - 1, Math.round(yb)); if (x < 0 || x >= w || yb < ya) return 0; return (vPre[x * (h + 1) + yb + 1] - vPre[x * (h + 1) + ya]) / (yb - ya + 1); };
+  // The longest stretch of a vertical line (± 1 px) with no edge on it.
+  const gapV = (x, ya, yb) => { let run = 0, most = 0; for (let y = Math.round(ya); y <= Math.round(yb); y++) { if (vCov(x - 1, y, y) + vCov(x, y, y) + vCov(x + 1, y, y) > 0) run = 0; else most = Math.max(most, ++run); } return most; };
   const hCov = (y, xa, xb) => { y = Math.round(y); xa = Math.max(0, Math.round(xa)); xb = Math.min(w - 1, Math.round(xb)); if (y < 0 || y >= h || xb < xa) return 0; return (hPre[y * (w + 1) + xb + 1] - hPre[y * (w + 1) + xa]) / (xb - xa + 1); };
 
   // 4. Closed regions: 4-connected flat pixels (grad <= tEdge). The inside of a bordered card, a filled button, a
@@ -203,11 +205,27 @@ export function analyse(rgba, w, h, {scale = 1} = {}) {
       }
       const pill = (yb - ya) <= 60 && L < 0.3 && R < 0.3;
       if (!pill && (L < 0.6 || R < 0.6)) continue;
+      // A side with a stretch of no edge at all is two boxes' sides with a gap between them (the bottom of one card
+      // and the top of the next, stacked): not one box. Corners (up to a radius) may be open.
+      if (!pill) { const room = Math.min(28, (yb - ya) / 4), most = Math.max(8, 0.1 * (yb - ya)); if (gapV(Lx, ya + room, yb - room) > most || gapV(Rx, ya + room, yb - room) > most) continue; }
       if (!pill) { const qq = Math.max(4, (yb - ya) * 0.2 | 0); const ends = [vCov(Lx, ya, ya + qq), vCov(Lx, yb - qq, yb), vCov(Rx, ya, ya + qq), vCov(Rx, yb - qq, yb)]; if (Math.min(...ends) < 0.4 && (yb - ya) > 30) continue; }
       top.used = bot.used = true;
       const px0 = Math.max(0, top.x0 - (yb - ya) / 2), px1 = Math.min(w - 1, top.x1 + (yb - ya) / 2);
       rects.push({kind: 'box', x: pill ? px0 : Lx, y: top.y, w: (pill ? px1 - px0 : Rx - Lx) + 1, h: bot.y - top.y + 1, conf: pill ? 0.55 : Math.min(1, (L + R) / 2)});
-      break; // the nearest matching bottom only (one box, never one spanning two stacked boxes)
+      // The nearest bottom is a strip of it when the box is cut by rules of its own width (a card's header, body and
+      // footer): the box round them all goes on to the last bottom its sides reach unbroken (they never cross the gap
+      // between two stacked boxes).
+      if (!pill) {
+        let far = null;
+        for (const b2 of cands) {
+          if (b2.y <= bot.y + 10 || Math.abs(b2.x0 - top.x0) > 4 || Math.abs(b2.x1 - top.x1) > 4) continue;
+          const y2 = b2.y - 1, room = Math.min(10, (y2 - ya) / 4), most = 6;
+          if (gapV(Lx, ya + room, y2 - room) > most || gapV(Rx, ya + room, y2 - room) > most || vCov(Lx, ya, y2) < 0.85 || vCov(Rx, ya, y2) < 0.85) break;
+          far = b2;
+        }
+        if (far) rects.push({kind: 'box', x: Lx, y: top.y, w: Rx - Lx + 1, h: far.y - top.y + 1, conf: Math.min(1, (L + R) / 2) * 0.95});
+      }
+      break; // the nearest matching bottom (and the box round its strips): never one spanning two stacked boxes
     }
   }
 
@@ -403,5 +421,6 @@ export function analyse(rgba, w, h, {scale = 1} = {}) {
   // A picture of a screen is mostly flat ground; a photo hardly any. A photo's tree is not used (pointing-snap-pixels.js).
   // A picture with almost no text is not a screen either (a gradient's banding makes straight-edged "boxes").
   const photo = ground < 0.35 || lines.length < 3;
+  if (debug) Object.assign(debug, {rects, boxes, bands, kept, boxList});
   return {w, h, scale, ground: Math.round(ground * 100) / 100, noise: Math.round(noise * 100) / 100, photo, nodes};
 }

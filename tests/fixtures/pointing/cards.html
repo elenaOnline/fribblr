@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Sample list of cards</title>
+<style>
+  body { margin: 0; background: #eceeed; font: 15px/1.5 -apple-system, "Helvetica Neue", Arial, sans-serif; color: #1d4a5c; }
+  .bar { display: flex; gap: 12px; align-items: center; padding: 18px 40px; }
+  .find { width: 380px; height: 30px; border: 1px solid #cfd3d2; border-radius: 6px; background: #fff; padding: 0 10px; display: flex; align-items: center; color: #666; font-size: 13px; letter-spacing: .08em; }
+  .reset { height: 28px; padding: 0 14px; border: 1px solid #d2d6d5; border-radius: 8px; background: #f1f2f2; display: flex; align-items: center; color: #555; font-size: 13px; }
+  .list { display: grid; grid-template-columns: 357px 357px; gap: 15px 15px; padding: 10px 40px; }
+  .card { border: 1px solid #cfd3d2; border-radius: 9px; background: #fbfbfa; overflow: hidden; }
+  .card header, .card footer { height: 31px; display: flex; align-items: center; justify-content: space-between; padding: 0 13px; background: #f1f2f2; font: 11px/1 Menlo, monospace; letter-spacing: .1em; color: #2c6175; }
+  .card header { border-bottom: 1px solid #dcdfde; }
+  .card footer { border-top: 1px solid #dcdfde; color: #666; }
+  .card .body { height: 96px; padding: 14px 13px; box-sizing: border-box; }
+  .card h3 { margin: 0 0 6px; font: 600 17px/1.2 Georgia, serif; }
+  .card p { margin: 0; font-size: 13px; color: #555; }
+</style>
+<div class="bar"><span class="find" id="find">FIND</span><span class="reset" id="reset">reset</span></div>
+<div class="list">
+  <div class="card" id="c1"><header><span>APPS</span><span>FILED</span></header><div class="body"><h3>First sample card</h3><p>A short line that says what it is.</p></div><footer><span>SITE</span><span>OPEN</span></footer></div>
+  <div class="card" id="c2"><header><span>APPS</span><span>FILED</span></header><div class="body"><h3>Second sample card</h3><p>A short line that says what it is.</p></div><footer><span>SITE</span><span>OPEN</span></footer></div>
+  <div class="card" id="c3"><header><span>NOTES</span><span>FILED</span></header><div class="body"><h3>Third sample card</h3><p>Another line under its title.</p></div><footer><span>NOTE</span><span>OPEN</span></footer></div>
+  <div class="card" id="c4"><header><span>NOTES</span><span>FILED</span></header><div class="body"><h3>Fourth sample card</h3><p>Another line under its title.</p></div><footer><span>NOTE</span><span>OPEN</span></footer></div>
+</div>
