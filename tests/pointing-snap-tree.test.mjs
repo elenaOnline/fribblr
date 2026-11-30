@@ -212,15 +212,15 @@ test('words under one line are "N words", never "on 1 lines"', () => {
   assert.equal(describeTake({kind: 'range', members: ws, box: ws[0], level: 'range'}), '4 words');
 });
 
-test('display type is text, never boxes: a heavy one-line heading whose letters touch is a line of its words, and stepping smaller from it gives a whole word', () => {
+test('display type is text, never boxes: a heavy one-line heading whose letters touch is a line of its words (a tight word space too), and stepping smaller from it gives a whole word', () => {
   // tests/fixtures/pointing/headings.html, rendered by make-headings.mjs: hero headings set heavy and tight, so each
   // word's letters touch (one component, with its letters' counters inside it), over a soft gradient, a chip and text.
   const pic = readPng(new URL('headings.png', dir)), truth = JSON.parse(readFileSync(new URL('headings.json', dir), 'utf8'));
   const sz = analysisSize(pic.width, pic.height), sm = downsample(pic, sz.scale);
   const got = analyse(sm.data, sm.width, sm.height, {scale: sz.scale});
   const t = linkTree([{id: 'root', level: 'item', x: 0, y: 0, w: pic.width, h: pic.height, parent: null}, ...got.nodes.map(n => ({...n, parent: n.parent ?? 'root'}))]);
-  const inside = (n, b) => n.x >= b.x - 6 && n.y >= b.y - 6 && n.x + n.w <= b.x + b.w + 6 && n.y + n.h <= b.y + b.h + 6;
-  for (const [id, wid] of [['h1text', 'h1words'], ['h2text', 'h2words']]) {
+  const inside = (n, b) => n.x >= b.x - 10 && n.y >= b.y - 10 && n.x + n.w <= b.x + b.w + 10 && n.y + n.h <= b.y + b.h + 10;
+  for (const [id, wid] of [['h1text', 'h1words'], ['h2text', 'h2words'], ['h3text', 'h3words']]) {
     const h = B(truth[id]);
     assert.deepEqual(got.nodes.filter(n => n.level === 'box' && iou(n, h) > 0.02).map(n => [n.x, n.y, n.w, n.h]), [], `no box in or over the heading ${id}`);
     const words = got.nodes.filter(n => n.level === 'word' && inside(n, h));

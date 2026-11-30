@@ -28,6 +28,7 @@ const LIN = new Float32Array(256);
 for (let i = 0; i < 256; i++) { const c = i / 255; LIN[i] = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }
 const fLab = t => t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
 
+const DISPLAY = 28;               // analysis px: a line at least this tall is display type (a heading), whose letters touch
 export const MAX_AREA = 4_000_000; // analysis pixels at most (a 1000 x 4000 page); taller pictures are analysed smaller
 
 /**
@@ -350,6 +351,7 @@ export function analyse(rgba, w, h, {scale = 1, debug = null} = {}) {
     for (let k = 1; k < gs.length; k++) { gaps.push(gs[k].x0 - reach - 1); reach = Math.max(reach, gs[k].x1); }
     let thr = Math.max(2, 0.3 * lh);
     const widths = gs.map(g => g.x1 - g.x0 + 1).sort((a, b) => a - b);
+    const heights = gs.map(g => g.y1 - g.y0 + 1).sort((a, b) => a - b);
     // Letters that touch (heavy display type, small type with the mask's 1 px reach) make each component a whole word:
     // then every gap of the line is a word space, even when it has only one ("Release notes").
     if (gaps.length === 1 && widths[0] >= 1.3 * lh && gaps[0] >= 1) thr = Math.max(0.5, 0.5 * gaps[0]);
@@ -367,6 +369,10 @@ export function analyse(rgba, w, h, {scale = 1, debug = null} = {}) {
         const med = sorted[sorted.length >> 1];
         if (widths[widths.length >> 1] >= 1.3 * lh && med >= 1) thr = Math.max(0.5, 0.5 * med);
       }
+      // Letters that touch (most components a word or several letters wide): the gaps inside a word are slivers, so a
+      // tight word space ("Snapglass privacy", half the next one) is a word space too, beside a wide one. The two-means
+      // above would put it with the slivers.
+      if (heights[heights.length >> 1] >= DISPLAY && widths[widths.length >> 1] >= 1.3 * lh) thr = Math.max(1, Math.min(thr, 0.06 * lh));
     }
     const words = []; let cw = null;
     for (const g of gs) {
