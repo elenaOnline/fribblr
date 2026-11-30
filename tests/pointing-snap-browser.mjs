@@ -69,7 +69,7 @@ try {
     assert.match((await chips()).at(-1), /^box$/, 'the level first, the picture in the hint');
     assert.deepEqual(m.shape.kind, 'rect', 'the drawn shape is kept as drawn');
   });
-  await check('⌥↑ takes the card round it, then the whole picture; ⌥↓ steps back, then to the shape as drawn', async () => {
+  await check('⌥↑ takes the card round it, then the whole picture; ⌥↓ steps back through the button to smaller parts, never anything larger, and at the bottom stays and says so', async () => {
     await page.keyboard.press('Alt+ArrowUp');
     assert.ok(iou(await takenBox(), B(truth.card)) > 0.8, `the card: ${JSON.stringify(await takenBox())}`);
     await page.keyboard.press('Alt+ArrowUp');
@@ -78,18 +78,27 @@ try {
     assert.ok(iou(await takenBox(), B(truth.btn)) > 0.75, 'back to the button');
     await page.keyboard.press('Alt+ArrowDown');
     m = await lastMark(); assert.match(m.snap?.label || '', /^line of text/, 'one in from the button: its label');
-    await page.keyboard.press('Alt+ArrowDown');
-    m = await lastMark(); assert.equal(m.snap, undefined, 'below the smallest: as drawn, no snap'); assert.equal(m.targets[0].whole, false);
+    // smaller and smaller, then it stays put (the drawn marquee round the button is larger than its label: it is not
+    // a smaller part)
+    let box = await takenBox(), area = box.w * box.h, stayed = false;
+    for (let i = 0; i < 4 && !stayed; i++) {
+      await page.keyboard.press('Alt+ArrowDown');
+      const now = await takenBox(); assert.ok(now, 'still a part of the picture, never as drawn');
+      assert.ok(now.w * now.h <= area + 1, `smaller never larger: ${JSON.stringify(now)} after ${JSON.stringify(box)}`);
+      stayed = now.w * now.h === area; box = now; area = now.w * now.h;
+    }
+    assert.ok(stayed, 'it stops at the smallest part');
+    assert.match(await page.locator('.pointing-status').textContent(), /already the smallest part/);
     assert.equal(await page.locator('.pointing-field').evaluate(f => f.textContent.includes('this')), true, 'the words typed are untouched');
   });
   await check('the step keys beside the newest number do the same by mouse', async () => {
     const step = page.locator('.pointing-step');
     await until(() => step.isVisible());
-    // from as drawn: the label, the button, the card
-    for (const want of [null, truth.btn, truth.card]) {
-      await step.locator('[data-step="1"]').click();
-      if (want) assert.ok(iou(await takenBox(), B(want)) > 0.75, `then ${JSON.stringify(want)}: ${JSON.stringify(await takenBox())}`);
-    }
+    // up from the smallest part: to the button, then the card
+    for (let i = 0; i < 4 && iou(await takenBox(), B(truth.btn)) <= 0.75; i++) await step.locator('[data-step="1"]').click();
+    assert.ok(iou(await takenBox(), B(truth.btn)) > 0.75, `the button: ${JSON.stringify(await takenBox())}`);
+    await step.locator('[data-step="1"]').click();
+    assert.ok(iou(await takenBox(), B(truth.card)) > 0.8, `then the card: ${JSON.stringify(await takenBox())}`);
     assert.equal(await step.locator('[data-step="1"]').getAttribute('aria-label'), 'Larger part');
     assert.equal(await step.locator('[data-step="-1"]').getAttribute('aria-keyshortcuts'), 'Alt+ArrowDown');
   });
@@ -156,6 +165,26 @@ try {
     await page.keyboard.press('Alt+KeyM'); await page.keyboard.type(' and ');
     await page.keyboard.down(MOD); const up = await marquee(B(truth.btn)); await up(); await page.keyboard.up(MOD);
     const m = await lastMark(); assert.equal(m.snap, undefined);
+  });
+  await check('a click on a paragraph, then ⌥↓: the line under the click, then its word; never the whole picture', async () => {
+    await page.keyboard.press('Alt+KeyP'); await page.keyboard.type(' and ');
+    const l = truth.paraLines[1], [x, y] = at(l[0] + l[2] * 0.3, l[1] + l[3] / 2);
+    await page.mouse.click(x, y);
+    const m = await until(lastMark); assert.equal(m.tool, 'click');
+    assert.match((await chips()).at(-1), /^paragraph$/);
+    let box = await takenBox(), area = box.w * box.h;
+    const names = [];
+    for (let i = 0; i < 3; i++) {
+      await page.keyboard.press('Alt+ArrowDown');
+      const now = await takenBox(), mk = await lastMark();
+      assert.ok(now && !mk.targets[0].whole, `step ${i + 1} is a part, not the whole picture (${mk.label})`);
+      assert.ok(now.w * now.h <= area + 1, `step ${i + 1}: smaller never larger`);
+      names.push((await chips()).at(-1)); area = now.w * now.h;
+      const [px, py] = [(x - S.x) / S.k, (y - S.y) / S.k];
+      assert.ok(px >= now.x - 4 && px <= now.x + now.w + 4 && py >= now.y - 4 && py <= now.y + now.h + 4, `step ${i + 1} holds the clicked point`);
+    }
+    assert.deepEqual(names, ['line of text', 'word', 'word'], 'line, word, and there it stays');
+    assert.match(await page.locator('.pointing-status').textContent(), /already the smallest part/);
   });
   await check('no page errors', async () => assert.deepEqual(errors, []));
 } finally {

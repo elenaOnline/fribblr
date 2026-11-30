@@ -211,3 +211,19 @@ test('words under one line are "N words", never "on 1 lines"', () => {
   const tr = linkTree(nodes), ws = tr.nodes.filter(n => /^a[1-4]$/.test(n.id));
   assert.equal(describeTake({kind: 'range', members: ws, box: ws[0], level: 'range'}), '4 words');
 });
+
+test('one ladder for a click too: from the clicked paragraph each step smaller takes the line under the point, then its word, and never anything larger', () => {
+  const pic = readPng(new URL('headings.png', dir)), truth = JSON.parse(readFileSync(new URL('headings.json', dir), 'utf8'));
+  const sz = analysisSize(pic.width, pic.height), sm = downsample(pic, sz.scale);
+  const got = analyse(sm.data, sm.width, sm.height, {scale: sz.scale});
+  const root = {id: 'root', level: 'item', x: 0, y: 0, w: pic.width, h: pic.height, parent: null};
+  const t = linkTree([root, ...got.nodes.map(n => ({...n, parent: n.parent ?? 'root'}))]);
+  const p = B(truth.para), at = {kind: 'point', x: p.x + 0.4 * p.w, y: p.y + 0.2 * p.h};
+  const a = pickPoint(t, at, {zoom: 0.25, root: t.byId.get('root')});
+  assert.equal(describeTake(a), 'paragraph');
+  const rungs = ladder(t, at, a, {zoom: 0.25}), i = rungs.indexOf(a);
+  assert.deepEqual(rungs.slice(0, i).map(describeTake), ['word', 'line of text'], 'in: the word under the point, then its line');
+  for (let k = 1; k < rungs.length; k++) assert.ok(rungs[k].box.w * rungs[k].box.h > rungs[k - 1].box.w * rungs[k - 1].box.h, `rung ${k} is larger than rung ${k - 1}`);
+  const word = rungs[0];
+  assert.ok(at.x >= word.box.x && at.x <= word.box.x + word.box.w && at.y >= word.box.y && at.y <= word.box.y + word.box.h, 'the word is the one clicked');
+});

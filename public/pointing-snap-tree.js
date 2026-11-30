@@ -131,7 +131,7 @@ function likeness(G, c, loop, m) {
  * the gesture is a loop (lasso, the wand's loop) rather than a box (marquee). `within`: only these nodes' descendants
  * (stepping in). `floor`: the match below which the drawn shape stands.
  */
-export function pick(tree, g, {zoom = 1, loop = g.kind !== 'rect', within = null, floor = F_MIN, margin = MARGIN} = {}) {
+export function pick(tree, g, {zoom = 1, loop = g.kind !== 'rect', within = null, floor = F_MIN, margin = MARGIN, below = Infinity} = {}) {
   const G = gestureMask(g), m = margin / zoom, mt = Math.min(margin, TIGHT) / zoom, gb = G.box;
   const near = n => n.x < gb.x + gb.w + m && n.x + n.w > gb.x - m && n.y < gb.y + gb.h + m && n.y + n.h > gb.y - m;
   const live = [];
@@ -178,6 +178,8 @@ export function pick(tree, g, {zoom = 1, loop = g.kind !== 'rect', within = null
   // Either gesture a person draws round a thing counts, the one with room or the one tight to its edge: at a board's
   // zoom a button is a few screen px larger than its label, so "round the label with room" and "tight round the button"
   // are the same size, and only the tight reading tells the button apart.
+  // (`below`: only things smaller than that, when stepping in: a smaller part is never the same size or larger)
+  if (below < Infinity) for (let i = cands.length - 1; i >= 0; i--) if (area(cands[i].box) >= below) cands.splice(i, 1);
   for (const c of cands) c.fit = Math.max(likeness(G, c, loop, m), likeness(G, c, loop, mt)) * (c.kind === 'node' ? 1 : UNION_COST) * Math.min(1, c.r / RECALL);
   cands.sort((a, b) => b.fit - a.fit);
   const best = cands[0];
@@ -300,23 +302,42 @@ export function pickUnderline(tree, pts, {zoom = 1, width = 24} = {}) {
 
 /**
  * The ladder of a reference, smallest first: what it took, the things inside it the gesture is most like (in), and the
- * things round it (out), up to the root. Each rung is a pick answer. `answer` is what was picked (or the best below
- * the floor when the drawn shape stood). Out of a run of siblings is their parent; in from a thing is the best match
- * among its descendants, and in from the smallest is the drawn shape (the mode adds that rung).
+ * things round it (out), up to the root. Each rung is a pick answer, and each is smaller than the one above it (one
+ * ladder for every reference, however it was made: a smaller part is never larger). `answer` is what was picked (or
+ * the best below the floor when the drawn shape stood). Out of a run of siblings is their parent; in from a thing is
+ * the best match among the smaller things inside it; in from a click is the smaller thing under the clicked point (a
+ * paragraph's line, then its word). The mode places the drawn shape among the rungs by its size.
  */
 export function ladder(tree, g, answer, {zoom = 1, loop = g.kind !== 'rect', max = 8} = {}) {
   if (!answer || answer.raw) return [];
   const rungs = [answer];
   const key = a => `${a.kind}:${a.members.map(n => n.id).join(',')}`;
   const seen = new Set([key(answer)]);
-  // in: the best match among the descendants, again and again
+  // in: the best match among the descendants that are smaller, again and again
   let cur = answer;
   for (let k = 0; k < max && g.kind !== 'point'; k++) {
     const within = new Set(cur.members);
-    const got = pick(tree, g, {zoom, loop, within, floor: 0});
+    const got = pick(tree, g, {zoom, loop, within, floor: 0, below: 0.97 * area(cur.box)});
     const next = got.raw ? got.best : got;
     if (!next || seen.has(key(next)) || area(next.box) >= area(cur.box) - 1e-9) break;
     seen.add(key(next)); rungs.unshift(next); cur = next;
+  }
+  // in from a click: what lies under the clicked point inside it, each smaller than the last
+  if (g.kind === 'point' && Number.isFinite(g.x)) {
+    const slop = 3 / zoom, at = n => g.x >= n.x - slop && g.x <= n.x + n.w + slop && g.y >= n.y - slop && g.y <= n.y + n.h + slop;
+    // (one thing per level: the one the point is in, else the nearest within the slop, so a click between two words
+    // takes the word it is nearer)
+    const dist = n => Math.hypot(Math.max(0, n.x - g.x, g.x - n.x - n.w), Math.max(0, n.y - g.y, g.y - n.y - n.h));
+    const byLevel = new Map(), walk = n => { for (const k of n.kids || []) { if (at(k) && area(k) > 0) { const o = byLevel.get(k.level); if (!o || dist(k) < dist(o) || (dist(k) === dist(o) && area(k) < area(o))) byLevel.set(k.level, k); } walk(k); } };
+    for (const m of answer.members) walk(m);
+    const under = [...byLevel.values()].sort((p, q) => area(q) - area(p));
+    let last = area(answer.box);
+    for (const n of under) {
+      if (area(n) >= 0.97 * last || rungs.length >= max) continue;
+      const a = {kind: 'node', node: n, members: [n], box: n, fit: 0, level: n.level};
+      if (seen.has(key(a))) continue;
+      seen.add(key(a)); rungs.unshift(a); last = area(n);
+    }
   }
   // out: the parent, and its parent, while each is larger than the last
   let p = answer.kind === 'node' ? answer.node.up : answer.parent || commonUp(answer.members);

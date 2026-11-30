@@ -1067,14 +1067,26 @@ class PointingMode {
   // ---------- stepping a reference one level larger or smaller ----------
   // A mark's ladder: as drawn, then what its tree offers from small to large (pointing-snap-tree.js `ladder`), and
   // where on it the mark is now. Built on the first step.
+  // One ladder for every reference, however it was made, smallest to largest, each rung larger than the one below:
+  // so ⌥↓ never takes something larger and ⌥↑ never something smaller. What was drawn is the bottom rung when it is
+  // smaller than everything the ladder offers (a part of a box), and the first rung below the rest when it stood; a
+  // click has no drawn shape to fall back to (as drawn, a click names the whole item), so from a clicked paragraph ⌥↓
+  // steps to the line under the click, then its word, and there stops.
   rungsOf(L) {
     if (L.list) return L;
-    const c = L.ctx, a = c.a, base = a && !a.raw ? a : a?.best || null;
-    let rs = base ? ladder(c.tree, c.g.kind === 'point' || c.g.kind === 'swath' ? {kind: 'point'} : c.g, base, c.opts) : [];
-    // Drawn shape stood: up from the best match there was (nothing smaller than it is about the gesture).
-    if (a?.raw && base) rs = rs.filter(r => r === base || r.box.w * r.box.h >= base.box.w * base.box.h);
-    L.list = [null, ...rs];
-    L.i = Math.max(0, a && !a.raw ? L.list.indexOf(a) : 0);
+    const c = L.ctx, a = c.a, base = a && !a.raw ? a : a?.best || null, click = c.g.kind === 'point';
+    const rs = base ? ladder(c.tree, click ? c.g : c.g.kind === 'swath' ? {kind: 'point'} : c.g, base, c.opts) : [];
+    const size = r => r.box.w * r.box.h, d = drawnArea(c.geom);
+    // strictly growing out from what was taken, strictly shrinking in from it
+    const at = Math.max(0, rs.indexOf(base));
+    const up = [], down = [];
+    for (let i = at, last = -1; i < rs.length; i++) if (size(rs[i]) > last) { up.push(rs[i]); last = size(rs[i]); }
+    for (let i = at - 1, last = size(rs[at] || {box: {w: 0, h: 0}}); i >= 0; i--) if (size(rs[i]) < last) { down.unshift(rs[i]); last = size(rs[i]); }
+    let list = [...down, ...up];
+    if (a?.raw) list = [null, ...list.filter(r => size(r) > d)];
+    else if (!click && (!list.length || d < size(list[0]))) list = [null, ...list];
+    L.list = list;
+    L.i = Math.max(0, list.indexOf(a && !a.raw ? a : null));
     return L;
   }
   // Step `mark` `dir` levels (+ larger, − smaller; below the smallest is the shape as drawn). Its snap, targets, chip
@@ -1084,7 +1096,8 @@ class PointingMode {
     if (!L || placeKey(mark.place) !== this.here()) { if (!quiet) this.notify(mark ? 'This reference has no other level to take.' : 'Point at something first.'); return false; }
     this.rungsOf(L);
     const i = Math.max(0, Math.min(L.list.length - 1, L.i + dir));
-    if (i === L.i) { if (!quiet) this.announce(dir > 0 ? `${mark.n}: nothing larger to take` : `${mark.n}: already as drawn`); return true; }
+    // At either end it stays put and says so.
+    if (i === L.i) { if (!quiet) this.notify(dir > 0 ? `Reference ${mark.n} is already the largest part there is.` : `Reference ${mark.n} is already the smallest part there is.`); return true; }
     L.i = i;
     const r = L.list[i], c = L.ctx, got = this.settle(r ? c.make(r) : null, c.hits, c.geom, c.field);
     const targets = got.hits.targets.map(t => this.target(t)).filter(Boolean);
@@ -2264,6 +2277,14 @@ export function flatStroke(points, width) {
   return b.w >= width && b.h <= Math.max(0.5 * width, 0.25 * b.w) && len <= 1.35 * b.w;
 }
 const growBox = (b, d) => ({x: b.x - d, y: b.y - d, w: b.w + 2 * d, h: b.h + 2 * d});
+// The size of what was drawn (its box), in the gesture's units: where the drawn shape sits on a reference's ladder.
+function drawnArea(g) {
+  if (!g) return 0;
+  if (g.kind === 'rect') return g.w * g.h;
+  if (g.kind === 'swath') { const b = boundsOf(g.points); return (b.w + g.width) * (b.h + g.width); }
+  if (g.points?.length) { const b = boundsOf(g.points); return b.w * b.h; }
+  return 0;
+}
 // A placement's or drawn element's saved box (board units), as the server stores `placed`; null when it has none.
 const dataBox = o => o && [o.x, o.y, o.width, o.height].every(Number.isFinite) ? {x: o.x, y: o.y, w: o.width, h: o.height} : null;
 // Where a mark's number sits for a shape as drawn: its top-left corner, or a path's topmost point.
