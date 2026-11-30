@@ -216,6 +216,10 @@ try{
     for(let k=0;k<4;k++)for(const box of boxes){await page.keyboard.type(`${++n} `);await marquee(box,[0.1,0.05+k*0.22,0.9,0.22+k*0.22]);}
     await until(async()=>(await key.textContent()).trim()==='40',20000);
     await settled();
+    // At 1000 x 610 the composer stays low (its field scrolls) and the newest chip is in view in it.
+    const bar=await page.locator('.pointing-bar').boundingBox(),fr=await field.boundingBox(),last=await field.locator('.pointing-chip').last().boundingBox();
+    assert.ok(bar.height<=120,`the composer is ${bar.height} px tall`);
+    assert.ok(last.y>=fr.y-1&&last.y+last.height<=fr.y+fr.height+1,`the newest chip is in view: ${JSON.stringify({fr,last})}`);
     await key.click();await until(isOpen);
     assert.equal(await tiles.count(),40);
     const g=await page.locator('.pointing-gallery').boundingBox();
