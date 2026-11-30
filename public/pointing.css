@@ -196,3 +196,13 @@ ui-popover-content.pointing-gallery { display: flex; flex-direction: column; pad
 .pointing-badge.pointing-focus { box-shadow: 0 0 0 2px var(--surface-paper), 0 0 0 3.5px var(--mark-red); }
 /* A short window (the reviewer's 1000 x 610): pictures a little lower, so two rows still show above the composer. */
 @media (max-height: 680px) { ui-popover-content.pointing-gallery { --pg-face: 120px; } }
+
+/* A reference's level, one larger or one smaller: two small keys beside the newest number (pointing-mode.js stepMark). */
+.pointing-step {
+  position: fixed; z-index: 36; transform: translateY(-50%); display: flex; gap: 1px; padding: 1px;
+  background: var(--surface-frame); border-radius: var(--shape-cap); box-shadow: 0 0 0 1px var(--line-edge);
+}
+.pointing-step[hidden] { display: none; }
+.pointing-step .tk-btn { width: 20px; min-width: 20px; height: 18px; min-height: 18px; padding: 0; border: 0; background: transparent; display: grid; place-items: center; color: var(--ink); }
+.pointing-step .tk-btn:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.pointing-step svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }

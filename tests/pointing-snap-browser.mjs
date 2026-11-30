@@ -1,0 +1,127 @@
+// Round 4 snapping on a real board page, with a real pointer and keyboard, on a picture of a plain sample page
+// (tests/fixtures/pointing/screen.png): a marquee round a button in the picture takes the button, ⌥↑ steps it to the
+// card round it and then the whole picture, ⌥↓ back and then to the shape as drawn; the step keys beside its number do
+// the same by mouse; ↑ while the button is held takes the level above before release; a lasso round a sentence takes
+// its words on two lines (not a word); ⌘ held takes what was drawn. Isolated fixture, headless, port 0.
+import assert from 'node:assert/strict';
+import {mkdtemp, mkdir, copyFile, readFile} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+import {main} from '../cli.mjs';
+import {loadConfig} from '../lib/config.mjs';
+import {applyOperation} from '../lib/workspace.mjs';
+import {createAppServer, closeAppServer} from '../server.mjs';
+const {chromium} = await import(process.env.PLAYWRIGHT_MODULE ? pathToFileURL(process.env.PLAYWRIGHT_MODULE).href : 'playwright');
+const here = path.dirname(fileURLToPath(import.meta.url));
+const fixture = await mkdtemp(path.join(os.tmpdir(), 'fribblr-snap-'));
+const evidence = process.env.TINKA_EVIDENCE_DIR || path.join(fixture, 'evidence'); await mkdir(evidence, {recursive: true});
+const MOD = process.platform === 'darwin' ? 'Meta' : 'Control';
+const truth = JSON.parse(await readFile(path.join(here, 'fixtures/pointing/screen.json'), 'utf8'));
+let server, browser, config, url; const results = [];
+const until = async (fn, ms = 6000) => { const end = Date.now() + ms; let last; while (Date.now() < end) { try { last = await fn(); if (last) return last; } catch (e) { last = e; } await new Promise(r => setTimeout(r, 80)); } return last; };
+let shoot = null;
+async function check(name, body) { try { await body(); results.push({name, pass: true}); } catch (e) { results.push({name, pass: false, error: String(e.message).split('\n').slice(0, 8).join(' | ')}); await shoot?.(`fail-${results.length}`).catch(() => {}); } }
+try {
+  const configFile = path.join(fixture, 'local/config.json');
+  await main(['init', '--config', configFile, '--boards', path.join(fixture, 'boards'), '--label', 'Snap fixture']);
+  config = await loadConfig(configFile);
+  server = createAppServer(config); await new Promise(r => server.listen(0, '127.0.0.1', r)); url = `http://127.0.0.1:${server.address().port}`;
+  const assets = path.join(config.boardsRoot, 'assets'); await mkdir(assets);
+  await copyFile(path.join(here, 'fixtures/pointing/screen.png'), path.join(assets, 'screen.png'));
+  await applyOperation(config, {type: 'updateWorkspace', patch: {resourceRoots: {assets: {path: '../assets'}}}});
+  const boardId = (await applyOperation(config, {type: 'createBoard', title: 'Snap'})).result.boardId;
+  await applyOperation(config, {type: 'createItem', boardId, item: {title: 'Sample screen', content: {kind: 'image', resource: {rootId: 'assets', path: 'screen.png'}}}, placement: {x: 0, y: 0, width: 900, height: 560}});
+  browser = await chromium.launch({headless: true, args: ['--mute-audio'], ...(process.env.CHROMIUM_EXECUTABLE ? {executablePath: process.env.CHROMIUM_EXECUTABLE} : {})});
+  const context = await browser.newContext({viewport: {width: 1000, height: 700}, reducedMotion: 'reduce'}), page = await context.newPage(), errors = [];
+  page.setDefaultTimeout(8000); page.on('pageerror', e => errors.push(e.message));
+  shoot = name => page.screenshot({path: path.join(evidence, `${name}.png`)});
+  await page.goto(`${url}/boards/${boardId}/`); await page.waitForSelector('#world .workspace-card img'); await page.waitForSelector('[data-pointing-enter]', {state: 'attached'}); await page.waitForTimeout(500);
+  const mode = fn => page.evaluate(async src => { const {pointingGuard} = await import('/app/pointing-guard.js'); return new Function('m', `return (${src})(m)`)(pointingGuard.mode); }, fn.toString());
+  const lastMark = () => mode(m => { const x = [...m.marks.values()].at(-1); return x && JSON.parse(JSON.stringify(x)); });
+  const chips = () => page.locator('.pointing-field .pointing-chip .cref-label').allTextContents();
+  // picture px -> client px, through the card's <img> (object-fit)
+  const toScreen = () => page.evaluate(() => { const img = document.querySelector('#world .workspace-card img'), r = img.getBoundingClientRect(), k = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k; return {x: r.left + (r.width - w) / 2, y: r.top + (r.height - h) / 2, k}; });
+  const S = await (async () => { await page.keyboard.press('p'); await until(() => page.evaluate(() => document.body.classList.contains('pointing-on'))); return toScreen(); })();
+  const at = (x, y) => [S.x + x * S.k, S.y + y * S.k];
+  const B = ([x, y, w, h]) => ({x, y, w, h});
+  const marquee = async (b, pad = 8) => { const [x0, y0] = at(b.x, b.y), [x1, y1] = at(b.x + b.w, b.y + b.h); await page.mouse.move(x0 - pad, y0 - pad * .7); await page.mouse.down(); for (let i = 1; i <= 12; i++) await page.mouse.move(x0 - pad + (x1 - x0 + pad * 2.2) * i / 12, y0 - pad * .7 + (y1 - y0 + pad * 1.6) * i / 12); return async () => page.mouse.up(); };
+  const ready = () => until(() => mode(m => { const s = m.snapSources.find(x => x.late); const c = document.querySelector('#world .workspace-card'); const p = m.board.snapshot.placements[0]; return s.source.ready(m.board.snapshot.items[p.itemId], c); }), 15000);
+  // the snapped outline's box in picture px (board units -> client -> picture)
+  const takenBox = () => mode(m => {
+    const x = [...m.marks.values()].at(-1), s = x?.snap?.shape; if (!s) return null;
+    const v = m.boardView(), img = document.querySelector('#world .workspace-card img'), r = img.getBoundingClientRect(), k = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight), ox = r.left + (r.width - img.naturalWidth * k) / 2, oy = r.top + (r.height - img.naturalHeight * k) / 2;
+    const pts = s.kind === 'rect' ? [[s.x, s.y], [s.x + s.w, s.y + s.h]] : (s.rings || [s.points]).flat();
+    const c = pts.map(([bx, by]) => [((v.left + (bx + v.ox) * v.zoom) - ox) / k, ((v.top + (by + v.oy) * v.zoom) - oy) / k]);
+    const xs = c.map(p => p[0]), ys = c.map(p => p[1]); return {x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys)};
+  });
+  const iou = (a, b) => { const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)), iy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)), i = ix * iy; return i / (a.w * a.h + b.w * b.h - i); };
+
+  await check('the picture is ready to snap to on first hover (its structure found in the worker)', async () => {
+    const [x, y] = at(truth.btn[0], truth.btn[1]); await page.mouse.move(x, y); assert.ok(await ready(), 'ready');
+  });
+  await check('a marquee round a button in the picture takes the button, and the chip says so', async () => {
+    await page.keyboard.type('this ');
+    const up = await marquee(B(truth.btn)); await up();
+    const m = await until(lastMark);
+    assert.equal(m.snap?.source, 'pixels', JSON.stringify(m.snap));
+    assert.ok(iou(await takenBox(), B(truth.btn)) > 0.75, `the button: ${JSON.stringify(await takenBox())}`);
+    assert.match((await chips()).at(-1), /^box · Sample screen/);
+    assert.deepEqual(m.shape.kind, 'rect', 'the drawn shape is kept as drawn');
+  });
+  await check('⌥↑ takes the card round it, then the whole picture; ⌥↓ steps back, then to the shape as drawn', async () => {
+    await page.keyboard.press('Alt+ArrowUp');
+    assert.ok(iou(await takenBox(), B(truth.card)) > 0.8, `the card: ${JSON.stringify(await takenBox())}`);
+    await page.keyboard.press('Alt+ArrowUp');
+    let m = await lastMark(); assert.equal(m.targets[0].whole, true, 'the whole picture'); assert.equal(m.snap?.source, 'object');
+    await page.keyboard.press('Alt+ArrowDown'); await page.keyboard.press('Alt+ArrowDown');
+    assert.ok(iou(await takenBox(), B(truth.btn)) > 0.75, 'back to the button');
+    await page.keyboard.press('Alt+ArrowDown');
+    m = await lastMark(); assert.match(m.snap?.label || '', /^line of text/, 'one in from the button: its label');
+    await page.keyboard.press('Alt+ArrowDown');
+    m = await lastMark(); assert.equal(m.snap, undefined, 'below the smallest: as drawn, no snap'); assert.equal(m.targets[0].whole, false);
+    assert.equal(await page.locator('.pointing-field').evaluate(f => f.textContent.includes('this')), true, 'the words typed are untouched');
+  });
+  await check('the step keys beside the newest number do the same by mouse', async () => {
+    const step = page.locator('.pointing-step');
+    await until(() => step.isVisible());
+    // from as drawn: the label, the button, the card
+    for (const want of [null, truth.btn, truth.card]) {
+      await step.locator('[data-step="1"]').click();
+      if (want) assert.ok(iou(await takenBox(), B(want)) > 0.75, `then ${JSON.stringify(want)}: ${JSON.stringify(await takenBox())}`);
+    }
+    assert.equal(await step.locator('[data-step="1"]').getAttribute('aria-label'), 'Larger part');
+    assert.equal(await step.locator('[data-step="-1"]').getAttribute('aria-keyshortcuts'), 'Alt+ArrowDown');
+  });
+  await check('↑ while the button is held takes one level larger before release', async () => {
+    await page.keyboard.type(' and ');
+    const up = await marquee(B(truth.btn)); await page.keyboard.press('ArrowUp'); await page.waitForTimeout(60); await up();
+    assert.ok(iou(await takenBox(), B(truth.card)) > 0.8, `the card: ${JSON.stringify(await takenBox())}`);
+  });
+  await check('a lasso round a sentence on two lines takes its words on both lines, not one word', async () => {
+    await page.keyboard.type(' and ');
+    const l = truth.paraLines, a = l[0], b = l[1];
+    // round the end of line 1 and the start of line 2, as a staircase
+    const pts = [[a[0] + a[2] * 0.66, a[1] - 6], [a[0] + a[2] + 8, a[1] - 6], [a[0] + a[2] + 8, b[1] - 2], [a[0] + a[2] * 0.6, b[1] + 2], [a[0] + a[2] * 0.6, b[1] + b[3] + 6], [a[0] - 8, b[1] + b[3] + 6], [a[0] - 8, b[1] - 2], [a[0] + a[2] * 0.64, a[1] + a[3] + 2]];
+    const ring = [...pts, pts[0]].flatMap((p, i, all) => i ? Array.from({length: 6}, (_, k) => [all[i - 1][0] + (p[0] - all[i - 1][0]) * (k + 1) / 6, all[i - 1][1] + (p[1] - all[i - 1][1]) * (k + 1) / 6]) : []);
+    await page.keyboard.press('Alt+KeyL');
+    const [x0, y0] = at(...ring[0]); await page.mouse.move(x0, y0); await page.mouse.down();
+    for (const p of ring) { const [x, y] = at(...p); await page.mouse.move(x, y); }
+    await page.mouse.up();
+    const m = await until(lastMark);
+    assert.equal(m.snap?.source, 'pixels');
+    assert.match((await chips()).at(-1), /^\d+ words on 2 lines · Sample/);
+    assert.equal(m.snap.shape.rings?.length, 2, 'outlined line by line');
+  });
+  await check('⌘ held takes exactly what was drawn', async () => {
+    await page.keyboard.press('Alt+KeyM'); await page.keyboard.type(' and ');
+    await page.keyboard.down(MOD); const up = await marquee(B(truth.btn)); await up(); await page.keyboard.up(MOD);
+    const m = await lastMark(); assert.equal(m.snap, undefined);
+  });
+  await check('no page errors', async () => assert.deepEqual(errors, []));
+} finally {
+  await browser?.close(); if (server) await closeAppServer(server);
+}
+for (const r of results) console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.name}${r.error ? `  -- ${r.error}` : ''}`);
+console.log(JSON.stringify({passed: results.filter(r => r.pass).length, failed: results.filter(r => !r.pass).length, evidence}));
+process.exitCode = results.every(r => r.pass) ? 0 : 1;

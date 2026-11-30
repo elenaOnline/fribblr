@@ -21,8 +21,12 @@
 //   Point   ⌥P  click a thing; drag pans
 // A click with any tool points at the whole thing under it, and carries the spot clicked; parts come from a drag. It is
 // recorded as tool "click" with the active tool in `via`.
-// Snapping (pointing-snap.js): a marquee, lasso or wand area that mostly covers a card, drawing, container or text is
-// tidied to it; the snapped outline shows while the user drags; holding ⌘ (Ctrl off a Mac) takes exactly what the user drew.
+// Snapping (pointing-snap-tree.js): inside a card or the opened item, a drag takes the thing (or the run of things side by
+// side) whose outline is most like what was drawn, at whatever level that is (a word, lines, a paragraph, a button, a
+// card, the whole item); a click takes the smallest thing under it. The snapped outline shows while the user drags,
+// with what it takes named beside it; ↑ / ↓ while the button is held, and ⌥↑ / ⌥↓ after, step a reference one level
+// larger or smaller; holding ⌘ (Ctrl off a Mac) takes exactly what the user drew. Across several things on the board,
+// pointing-snap.js tidies to them.
 // Keyboard (tool "keyboard"): ⌥R points at what is selected on the board (else the item that had focus); @ in the
 // composer picks an item, drawn element or board by name, the selected ones first. ⌥= ⌥− ⌥0 ⌥1 zoom in, out, 100%, fit.
 // The unsent draft (words, chips, marks, times) is kept per board for the session, so leaving the page loses nothing.
@@ -42,7 +46,8 @@ import {Gallery, GALLERY_KEY_ICON} from './pointing-gallery.js';
 import {resourceURL} from './workspace.js';
 import {syncPointingChips} from './pointing-thread.js';
 import {ReaderPlace, placeKey, textRangeIn, toTop} from './pointing-reader.js';
-import {domSnap, pageMapping, resolveFrame} from './pointing-snap-dom.js';
+import {domSnap, pageMapping, resolveFrame, labelOf as elementLabel, nameKind} from './pointing-snap-dom.js';
+import {linkTree, pick, pickPoint, pickUnderline, ladder, describeTake, outlineOf} from './pointing-snap-tree.js';
 import {pixelSnap} from './pointing-snap-pixels.js';
 
 const TOOLS = [
@@ -84,7 +89,6 @@ const ROUND = v => Math.round(v * 10) / 10;
 const BLOCKS = new Set(['p', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'td', 'th', 'pre', 'dd', 'dt', 'figcaption', 'div', 'article', 'section', 'ul', 'ol', 'table']);
 const FAINT = 0.5;               // a snapped wand mark's own sweep, at half under the snapped outline's tint and dotted line (quiet over words)
 const LATE = 120;                // ms a release waits at most for a source that answers later (the pixel worker)
-const PART_SCORE = 0.5;          // a source inside a card beats the whole card from this score (proposal)
 const clip = (text, n) => { text = String(text || '').replace(/\s+/g, ' ').trim(); return text.length > n ? text.slice(0, n - 1).trimEnd() + '…' : text; };
 const TYPING = /^(insert|delete|history)/;
 const FIELD = 'input,textarea,select,[contenteditable="true"],[contenteditable=""]';
@@ -119,6 +123,7 @@ class PointingMode {
     try { const w = Number(localStorage.getItem(SIZE_STORE)); this.wandWidth = WAND.sizes.includes(w) ? w : WAND.width; } catch { this.wandWidth = WAND.width; }
     this.snapSources = [];         // sources inside one item (addSnapSource); the board-object source is always on
     this.reader = null;            // the opened item, while the mode points inside it (pointing-reader.js)
+    this.ladders = new Map();      // mark id -> {ctx, empty, list, i}: the levels a reference can step to (stepMark)
     this.prepared = new WeakSet(); // candidates' elements the sources have been asked to prepare (first hover)
     this.commits = Promise.resolve(); this.waiting = 0; // gestures waiting for a source that answers later commit in order
     this.raw = false;              // the take-what-I-drew key is held
@@ -127,7 +132,7 @@ class PointingMode {
     this.viewport = document.getElementById('viewport');
     this.world = document.getElementById('world');
     this.ensureStyle();
-    this.buildBar(); this.buildSheet(); this.buildLayer(); this.addEntry();
+    this.buildBar(); this.buildSheet(); this.buildLayer(); this.buildStepper(); this.addEntry();
     this.attachments = new Attachments(this); // each reference's pictures, made as it is made (pointing-attach.js)
     this.gallery = new Gallery(this, this.bar.querySelector('.pointing-attach-key')); // and the key that shows them all (pointing-gallery.js)
     // The user's unsent draft for this board, kept for the session (leaving the page and coming back loses nothing).
@@ -243,6 +248,32 @@ class PointingMode {
   }
 
   // ---------- the sheet over the board ----------
+  // Two small keys beside the newest reference's number: its level, one larger or one smaller (⌥↑ ⌥↓ by keyboard).
+  buildStepper() {
+    const el = this.stepper = document.createElement('div');
+    el.className = 'pointing-step'; el.hidden = true; el.setAttribute('role', 'group');
+    el.innerHTML = `<button type="button" class="tk-btn tk-icon" data-step="1" aria-label="Larger part" aria-keyshortcuts="Alt+ArrowUp" data-tip="Larger part (⌥↑)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 12 4-4 4 4"/></svg></button><button type="button" class="tk-btn tk-icon" data-step="-1" aria-label="Smaller part" aria-keyshortcuts="Alt+ArrowDown" data-tip="Smaller part (⌥↓)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button>`;
+    // A press keeps the caret in the composer (as the bar's keys do).
+    el.addEventListener('pointerdown', e => e.preventDefault());
+    el.addEventListener('click', e => { const b = e.target.closest('[data-step]'); if (b && this.stepFor) this.stepMark(Number(b.dataset.step), this.marks.get(this.stepFor)); });
+    document.body.append(el);
+    tips(el);
+  }
+  // Where the keys go: beside the number of the newest reference made here that has other levels; hidden while a
+  // gesture is under way, and when its number is not on screen.
+  placeStepper() {
+    const el = this.stepper; if (!el) return;
+    let m = null;
+    if (this.active && !this.gesture && !this.sent) for (const c of this.chips()) { const x = this.marks.get(c.dataset.mark); if (x && this.ladders.has(x.id) && placeKey(x.place) === this.here() && (!m || x.n > m.n)) m = x; }
+    const layer = this.reader ? this.reader.layer : this.layer, badge = m && layer?.querySelector(`.pointing-badge[data-n="${m.n}"]`);
+    const r = badge?.getBoundingClientRect(), view = this.sheetRect;
+    const show = !!r && r.width > 0 && view && r.right > view.left && r.left < view.right && r.bottom > view.top && r.top < view.bottom;
+    if (!show) { if (!el.hidden) el.hidden = true; this.stepFor = null; return; }
+    this.stepFor = m.id;
+    el.setAttribute('aria-label', `Level of reference ${m.n}`);
+    el.style.left = `${Math.round(r.right + 3)}px`; el.style.top = `${Math.round(r.top + r.height / 2)}px`;
+    if (el.hidden) el.hidden = false;
+  }
   buildSheet() {
     const sheet = this.sheet = document.createElement('canvas');
     sheet.className = 'pointing-sheet'; sheet.hidden = true; sheet.setAttribute('aria-hidden', 'true');
@@ -481,6 +512,7 @@ class PointingMode {
     document.body.classList.remove('pointing-on');
     this.bar.hidden = true; this.boardSheet.hidden = true; this.layer.hidden = !this.sent;
     this.hover = null; this.hoverSnap = null; this.sparks = []; this.wandLast = null;
+    if (this.stepper) { this.stepper.hidden = true; this.stepFor = null; }
     const r = this.reader, sr = this.savedReader;
     if (r) {
       // The reader's view as it was when the user started pointing here: zoom, pan and the content's scroll.
@@ -549,6 +581,15 @@ class PointingMode {
   key(e) {
     if (e.isComposing || e.keyCode === 229) return false;
     if (e.key === RAW_KEY) { this.setRaw(true); return false; }
+    // A reference one level larger or smaller: ↑ ↓ while the button is held (nothing is typed then), ⌥↑ ⌥↓ after (the
+    // reference at the caret: the chip just before it, else the first after it).
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.ctrlKey && !e.metaKey && !e.shiftKey && ((this.gesture && !this.gesture.pan) || (e.altKey && !inPopup(e) && !this.picker?.open))) {
+      e.preventDefault();
+      const dir = e.key === 'ArrowUp' ? 1 : -1;
+      if (this.gesture) { this.gesture.shift = (this.gesture.shift || 0) + dir; this.gesture.version++; this.schedule(); }
+      else this.stepMark(dir, this.markAtCaret());
+      return true;
+    }
     const inField = this.field.contains(e.target), inBar = this.bar.contains(e.target);
     // Tools: ⌥ + letter, by key position (⌥M types µ on a Mac), from anywhere.
     if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
@@ -665,6 +706,7 @@ class PointingMode {
   up(e) {
     const g = this.gesture; if (!g || g.id !== e.pointerId) return;
     this.gesture = null;
+    this.shiftNext = g.shift || 0; // levels stepped while the button was held: applied to the mark this gesture makes
     this.sheet.classList.remove('pointing-panning');
     try { this.sheet.releasePointerCapture(e.pointerId); } catch {}
     const end = this.stamp(e.timeStamp), raw = this.raw || rawHeld(e);
@@ -783,7 +825,8 @@ class PointingMode {
       if (prior) {
         const targets = got.hits.targets.map(t => this.target(t)).filter(Boolean);
         Object.assign(prior, {shape, end: Math.max(prior.at, end), targets, more: got.hits.more, boxes: got.hits.targets.map(t => dataBox(t.candidate.placement || t.candidate.decoration)),
-          label: this.markLabel(targets, got.hits.more, this.reader ? this.reader.emptyLabel(false, !targets.length) : 'Board area', got.snap, prior.place)});
+          label: this.markLabel(targets, got.hits.more, this.reader ? this.reader.emptyLabel(false, !targets.length) : 'Board area', got.snap, prior.place, got.chip)});
+        if (got.rungs) this.ladders.set(prior.id, {ctx: got.rungs, empty: this.reader ? this.reader.emptyLabel(false, !targets.length) : 'Board area'}); else this.ladders.delete(prior.id);
         if (got.snap) prior.snap = got.snap; else delete prior.snap;
         if (!prior.place) { if (got.snap && got.snap.source !== 'object' && targets.length === 1) prior.where = targets[0].title; else delete prior.where; }
         const chip = this.field.querySelector(`[data-mark="${prior.id}"]`);
@@ -800,24 +843,32 @@ class PointingMode {
   // take-what-I-drew key. Returns {hits, snap}: the targets to keep (the snapped ones when it snapped) and the record's
   // `snap` ({source, label, shape}), or the raw hits and no snap. `geom` is the gesture (gestureGeometry).
   resolve(tool, hits, gestureArea, raw, field = null, geom = this.gestureGeometry(tool, field)) {
+    this.lastPick = null;
     const best = raw ? null : this.proposal(tool, hits, gestureArea, field, geom);
+    // What a later step out or in needs: the tree and gesture it was picked from (pointing-snap-tree.js ladder).
+    const rungs = !raw && this.lastPick ? {...this.lastPick, hits, geom, field, reader: !!this.reader} : null;
+    return {...this.settle(best, hits, geom, field), rungs};
+  }
+  // A proposal (or none) as a mark's record: the targets to keep and the `snap`, and what the chip calls it.
+  settle(best, hits, geom, field) {
     const snap = best ? {source: best.source, label: clip(best.label, 120), shape: best.shape.kind === 'rect' ? {kind: 'rect', x: ROUND(best.shape.x), y: ROUND(best.shape.y), w: ROUND(best.shape.w), h: ROUND(best.shape.h)}
       : {kind: 'path', points: best.shape.points.slice(0, 400).map(([x, y]) => [ROUND(x), ROUND(y)]), ...(best.shape.rings ? {rings: best.shape.rings.map(r => r.map(([x, y]) => [ROUND(x), ROUND(y)]))} : {})}} : null;
-    if (this.reader) return this.resolveInside(hits, best, snap, geom, field);
+    const chip = best?.chip || null, what = best?.what || null;
+    if (this.reader) return {...this.resolveInside(hits, best, snap, geom, field), chip, what};
     if (!best) {
       // A part of one document card, unsnapped: the words the user's gesture holds.
       const t = hits.targets.length === 1 && !hits.more && !hits.targets[0].whole ? hits.targets[0] : null, doc = t && geom && geom.kind !== 'point' && this.cardDocument(t.candidate);
       const text = doc && this.textFor(doc, geom, null, null, field, geom.kind === 'rect' ? geom : boundsOf(geom.kind === 'swath' ? geom.points.flatMap(([x, y]) => [[x - geom.width / 2, y - geom.width / 2], [x + geom.width / 2, y + geom.width / 2]]) : geom.points));
-      return {hits: text ? {...hits, targets: [{...t, text}]} : hits, snap: null};
+      return {hits: text ? {...hits, targets: [{...t, text}]} : hits, snap: null, chip, what};
     }
-    if (best.targets) return {hits: {targets: best.targets, more: 0}, snap};
+    if (best.targets) return {hits: {targets: best.targets, more: 0}, snap, chip, what};
     // A source inside one card: that card, the part it snapped to (and the element, when it names one).
     const c = best.candidate, b = best.shape.kind === 'rect' ? best.shape : boundsOf(outlinePointsOf(best.shape));
     const f = v => Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000;
     const x = f((b.x - c.x) / c.w), y = f((b.y - c.y) / c.h);
     const region = {x, y, w: Math.min(1 - x, f(b.w / c.w)), h: Math.min(1 - y, f(b.h / c.h))};
     const doc = geom && this.cardDocument(c), text = doc && this.textFor(doc, geom, snap, best, field, b);
-    return {hits: {targets: [{candidate: c, whole: false, region, ...(best.element ? {element: best.element} : {}), ...(best.elements ? {elements: best.elements} : {}), ...(text ? {text} : {})}], more: 0}, snap};
+    return {hits: {targets: [{candidate: c, whole: false, region, ...(best.element ? {element: best.element} : {}), ...(best.elements ? {elements: best.elements} : {}), ...(text ? {text} : {})}], more: 0}, snap, chip, what};
   }
   // Inside the opened item every reference is the item itself, and where in it: the snapped element (or the part the user's
   // gesture covers), in the content's own units, with the element the DOM source named and, in a document or a note,
@@ -857,19 +908,96 @@ class PointingMode {
     const t = toTop(f.win), v = this.boardView(); if (!t) return null;
     return {article, toUnits: (x, y) => { const p = this.toBoard(t.x + t.k * x, t.y + t.k * y, v); return [p.x, p.y]; }};
   }
-  // The best snap for a gesture. On the board a source inside a card (an element in its page, an edge in its picture)
-  // is what the user means when the gesture lies inside that card and the thing it found is clearly smaller than the card;
-  // otherwise the best score wins, and the board-object source (the whole card) usually does. Inside the opened item
-  // only the sources inside it propose (the item itself is always the thing).
+  // The best snap for a gesture. On one card (or inside the opened item) whose source has a tree of the things in it,
+  // the card and everything in it are candidates of one tree, and the rule of pointing-snap-tree.js picks (the card is
+  // just the root: nothing inside it has to be some share of it to win). Otherwise (several things on the board, a
+  // page that cannot be read, a photo) the sources propose and the best score wins.
   proposal(tool, hits, gestureArea, field, geom = this.gestureGeometry(tool, field)) {
+    const t = geom && this.treeAnswer(hits, geom, field);
+    if (t) { this.lastPick = t; return t.best; }
     const inner = this.innerProposals(tool, hits, field, geom);
     if (tool === 'click') return this.clickProposal(inner);
     if (this.reader) return bestProposal(inner);
     const object = objectSnap(hits, {tool, gestureArea, name: c => this.snapName(c)});
-    const best = bestProposal(inner);
-    if (best && object && best.score >= PART_SCORE && inCard(best, geom)) return best;
     return bestProposal([object, ...inner]);
   }
+  // The tree of the one card under a gesture (or of the opened item), in board units (the opened item's own units
+  // inside it), with the card itself as its root: {tree, root, card, source}. Null when no source has one.
+  treeOf(hits, geom) {
+    const ts = hits.targets; if (ts.length !== 1) return null;
+    const c = ts[0].candidate; if (!c || (!this.reader && (c.kind !== 'placement' || !c.el))) return null;
+    for (const {entry, back, req} of this.innerRequests('tree', hits, null, geom)) {
+      if (!entry.source.tree) continue;
+      // A click in a live page names its element as before (pointing-snap-dom.js); its tree serves drags.
+      if (geom.kind === 'point' && entry.source === domSnap) continue;
+      let t = null; try { t = entry.source.tree(req); } catch {}
+      if (!t?.nodes?.length) continue;
+      const source = entry.source === domSnap ? 'dom' : 'pixels';
+      // A picture's tree in board units depends only on where the card is: kept until the card moves.
+      const key = source === 'pixels' ? `${c.key || c.id}|${c.x}|${c.y}|${c.w}|${c.h}|${this.reader ? this.here() : ''}` : null;
+      if (key && this.treeCache?.key === key && this.treeCache.nodes === t.nodes) return this.treeCache.value;
+      const map = b => { const [x0, y0] = back([b.x, b.y]), [x1, y1] = back([b.x + b.w, b.y + b.h]); return {x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0)}; };
+      const root = {id: '@item', level: 'item', x: c.x, y: c.y, w: c.w, h: c.h, parent: null};
+      const nodes = [root];
+      for (const n of t.nodes) nodes.push({...map(n), id: n.id, level: n.level, parent: n.parent ?? '@item', ...(n.el ? {el: n.el} : {}), ...(n.lines ? {lines: n.lines} : {}), ...(n.rects ? {rects: n.rects.map(map)} : {})});
+      const value = {tree: linkTree(nodes), root, card: c, source};
+      if (key) this.treeCache = {key, nodes: t.nodes, value};
+      return value;
+    }
+    return null;
+  }
+  // The pick on a card's tree for a gesture in board units: {best (a proposal or null), a (the pick), tree, g, opts, make}.
+  treeAnswer(hits, geom, field) {
+    const T = this.treeOf(hits, geom); if (!T) return null;
+    const zoom = this.view().zoom, {tree, root} = T;
+    let a = null, g = geom, opts = {zoom};
+    if (geom.kind === 'point') a = pickPoint(tree, geom, {zoom, root});
+    else if (geom.kind === 'rect') { opts.loop = false; a = pick(tree, geom, opts); }
+    else if (geom.kind === 'path') { opts.loop = true; a = pick(tree, geom, opts); }
+    else if (geom.kind === 'swath') {
+      // A loop round a thing is a lasso drawn with the wand (its centre line: the band is the wand's look, wider than
+      // the aim); a flat pass under text is an underline; anything else a sweep over a thing, which takes the thing
+      // its centre line spans, or the loop it drew when that matches better.
+      const loopG = {kind: 'path', points: geom.points}, loopOpts = {zoom, loop: true};
+      if (!field?.loops) a = pickUnderline(tree, geom.points, {zoom, width: geom.width});
+      if (a) g = {kind: 'rect', ...boundsOf(geom.points)};
+      else if (field?.loops) { g = loopG; opts = loopOpts; a = pick(tree, g, opts); }
+      else {
+        const sweepG = {kind: 'rect', ...boundsOf(geom.points)}, sweepOpts = {zoom, loop: false, margin: 0};
+        const p1 = pick(tree, sweepG, sweepOpts), p2 = geom.points.length > 8 ? pick(tree, loopG, loopOpts) : null;
+        const fit = x => x ? (x.raw ? x.best?.fit ?? 0 : x.fit) : 0;
+        if (p2 && fit(p2) > fit(p1)) { a = p2; g = loopG; opts = loopOpts; } else { a = p1; g = sweepG; opts = sweepOpts; }
+      }
+    }
+    const make = x => this.treeProposal(x, T);
+    return {best: a && !a.raw ? make(a) : null, a, tree, g, opts, root, make};
+  }
+  // A pick on a tree as a proposal (the snap-source seam's shape), in board units.
+  treeProposal(a, {root, card: c, source, tree}) {
+    if (!a || a.raw) return null;
+    if (a.kind === 'node' && a.node === root) {
+      if (this.reader) return {source, shape: {kind: 'rect', x: c.x, y: c.y, w: c.w, h: c.h}, label: 'the whole item', what: 'whole item', chip: 'whole item', score: 1, candidate: c};
+      return {source: 'object', shape: {kind: 'rect', x: c.x, y: c.y, w: c.w, h: c.h}, label: this.snapName(c), what: 'whole item', score: 1, targets: [{candidate: c, whole: true}]};
+    }
+    const shape = outlineOf(a, tree);
+    const what = describeTake(a), title = clip(c.item?.title || this.reader?.name() || 'Untitled', 40);
+    const out = {source, shape, what, score: Math.round((a.fit || 1) * 100) / 100, candidate: c};
+    if (source === 'pixels') { out.label = `${what} in the picture "${title}"`; out.chip = this.reader ? what : `${what} · ${title}`; return out; }
+    // a page: the element it names, or the block of text the words are in
+    const els = a.members.map(n => n.el).filter(Boolean);
+    const text = ['word', 'line', 'sentence', 'range'].includes(a.level);
+    const holder = text ? (a.members[0].up?.el || a.members[0].up?.up?.el) : null;
+    if (!text && els.length === 1) {
+      const info = domSnap.describe(els[0]); if (info) { out.element = info; out.label = elementLabel(info, nameKind(els[0]) || 'group', els[0]); }
+    } else if (!text && els.length > 1) {
+      out.elements = els.slice(0, 12).map(e => domSnap.describe(e)).filter(Boolean);
+      const up = a.parent?.el; const where = up ? domSnap.describe(up) : null;
+      out.element = where || out.elements[0]; out.label = `${els.length} elements`;
+    } else if (holder) out.element = domSnap.describe(holder);
+    out.label ||= what; out.chip = out.label;
+    return out;
+  }
+
   // How a snap names one thing: its kind, then its title.
   snapName(c) {
     const t = this.target({candidate: c, whole: true});
@@ -877,6 +1005,52 @@ class PointingMode {
     // A drawn element's own words (its title starts with its kind: "Sticky · …"); one without words is named by kind.
     const own = c.decoration ? String(c.decoration.text || '').replace(/\s+/g, ' ').trim() : t.title;
     return own ? `${noun} "${clip(own, 60)}"` : noun;
+  }
+  // ---------- stepping a reference one level larger or smaller ----------
+  // A mark's ladder: as drawn, then what its tree offers from small to large (pointing-snap-tree.js `ladder`), and
+  // where on it the mark is now. Built on the first step.
+  rungsOf(L) {
+    if (L.list) return L;
+    const c = L.ctx, a = c.a, base = a && !a.raw ? a : a?.best || null;
+    let rs = base ? ladder(c.tree, c.g.kind === 'point' || c.g.kind === 'swath' ? {kind: 'point'} : c.g, base, c.opts) : [];
+    // Drawn shape stood: up from the best match there was (nothing smaller than it is about the gesture).
+    if (a?.raw && base) rs = rs.filter(r => r === base || r.box.w * r.box.h >= base.box.w * base.box.h);
+    L.list = [null, ...rs];
+    L.i = Math.max(0, a && !a.raw ? L.list.indexOf(a) : 0);
+    return L;
+  }
+  // Step `mark` `dir` levels (+ larger, − smaller; below the smallest is the shape as drawn). Its snap, targets, chip
+  // and outline change; what the user drew never does.
+  stepMark(dir, mark, {quiet = false, render = true} = {}) {
+    const L = mark && this.ladders.get(mark.id);
+    if (!L || placeKey(mark.place) !== this.here()) { if (!quiet) this.notify(mark ? 'This reference has no other level to take.' : 'Point at something first.'); return false; }
+    this.rungsOf(L);
+    const i = Math.max(0, Math.min(L.list.length - 1, L.i + dir));
+    if (i === L.i) { if (!quiet) this.announce(dir > 0 ? `${mark.n}: nothing larger to take` : `${mark.n}: already as drawn`); return true; }
+    L.i = i;
+    const r = L.list[i], c = L.ctx, got = this.settle(r ? c.make(r) : null, c.hits, c.geom, c.field);
+    const targets = got.hits.targets.map(t => this.target(t)).filter(Boolean);
+    Object.assign(mark, {targets, more: got.hits.more, boxes: got.hits.targets.map(t => dataBox(t.candidate.placement || t.candidate.decoration)),
+      label: this.markLabel(targets, got.hits.more, L.empty, got.snap, mark.place, got.chip)});
+    if (got.snap) mark.snap = got.snap; else delete mark.snap;
+    if (!mark.place) { if (got.snap && got.snap.source !== 'object' && targets.length === 1) mark.where = targets[0].title; else delete mark.where; }
+    const chip = this.field.querySelector(`[data-mark="${mark.id}"]`);
+    if (chip) { chip.querySelector('.cref-label').textContent = clip(mark.label, 32); chip.dataset.tip = describe(mark); }
+    if (render) this.renderMarks();
+    this.saveSoon();
+    if (!quiet) this.announce(`${mark.n}: ${got.what || (got.snap ? mark.label : 'as drawn')}`);
+    return true;
+  }
+  // The reference the step keys act on: the chip just before the caret, else the first after it, else the newest.
+  markAtCaret() {
+    const chips = this.chips(); if (!chips.length) return null;
+    const s = getSelection();
+    if (s.rangeCount && this.field.contains(s.anchorNode)) {
+      const pre = document.createRange(); pre.selectNodeContents(this.field); pre.setEnd(s.anchorNode, s.anchorOffset);
+      const id = [...pre.cloneContents().querySelectorAll('.pointing-chip[data-mark]')].at(-1)?.dataset.mark;
+      return this.marks.get(id) || this.marks.get(chips[0].dataset.mark) || null;
+    }
+    return [...chips].map(c => this.marks.get(c.dataset.mark)).reduce((a, m) => !a || m.n > a.n ? m : a, null);
   }
   /**
    * A snap source inside items (team/pointing/CONTRACT.md § Round 2, the snap-source seam). `source.propose(request)`
@@ -963,13 +1137,9 @@ class PointingMode {
     }
     return out;
   }
-  // What a click names inside a card: a part clearly smaller than the card (an element in its page, a region of its
-  // picture); one that is most of the card (a document's article, a page's main) is the card itself, so the click
-  // names the card. Inside the opened item every part counts (the item is already the thing).
-  clickProposal(inner) {
-    if (this.reader) return bestProposal(inner);
-    return bestProposal(inner.filter(p => { const c = p.candidate, b = p.shape.kind === 'rect' ? p.shape : boundsOf(outlinePointsOf(p.shape)); return !(c?.w * c?.h > 0) || b.w * b.h < 0.6 * c.w * c.h; }));
-  }
+  // What a click names inside a card: the element under it (a page that is the whole card names the card itself:
+  // pointing-snap-dom.js answers null for it).
+  clickProposal(inner) { return bestProposal(inner); }
   // The gesture as board geometry for the sources: the live one, or the click being made (clickAt).
   gestureGeometry(tool, field) {
     const g = this.gesture;
@@ -1034,7 +1204,9 @@ class PointingMode {
       let snap = null;
       if (hit && !this.raw && hit.kind === 'placement') {
         const p = this.toBoard(this.pointer.x, this.pointer.y, v);
-        snap = this.clickProposal(this.innerProposals('click', {targets: [pointTarget(hit, p)], more: 0}, null, {kind: 'point', x: p.x, y: p.y}, {hover: true}));
+        const hits = {targets: [pointTarget(hit, p)], more: 0}, geom = {kind: 'point', x: p.x, y: p.y};
+        const t = this.treeAnswer(hits, geom, null);
+        snap = t ? t.best : this.clickProposal(this.innerProposals('click', hits, null, geom, {hover: true}));
       }
       const key = hit?.key || null, skey = snap ? JSON.stringify(snap.shape) : '';
       if (key !== this.hover?.key || skey !== (this.hoverSnapKey || '')) { this.hover = hit; this.hoverSnap = snap; this.hoverSnapKey = skey; this.draw(v); }
@@ -1081,7 +1253,7 @@ class PointingMode {
   // The next mark's number: one past every mark of this draft, deleted ones too (Undo can bring a chip back), so a
   // number on screen is never used twice. Sending numbers them 1..n in reading order.
   newN() { let n = 0; for (const m of this.marks.values()) n = Math.max(n, m.n); return n + 1; }
-  addMark({tool, via, at, end, shape, snap = null, hits, empty}) {
+  addMark({tool, via, at, end, shape, snap = null, hits, empty, chip = null, rungs = null}) {
     if (this.full()) return null;
     const kept = hits.targets.map(t => [t, this.target(t)]).filter(([, t]) => t), targets = kept.map(([, t]) => t);
     const n = this.newN();
@@ -1091,7 +1263,7 @@ class PointingMode {
     // Inside the item, a mark that names nothing in it says what kind of place it is (what the agent gets), or that it
     // is outside the item.
     if (place) empty = this.reader.emptyLabel(shape.kind === 'point', !targets.length);
-    const label = this.markLabel(targets, hits.more, empty, snap, place);
+    const label = this.markLabel(targets, hits.more, empty, snap, place, chip);
     // `boxes`: where each target was when the user pointed (its saved box), so the draft's marks can tell when one moved.
     const boxes = kept.map(([t]) => dataBox(t.candidate.placement || t.candidate.decoration));
     // `shape` is always what the user drew; `snap` (when it snapped) the outline it was tidied to, which targets follow.
@@ -1102,6 +1274,9 @@ class PointingMode {
     const mark = {id, n, tool, ...(via ? {via} : {}), at, end: Math.max(at, end), boardId: this.board.snapshot.id, ...(place ? {place} : {}), ...(where ? {where} : {}), ...(picture ? {picture} : {}), ...(note ? {note} : {}),
       shape, ...(snap ? {snap} : {}), targets, boxes, more: hits.more, label};
     this.marks.set(id, mark);
+    if (rungs) this.ladders.set(id, {ctx: rungs, empty}); else this.ladders.delete(id);
+    if (rungs && this.shiftNext) { const k = this.shiftNext; this.shiftNext = 0; this.stepMark(k, mark, {quiet: true, render: false}); }
+    this.shiftNext = 0;
     this.hoverList = null;
     this.insertChip(mark);
     this.notice = null; this.syncStatus();
@@ -1113,12 +1288,13 @@ class PointingMode {
   // What a mark is called on its chip: on the board, what it points at; inside an item, what it snapped to (the element,
   // the region in the picture), else the words it holds, else Point or Area. The chip shows the place apart (its mark
   // made inside an item carries a small window glyph, and its hint names the item).
-  markLabel(targets, more, empty, snap, place) {
-    // On a card, a source inside it named a part (an element of its page, a region of its picture): that part.
-    if (place?.kind !== 'item') return snap && snap.source !== 'object' && targets.length === 1 && !more ? snap.label : labelOf(targets, more, empty);
+  markLabel(targets, more, empty, snap, place, chip = null) {
+    // On a card, a source inside it named a part (an element of its page, a part of its picture): what was taken first,
+    // then the item ("3 lines of text · releases").
+    if (place?.kind !== 'item') return snap && snap.source !== 'object' && targets.length === 1 && !more ? chip || snap.label : labelOf(targets, more, empty);
     const t = targets[0];
     if (t?.whole) return t.title;
-    return snap?.label || (t?.text?.quote ? `"${clip(t.text.quote, 40)}"` : empty);
+    return chip || snap?.label || (t?.text?.quote ? `"${clip(t.text.quote, 40)}"` : empty);
   }
   chipHTML(mark) {
     const inside = mark.place?.kind === 'item';
@@ -1277,6 +1453,7 @@ class PointingMode {
     }
     this.layer.hidden = !(this.active || sent);
     if (!sent) this.attachments?.touch();
+    this.placeStepper();
   }
   // Marks into one layer: the board's (#world, board units; a mark made inside an item shows as that item's card,
   // outlined, labelled Inside) or the reader's (inside its window, the item's own units).
@@ -1474,6 +1651,11 @@ class PointingMode {
       hits = pathHits(pts, g.list); size = polygonArea(pts);
     } else if (g.tool === 'wand' && g.field) { hits = areaHits(g.field, g.list); size = g.field.area(); }
     g.preview = hits ? this.resolve(g.tool, hits, size, this.raw, g.tool === 'wand' ? g.field : null) : null;
+    // Stepped with ↑ ↓ while held: the rung that many levels larger or smaller.
+    if (g.shift && g.preview?.rungs) {
+      const L = this.rungsOf({ctx: g.preview.rungs}), i = Math.max(0, Math.min(L.list.length - 1, L.i + g.shift)), r = L.list[i];
+      g.preview = {...this.settle(r ? L.ctx.make(r) : null, L.ctx.hits, L.ctx.geom, L.ctx.field), rungs: g.preview.rungs, stepped: true};
+    }
     g.previewAt = g.version; g.previewRaw = this.raw;
     return g.preview;
   }
@@ -1528,6 +1710,9 @@ class PointingMode {
       const got = this.preview(g);
       if (got?.snap) snapped(got.snap.shape, v ||= this.view());
       else for (const h of got?.hits.targets || []) if (!h.candidate.reader) outline(h.candidate, v ||= this.view(), !h.whole);
+      // What it will take, named under the outline (at this size a word and a sentence differ by a few pixels): inside
+      // a card with a tree of things, the level it takes, or "as drawn".
+      if (got?.rungs) this.drawTag(got.snap ? got.what || got.chip || '' : 'as drawn', got.snap?.shape, v ||= this.view(), red);
     }
     // At rest: what a click would point at, dashed (the element inside a live card or the item, else the card).
     if (!g && this.tool !== 'wand') {
@@ -1536,12 +1721,30 @@ class PointingMode {
       else if (this.hover && !this.hover.reader) { v ||= this.view(); outline(this.hover, v, true); }
     }
     if (this.tool === 'wand') more = this.drawTip(now) || more;
+    this.placeStepper();
     // Settling needs frames of its own only while the user holds still: a frame requested from a frame while the user moves holds
     // the user's next move back a frame (measured in round 1: 32 ms against 17 ms), so moves drive the frames then.
     if (more && (this.sparks.length || (g?.field && now - (this.lastMove || 0) < FRESH + 40))) {
       if (g && performance.now() - (this.lastMove || 0) < 50) { clearTimeout(this.fadeTimer); this.fadeTimer = setTimeout(() => this.schedule(), 60); }
       else this.schedule();
     }
+  }
+  // A small tag in the mark's red under a live outline (above it near the composer): what the gesture will take.
+  drawTag(text, shape, v, red) {
+    const g = this.gesture; if (!text || !g) return;
+    const ctx = this.ctx, r = this.sheetRect;
+    let b;
+    if (shape) b = shape.kind === 'rect' ? shape : boundsOf(outlinePointsOf(shape));
+    else { const pts = g.tool === 'marquee' && g.current ? [[g.start.x, g.start.y], [g.current.x, g.current.y]] : g.tool === 'wand' ? g.field.points : g.points; b = boundsOf(pts); }
+    const [x0, y0] = this.toScreen(b.x, b.y, v), [, y1] = this.toScreen(b.x, b.y + b.h, v);
+    ctx.save(); ctx.font = `500 11px ${getComputedStyle(this.bar).getPropertyValue('--type-sans') || 'system-ui'}`;
+    const w = Math.ceil(ctx.measureText(text).width) + 10, h = 18, bar = this.bar.getBoundingClientRect().top - r.top;
+    let x = Math.max(4, Math.min(r.width - w - 4, x0 - 4)), y = y1 + 8;
+    if (y + h > Math.min(r.height, bar) - 4) y = y0 - 8 - h;
+    ctx.fillStyle = red; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, 4) : ctx.rect(x, y, w, h); ctx.fill();
+    ctx.fillStyle = this.onRed ||= getComputedStyle(this.bar).getPropertyValue('--ink-on-mark').trim() || '#fff';
+    ctx.textBaseline = 'middle'; ctx.fillText(text, x + 5, y + h / 2 + .5);
+    ctx.restore();
   }
   // Board units -> the sheet's device pixels, as paintField takes it.
   sheetView(v) { const r = this.sheetRect; return {ox: -v.ox - (v.left - r.left) / v.zoom, oy: -v.oy - (v.top - r.top) / v.zoom, k: v.zoom * this.dpr}; }
@@ -1906,19 +2109,6 @@ class PointingMode {
   }
 }
 
-// A proposal from inside one card is what the user means over the whole card when the user's gesture lies inside the card (80 % of
-// its bounds) and what it found is clearly smaller than the card (under 60 % of its area).
-function inCard(p, geom) {
-  const c = p.candidate; if (!c || !geom) return false;
-  const card = {x: c.x, y: c.y, w: c.w, h: c.h}, cardArea = card.w * card.h; if (!(cardArea > 0)) return false;
-  const s = p.shape.kind === 'rect' ? p.shape : boundsOf(outlinePointsOf(p.shape));
-  if (s.w * s.h >= 0.6 * cardArea) return false;
-  const g = geom.kind === 'point' ? {x: geom.x, y: geom.y, w: 0, h: 0} : geom.kind === 'rect' ? geom
-    : boundsOf(geom.kind === 'swath' ? geom.points.flatMap(([x, y]) => [[x - geom.width / 2, y - geom.width / 2], [x + geom.width / 2, y + geom.width / 2]]) : geom.points);
-  if (!(g.w * g.h > 0)) return g.x >= card.x && g.x <= card.x + card.w && g.y >= card.y && g.y <= card.y + card.h;
-  const i = intersectRect(g, card);
-  return !!i && i.w * i.h >= 0.8 * g.w * g.h;
-}
 // The direction a stroke was travelling as it ended (a unit vector, screen and board alike), over its last `span`
 // units of line; null for a stroke too short to say.
 function travel(points, span) {

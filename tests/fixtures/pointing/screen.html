@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Sample screen</title>
+<style>
+  body { margin: 0; background: #f6f6f4; font: 15px/1.5 -apple-system, "Helvetica Neue", Arial, sans-serif; color: #222; }
+  nav { display: flex; gap: 28px; align-items: center; height: 52px; padding: 0 40px; background: #fff; border-bottom: 1px solid #ddd; }
+  nav b { margin-right: auto; }
+  main { padding: 32px 40px; display: grid; grid-template-columns: 560px 300px; gap: 40px; }
+  h1 { font-size: 30px; line-height: 1.2; margin: 0 0 14px; }
+  p { margin: 0 0 16px; }
+  .card { background: #fff; border: 1px solid #d4d4d0; border-radius: 10px; padding: 18px 20px; }
+  .card h2 { font-size: 18px; margin: 0 0 8px; }
+  .btn { display: inline-block; margin-top: 6px; padding: 8px 16px; border: 1px solid #b9b9b4; border-radius: 8px; background: #eeeeea; }
+  .field { margin-top: 14px; height: 34px; border: 1px solid #c9c9c4; border-radius: 6px; background: #fafaf8; display: flex; align-items: center; padding: 0 10px; color: #888; }
+</style>
+<nav><b>Sample</b><span>Overview</span><span>Pricing</span><span>Help</span></nav>
+<main>
+  <section>
+    <h1 id="title">A plain page to point at</h1>
+    <p id="para">This paragraph has a few lines of ordinary words on it. The second sentence starts here and runs on so that it wraps onto the next line of the column. A third sentence ends the paragraph.</p>
+    <p id="para2">Another paragraph sits below the first one, with its own two lines of words so that the two are apart.</p>
+  </section>
+  <aside>
+    <div class="card" id="card"><h2>Card title</h2><p id="cardtext">Short text in the card.</p><span class="btn" id="btn">Open the card</span><div class="field" id="field">Type to search</div></div>
+    <div class="card" id="card2" style="margin-top: 24px"><h2>Second card</h2><p>More words here.</p></div>
+  </aside>
+</main>
