@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Controls</title>
+<style>
+  body { margin: 0; background: #f6f5f2; font: 15px/1.45 -apple-system, "Helvetica Neue", Arial, sans-serif; color: #222; }
+  .page { padding: 36px 48px; }
+  h1 { font-size: 26px; margin: 0 0 10px; }
+  p { margin: 0 0 22px; max-width: 520px; }
+  .price { display: inline-flex; align-items: baseline; gap: 8px; margin: 0 0 20px; }
+  .price b { font-size: 30px; } .price span { color: #666; }
+  .buy { display: inline-block; padding: 14px 34px; border-radius: 999px; color: #fff; font-weight: 600;
+    background: linear-gradient(180deg, #4b5bd6, #27318f); box-shadow: 0 6px 14px rgba(30, 40, 120, .35); }
+  .ghost { display: inline-block; margin-left: 18px; padding: 12px 26px; border-radius: 14px; color: #27318f;
+    background: linear-gradient(180deg, #ffffff, #e7e9f6); box-shadow: 0 2px 6px rgba(0, 0, 0, .18), 0 0 0 1px rgba(0, 0, 0, .08); }
+  .win { position: absolute; left: 560px; top: 40px; width: 240px; border-radius: 8px; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+  .win .bar { background: #d9d6cf; height: 26px; padding-left: 10px; font-size: 12px; line-height: 26px; color: #444; }
+  .win .body { background: #fff; height: 170px; padding: 10px; font-size: 13px; }
+</style>
+<div class="page">
+  <h1>Plain tools for plain work</h1>
+  <p>A short paragraph that sits above the price, long enough to wrap onto a second line in this column of text.</p>
+  <div><div class="price" id="price"><b>$12.50</b><span>one-time</span></div></div>
+  <span class="buy" id="buy">Buy the full kit</span><span class="ghost" id="ghost">Take the tour</span>
+</div>
+<div class="win" id="win"><div class="bar">Notes</div><div class="body">First line in the window<br>Second line in the window</div></div>

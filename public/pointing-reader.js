@@ -88,6 +88,10 @@ export class ReaderPlace {
     this.sheet.addEventListener('pointerleave', () => { if (mode.gesture) return; mode.pointer = null; mode.hover = null; mode.hoverSnap = null; mode.schedule(); });
     this.resize = new ResizeObserver(() => { if (mode.active && mode.reader === this) { mode.sizeSheet(); this.syncLayer(); } });
     this.resize.observe(info.stage); this.resize.observe(info.window);
+    // The composer growing (its field wraps) covers more of the stage: the item is fitted again above it, or (zoomed
+    // or moved by the user) kept clear of it as far as it can be.
+    this.barWatch = new ResizeObserver(() => { if (mode.active && mode.reader === this && !mode.bar.hidden) { this.info.canvas.resize?.(); this.syncLayer(); mode.schedule(); } });
+    this.barWatch.observe(mode.bar);
     // The reader's zoom (--canvas-zoom on the stage): glitter is drawn again at the new zoom once it settles.
     this.zoomWatch = new MutationObserver(() => {
       const z = info.stage.style.getPropertyValue('--canvas-zoom'); if (z === this.seenZoom) return; this.seenZoom = z;
@@ -131,7 +135,7 @@ export class ReaderPlace {
     try { this.watchedTarget?.removeEventListener('scroll', this.onScroll); this.watched?.win?.removeEventListener('resize', this.onScroll); } catch {}
     this.watched = null; this.watchedTarget = null;
   }
-  destroy() { this.unwatch(); this.resize.disconnect(); this.zoomWatch.disconnect(); this.sheet.remove(); this.layer.remove(); }
+  destroy() { this.unwatch(); this.resize.disconnect(); this.barWatch.disconnect(); this.zoomWatch.disconnect(); this.sheet.remove(); this.layer.remove(); }
 
   // ---- coordinates ----
   readerZoom() { const w = this.info.window, r = w.getBoundingClientRect(); return w.offsetWidth ? r.width / w.offsetWidth : 1; }

@@ -7,7 +7,7 @@
 // moved while the reviewer types, and Send clears at once, lets the reviewer's type on while it sends, and gives a failed message back.
 // The review's fixes (team/pointing/STATUS.md, 2026-11-25): an @ name with spaces keeps the list open and Enter picks;
 // a press on the bar keeps focus in the field; a number on screen is never used twice; ⌥R, the @ list's Selected
-// group, ⌥ zoom and Tab out of the bar; panels stay open; the wand's ring goes with the pointer; the 20-mark and length
+// group, ⌥ zoom and Tab out of the bar; panels stay open; the wand's ring goes with the pointer; the 40-mark and length
 // limits and an app that isn't answering said plainly; the draft survives a reload. At 1280 also: a click points at the
 // whole thing with its spot and content coordinates (page px, image px), text counts where its words are drawn, an
 // arrow by its line, a slow wand circle round a sticky is the whole sticky, and an open thread card clears its marks.
@@ -80,8 +80,8 @@ try{
       const b=await centre(card('Hero B'));await page.mouse.click(b.x,b.y);
       await page.keyboard.type('please');
       const all=await chips();
-      assert.equal(all.length,2,`two chips: ${all}`);assert.match(all[0],/^2\s*Login mock/);assert.match(all[1],/^3\s*Hero B/);
-      assert.match((await field.textContent()).replace(/\s+/g,' '),/^change this 2 ?Login mock to look more like this 3 ?Hero B please$/,'mark 1 was deleted: its number is not used again in this draft');
+      assert.equal(all.length,2,`two chips: ${all}`);assert.match(all[0],/^2\s*part of Login mock/,"a part taken as drawn says so");assert.match(all[1],/^3\s*Hero B/);
+      assert.match((await field.textContent()).replace(/\s+/g,' '),/^change this 2 ?part of Login mock to look more like this 3 ?Hero B please$/,'mark 1 was deleted: its number is not used again in this draft');
       assert.equal(await page.locator('.pointing-marks .pointing-badge').count(),2,'two marks on the board');
     });
     await check(`${tag} Backspace takes a chip and its mark; Undo brings both back`,async()=>{
@@ -116,7 +116,7 @@ try{
       const t=await until(async()=>(await listFeedback(config,{boardId,includeBodies:true})).threads.find(t=>t.pointing));
       assert.ok(t,'a pointing thread');threadId=t.id;
       assert.equal(t.status,'sent');assert.deepEqual(t.to,{kind:'agent'});
-      assert.match(t.body,/^change this @1 Login mock to look more like this @2 Hero B and @3 Pricing or @4 .+ @5 Pricing$/);
+      assert.match(t.body,/^change this @1 part of Login mock to look more like this @2 Hero B and @3 Pricing or @4 .+ @5 Pricing$/);
       const p=t.pointing;assert.equal(p.source,'typed');assert.equal(p.marks.length,5);
       assert.deepEqual(p.parts.filter(x=>'mark' in x).map(x=>x.mark),[1,2,3,4,5]);
       assert.deepEqual(p.marks.map(m=>m.tool),['marquee','click','lasso','wand','keyboard']);
@@ -201,14 +201,14 @@ try{
       });
       await check(`${tag} Send clears at once; the next message can be typed while it sends; a failure gives the message back`,async()=>{
         let posts=0;
-        await page.route('**/api/operations',async route=>{const body=route.request().postDataJSON();if(body?.type!=='addComment')return route.continue();posts++;await new Promise(r=>setTimeout(r,1200));await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'The server is restarting.'})});});
+        await page.route('**/api/operations',async route=>{const body=route.request().postDataJSON();if(body?.type!=='addComment')return route.continue();posts++;await new Promise(r=>setTimeout(r,1200));await route.fulfill({status:400,contentType:'application/json',body:JSON.stringify({error:'Operation is too large.'})});});
         await page.keyboard.press('Enter');
         assert.equal(await field.textContent(),'','cleared at once');
         assert.ok(await until(async()=>(await page.locator('.pointing-status').textContent())==='Sending…',1000),'Sending… on the bar');
         assert.equal(await page.locator('.pointing-marks .pointing-badge').count(),0,'its marks went with it');
         await page.keyboard.type('next one');
         assert.equal(await field.textContent(),'next one','typing goes on while it sends');
-        assert.ok(await until(async()=>/^Not sent: The server is restarting\. Your message is back/.test(await page.locator('.pointing-status').textContent()),5000),'the reason, plainly');
+        assert.ok(await until(async()=>/^Not sent: the message is too large to send in one go\. Remove a few references and send again\. Your message is back/.test(await page.locator('.pointing-status').textContent()),5000),`the reason, plainly, in the app's words (never the server's): ${await page.locator('.pointing-status').textContent()}`);
         assert.equal(posts,1);
         assert.match((await field.textContent()).replace(/ /g,' '),/^this 1Pricing\s*\nnext one$/,`the message is back, before the new one: ${JSON.stringify(await field.textContent())}`);
         assert.deepEqual(await chips(),['1Pricing'],'its chip, numbered');
@@ -305,11 +305,11 @@ try{
       assert.ok(await until(async()=>(await ink())===0,2000),'nothing left on the board');
       await page.keyboard.press('Alt+KeyP');
     });
-    await check(`${tag} limits and failures in plain words: the 21st mark, a message too long, the app not answering`,async()=>{
+    await check(`${tag} limits and failures in plain words: the 41st mark, a message too long, the app not answering`,async()=>{
       await enterMode();await emptyField();
-      const {b}=await centre(card('Login mock'));for(let i=0;i<21;i++)await page.mouse.click(b.x+30+(i%10)*12,b.y+50+Math.floor(i/10)*12);
-      assert.equal((await chips()).length,20,'the 21st was not taken');
-      assert.equal(await page.locator('.pointing-status').textContent(),'A message can have at most 20 marks. Send this one, or delete a mark first.');
+      const {b}=await centre(card('Login mock'));for(let i=0;i<41;i++)await page.mouse.click(b.x+30+(i%10)*12,b.y+40+Math.floor(i/10)*12);
+      assert.equal((await chips()).length,40,'the 41st was not taken');
+      assert.equal(await page.locator('.pointing-status').textContent(),'A message can have at most 40 references. Send this one, or remove one first.');
       await emptyField();
       await page.evaluate(()=>document.execCommand('insertText',false,'x'.repeat(25000)));
       await page.keyboard.press('Enter');

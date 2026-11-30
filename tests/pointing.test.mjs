@@ -147,7 +147,7 @@ test('snapping to board objects: a sloppy box, a loose lasso and an underline ti
   assert.ok(snap);assert.deepEqual(snap.shape,{kind:'rect',x:0,y:0,w:300,h:200});assert.equal(snap.label,'card "a"');assert.ok(snap.targets.every(t=>t.whole));
   // a box round two cards
   raw=rectHits({x:-10,y:-10,w:720,h:220},list);snap=objectSnap(raw,{tool:'marquee',gestureArea:720*220,name:named});
-  assert.equal(snap.label,'2 objects');assert.equal(snap.shape.kind,'path','several things: each one\'s outline, never a box round all of them');
+  assert.equal(snap.label,'2 items');assert.equal(snap.shape.kind,'path','several things: each one\'s outline, never a box round all of them');
   assert.deepEqual(snap.shape.rings,[[[0,0],[300,0],[300,200],[0,200]],[[400,0],[700,0],[700,200],[400,200]]]);assert.deepEqual(snap.shape.points,snap.shape.rings[0]);
   // a container covered most of the way
   raw=rectHits({x:10,y:310,w:470,h:280},list);snap=objectSnap(raw,{tool:'marquee',gestureArea:470*280,name:c=>c.id});
@@ -213,7 +213,7 @@ const record=f=>({v:1,source:'typed',startedAt:'2026-11-24T10:00:00.000Z',sentAt
   parts:[{text:'change this ',at:0,end:840},{mark:1},{text:' to look more like this ',at:1900,end:3100},{mark:2}],
   marks:[
     {n:1,tool:'marquee',at:900,end:1250,boardId:'landing',shape:{kind:'rect',x:30,y:60,w:100,h:20},
-      targets:[{kind:'placement',id:f.placementId,boardId:'landing',itemId:f.itemId,itemKind:'html',title:'Login mock',whole:false,region:{x:.1,y:.3,w:.33,h:.1}}],crop:{dataUrl:'data:image/png;base64,AAAA'}},
+      targets:[{kind:'placement',id:f.placementId,boardId:'landing',itemId:f.itemId,itemKind:'html',title:'Login mock',whole:false,region:{x:.1,y:.3,w:.33,h:.1}}],crop:{draft:'paaaaaaaaaaaaaaaaaaaaaaaa'}},
     {n:2,tool:'point',at:3200,end:3250,boardId:'landing',shape:{kind:'point',x:900,y:900},targets:[],crop:null,cropNote:'No crop.'},
   ]});
 
@@ -241,7 +241,7 @@ test('a pointing record is refused when it breaks the contract',async t=>{
     p=>{p.marks[0].targets[0].region.x=1.5;},
     p=>{p.marks[1].n=1;},
     p=>{p.marks[0].shape={kind:'path',points:Array.from({length:401},(_,i)=>[i,i])};},
-    p=>{p.marks=Array.from({length:21},(_,i)=>({...p.marks[1],n:i+1}));},
+    p=>{p.marks=Array.from({length:41},(_,i)=>({...p.marks[1],n:i+1}));},
   ];
   for(const [i,change] of bad.entries()){const p=record(f);change(p);await assert.rejects(add(p,`bad${i}`),{status:400},`case ${i}`);}
 });

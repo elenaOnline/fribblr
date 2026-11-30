@@ -815,6 +815,8 @@ const readerCanvas = new ReaderCanvas(readerStage, $('reader-plane'), $('reader-
   onLeave: () => leaveToBoard(),
   onLeaveProgress: p => showLeaveBand(p, 'reader'),
   reserveBottom: () => { const pill = dialog.querySelector('.reader-footer .zoom-pill'); return pill ? pill.offsetHeight + 20 : 0; },
+  // Pointing inside the item: its composer floats over the stage's foot (pointing-reader.js keeps this up to date).
+  coverBottom: () => { const bar = dialog.querySelector('.pointing-bar'); if (!bar || bar.hidden) return 0; const s = readerStage.getBoundingClientRect(), b = bar.getBoundingClientRect(); return b.height ? Math.max(0, s.bottom - b.top + 12) : 0; },
 });
 const readerResource = new ReaderResourceSurface($('active-reader'), {
   isActive: () => dialog.open,

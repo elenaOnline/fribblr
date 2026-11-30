@@ -116,6 +116,14 @@ export function createDomSnap() {
     // Build the page's element index now (first hover, entering the mode) so propose stays cheap.
     prepare(el) { const f = resolveFrame(el); if (f) indexOf(f.doc, f.win); return !!f; },
     forget(el) { const f = resolveFrame(el); if (f) cache.delete(f.doc); },
+    // Round 4: the page's things near a gesture as a tree (pointing-snap-tree.js), in the page's document coordinates:
+    // its named elements, and for each block of text near the gesture its lines, words and sentences.
+    tree({geometry, el} = {}) {
+      const f = resolveFrame(el); if (!f || !geometry) return null;
+      try { return treeNear(f, boundsOfGeometry(geometry)); } catch { return null; }
+    },
+    // `own`: the element itself (a snapped outline round a <label> is the label); else a label stands for its field.
+    describe(el, {own = false} = {}) { const f = el?.ownerDocument; const win = f?.defaultView; return win ? describeElement((!own && labelControl(el)) || el, f, win) : null; },
     propose({kind, geometry, el} = {}) {
       const f = resolveFrame(el); if (!f || !geometry) return null;
       kind = kind || geometry.kind;
@@ -129,6 +137,168 @@ export function createDomSnap() {
 }
 
 export const domSnap = createDomSnap();
+
+// A note's words on its card (a card that shows its text inline, not in a page of its own): one block, its lines, words
+// and sentences, as the DOM source gives for a page, in client px (`noteMapping`). Only words in view on the card count
+// (a long note is cut at the card's foot).
+export function notePreview(el) { return el && !el.querySelector?.('iframe') ? el.querySelector?.('.workspace-document-preview') || null : null; }
+export function noteMapping(el) {
+  if (!notePreview(el)) return null;
+  return {toPage: (x, y) => ({x, y}), toClient: (x, y) => ({x, y}), scale: () => 1};
+}
+export const noteSnap = {
+  propose() { return null; },
+  tree({el} = {}) {
+    const block = notePreview(el); if (!block) return null;
+    const doc = block.ownerDocument, win = doc.defaultView, r = block.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0)) return null;
+    const sx = win.scrollX || 0, sy = win.scrollY || 0;
+    const nodes = [], all = [];
+    textNodes(block, 'note', all, doc, win, {});
+    // in view only: drop words below the card's visible text, then lines and sentences left without words
+    const clipR = {x0: r.left + sx, y0: r.top + sy, x1: r.right + sx, y1: r.bottom + sy};
+    const seen = n => n.y >= clipR.y0 - 1 && n.y + n.h <= clipR.y1 + 1;
+    const words = all.filter(n => n.level === 'word' && seen(n));
+    if (!words.length) return null;
+    const live = new Set(words.map(w => w.parent));
+    const lines = all.filter(n => n.level === 'line' && live.has(n.id));
+    const keep = new Set(words.map(w => w.id));
+    const sents = all.filter(n => n.level === 'sentence' && n.words?.every(id => keep.has(id)));
+    const ink = [...words]; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const w of ink) { x0 = Math.min(x0, w.x); y0 = Math.min(y0, w.y); x1 = Math.max(x1, w.x + w.w); y1 = Math.max(y1, w.y + w.h); }
+    nodes.push({id: 'note', level: 'block', x: x0 - sx, y: y0 - sy, w: x1 - x0, h: y1 - y0, parent: null, el: block, lines: lines.length || 1});
+    for (const n of [...lines, ...words, ...sents]) nodes.push({...n, x: n.x - sx, y: n.y - sy, ...(n.rects ? {rects: n.rects.map(q => ({...q, x: q.x - sx, y: q.y - sy}))} : {})});
+    return {nodes};
+  },
+};
+
+// ---------------------------------------------------------------- the tree (round 4)
+
+function boundsOfGeometry(g) {
+  if (g.w != null) return {x: g.x, y: g.y, w: g.w, h: g.h};
+  const pad = (g.width || 0) / 2; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of g.points || [[g.x, g.y]]) { x0 = Math.min(x0, x - pad); y0 = Math.min(y0, y - pad); x1 = Math.max(x1, x + pad); y1 = Math.max(y1, y + pad); }
+  return {x: x0, y: y0, w: x1 - x0, h: y1 - y0};
+}
+const TEXTY = new Set(['text', 'heading']);
+const wordSeg = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, {granularity: 'word'}) : null;
+const sentSeg = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, {granularity: 'sentence'}) : null;
+
+// Nodes near box `b` (grown by its own size, so the parents round it come too): every named element that meets it and
+// the named elements round those; an inline element inside a block of text is a run of its words, not a thing of its
+// own. A block of text near the gesture gets its lines (from its words' line boxes), words and sentences.
+function treeNear({doc, win}, b) {
+  const s = stateOf(doc, win), m = Math.max(b.w, b.h) * 0.5 + 24, near = {x: b.x - m, y: b.y - m, w: b.w + 2 * m, h: b.h + 2 * m};
+  const meets = (r, q) => r.x < q.x + q.w && r.x + r.w > q.x && r.y < q.y + q.h && r.y + r.h > q.y;
+  const view = viewportArea(win), boxes = new Map();
+  for (const raw of indexOf(doc, win)) if (raw.w >= 3 && raw.h >= 3) boxes.set(raw.el, raw);
+  const named = el => { const k = kindIn(el, doc, win); if (!k) return null; for (let p = el.parentElement; p; p = p.parentElement) if (TEXTY.has(kindIn(p, doc, win))) return null; return k; };
+  const keep = new Set();
+  for (const [el, raw] of boxes) if (meets(raw, near) && named(el)) for (let p = el; p && p !== doc.body; p = p.parentElement) if (boxes.has(p) && named(p)) keep.add(p);
+  const nodes = [], idOf = new Map();
+  s.ids ||= new WeakMap(); s.nextId ||= 1;
+  const sid = el => { let v = s.ids.get(el); if (!v) { v = `e${s.nextId++}`; s.ids.set(el, v); } return v; };
+  // outer first, so a parent precedes its children
+  const order = [...keep].sort((a, c) => depthOf(a) - depthOf(c));
+  for (const el of order) {
+    const raw = boxes.get(el), k = kindIn(el, doc, win), box = TEXTY.has(k) ? measureOf(raw, doc, win) : raw;
+    if (box.w * box.h >= 0.98 * view && !TEXTY.has(k)) continue; // the page itself
+    let parent = null; for (let p = el.parentElement; p; p = p.parentElement) if (idOf.has(p)) { parent = idOf.get(p); break; }
+    const id = sid(el), level = k === 'control' ? 'control' : TEXTY.has(k) ? 'block' : k === 'media' ? 'picture' : 'element';
+    nodes.push({id, level, x: box.x, y: box.y, w: box.w, h: box.h, parent, el});
+    idOf.set(el, id);
+    if (TEXTY.has(k) && meets(box, near)) textNodes(el, id, nodes, doc, win, s);
+  }
+  sectionsOf(order, nodes, idOf, boxes, near, meets, sid, doc, win);
+  return {nodes};
+}
+// A document's sections, as its outline makes them: a heading and the elements after it up to the next heading of its
+// rank or higher, among one parent's children (a Markdown page's column). Each is a node (level 'section', named by its
+// heading) between that parent and the things in it, so a paragraph steps out to its section before the whole page.
+// Only sections near the gesture, and only with something besides their heading.
+function sectionsOf(order, nodes, idOf, boxes, near, meets, sid, doc, win) {
+  const rank = el => { const m = /^H([1-6])$/.exec(el.tagName || ''); return m ? +m[1] : el.getAttribute?.('role') === 'heading' ? (+el.getAttribute('aria-level') || 2) : 0; };
+  // (the parents of what is near whose children include a heading: a heading far above still opens the section)
+  const holders = new Set();
+  for (const el of order) { const p = el.parentElement; if (p && !holders.has(p) && [...p.children].some(rank)) holders.add(p); }
+  if (!holders.size) return;
+  const byEl = new Map(nodes.filter(n => n.el).map(n => [n.el, n]));
+  for (const holder of holders) {
+    const kids = [...holder.children], secs = [];
+    for (let i = 0; i < kids.length; i++) {
+      const r = rank(kids[i]); if (!r) continue;
+      let j = i + 1; while (j < kids.length && !(rank(kids[j]) && rank(kids[j]) <= r)) j++;
+      const members = kids.slice(i, j).filter(e => boxes.has(e));
+      if (members.length < 2 || members[0] !== kids[i]) continue;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const e of members) { const b = boxes.get(e); x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h); }
+      const box = {x: x0, y: y0, w: x1 - x0, h: y1 - y0};
+      if (!meets(box, near)) continue;
+      secs.push({from: i, to: j, rank: r, box, heading: kids[i], id: `sec:${sid(kids[i])}`});
+    }
+    if (!secs.length) continue;
+    // the innermost section holding child index k (the one of highest rank number that spans it)
+    const inner = (k, not = null) => secs.filter(q => q !== not && q.from <= k && k < q.to).sort((p, q) => (p.to - p.from) - (q.to - q.from))[0] || null;
+    let up = null; for (let p = holder; p; p = p.parentElement) if (idOf.has(p)) { up = idOf.get(p); break; }
+    for (const q of secs) {
+      const o = secs.filter(z => z !== q && z.from <= q.from && q.to <= z.to && (z.to - z.from) > (q.to - q.from)).sort((p, z) => (p.to - p.from) - (z.to - z.from))[0];
+      const title = collapse(q.heading.textContent || '').slice(0, 80);
+      nodes.push({id: q.id, level: 'section', ...q.box, parent: o ? o.id : up, title});
+    }
+    // the things in each section hang from it (those whose nearest named ancestor is not inside the section's element)
+    for (const n of nodes) {
+      if (!n.el || n.level === 'section') continue;
+      let m = n.el; while (m && m.parentElement !== holder) m = m.parentElement;
+      if (!m) continue;
+      const pe = nodes.find(x => x.id === n.parent)?.el;
+      if (pe && pe !== holder && m.contains(pe)) continue;
+      const q = inner(kids.indexOf(m)); if (q) n.parent = q.id;
+    }
+  }
+}
+// The lines, words and sentences of a block of text, in document coordinates (cached with the page's index).
+function textNodes(block, bid, out, doc, win, s) {
+  s.texts ||= new WeakMap();
+  let t = s.texts.get(block);
+  if (!t) {
+    const sx = win.scrollX || 0, sy = win.scrollY || 0, range = doc.createRange(), words = [];
+    const walk = doc.createTreeWalker(block, 4 /* SHOW_TEXT */);
+    let text = '';
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const v = n.nodeValue || ''; if (!v.trim()) continue;
+      const base = text.length; text += v;
+      const segs = wordSeg ? [...wordSeg.segment(v)].filter(g => g.isWordLike !== false && g.segment.trim()) : [...v.matchAll(/\S+/g)].map(m => ({segment: m[0], index: m.index}));
+      for (const g of segs) {
+        range.setStart(n, g.index); range.setEnd(n, g.index + g.segment.length);
+        const rs = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0); if (!rs.length) continue;
+        const r = rs[0];
+        words.push({x: r.left + sx, y: r.top + sy, w: r.width, h: r.height, at: base + g.index, text: g.segment, end: base + g.index + g.segment.length});
+      }
+      if (words.length > 3000) break;
+    }
+    // lines: words whose boxes share a row
+    const lines = [];
+    for (const w of words) { const l = lines.at(-1); if (l && w.y < l.y + l.h * 0.6 && w.y + w.h > l.y + l.h * 0.4 && w.x >= l.x1 - 2) { l.ws.push(w); l.x1 = w.x + w.w; l.y = Math.min(l.y, w.y); l.h = Math.max(l.y + l.h, w.y + w.h) - l.y; } else lines.push({ws: [w], x: w.x, x1: w.x + w.w, y: w.y, h: w.h}); }
+    // sentences: by the text's own sentence breaks, as runs of words
+    const sents = [];
+    if (sentSeg && lines.length) for (const g of sentSeg.segment(text)) { const a = g.index, z = a + g.segment.length, ws = words.filter(w => w.at >= a && w.at < z); if (ws.length) sents.push(ws); }
+    t = {lines, sents, text}; s.texts.set(block, t);
+  }
+  if (t.lines.length < 1 || (t.lines.length === 1 && t.lines[0].ws.length < 2)) return;
+  const uid = (k) => `${bid}.${k}`;
+  const wid = new Map();
+  t.lines.forEach((l, i) => {
+    const lid = uid(`l${i}`);
+    if (t.lines.length > 1) out.push({id: lid, level: 'line', x: l.x, y: l.y, w: l.x1 - l.x, h: l.h, parent: bid});
+    l.ws.forEach((w, j) => { const id = uid(`w${i}.${j}`); wid.set(w, id); out.push({id, level: 'word', x: w.x, y: w.y, w: w.w, h: w.h, parent: t.lines.length > 1 ? lid : bid, text: w.text, at: w.at, end: w.end, of: t.text}); });
+  });
+  if (t.sents.length > 1) t.sents.forEach((ws, i) => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const w of ws) { x0 = Math.min(x0, w.x); y0 = Math.min(y0, w.y); x1 = Math.max(x1, w.x + w.w); y1 = Math.max(y1, w.y + w.h); }
+    // its strips: one per line it runs on
+    const strips = []; for (const l of t.lines) { const on = ws.filter(w => l.ws.includes(w)); if (on.length) { const a = on[0], z = on.at(-1); strips.push({x: a.x, y: l.y, w: z.x + z.w - a.x, h: l.h}); } }
+    out.push({id: uid(`s${i}`), level: 'sentence', x: x0, y: y0, w: x1 - x0, h: y1 - y0, parent: bid, rects: strips, words: ws.map(w => wid.get(w))});
+  });
+}
 
 function viewportArea(win) { return Math.max(1, (win.innerWidth || 1) * (win.innerHeight || 1)); }
 
@@ -751,7 +921,8 @@ const NOUNS = {link: 'link', button: 'button', checkbox: 'checkbox', radio: 'rad
 // How a chip names an element: its noun and its words. A box or a group with a heading of its own is named by it
 // (`box "Two"`, not all of its words); an unnamed group of things side by side is that many columns, by their headings.
 export function labelOf(info, kind, el = null) {
-  const noun = NOUNS[info.role] || ({media: info.tag === 'video' ? 'video' : info.tag === 'canvas' ? 'canvas' : 'image', heading: 'heading', text: 'text', boxed: 'box', labelled: 'section', group: info.tag === 'form' ? 'form' : 'group', control: 'control'})[kind] || info.tag;
+  // A <label> is named as a label, never as the field it is for (the two are different references).
+  const noun = info.tag === 'label' ? 'label' : NOUNS[info.role] || ({media: info.tag === 'video' ? 'video' : info.tag === 'canvas' ? 'canvas' : 'image', heading: 'heading', text: 'text', boxed: 'box', labelled: 'section', group: info.tag === 'form' ? 'form' : 'group', control: 'control'})[kind] || info.tag;
   const title = !info.name && el && (kind === 'boxed' || kind === 'group' || kind === 'labelled') ? headingOf(el) : '';
   if (!info.name && !title && el && kind === 'group') { const cols = columnsOf(el); if (cols) return cols; }
   const words = info.name || title || (kind === 'text' || kind === 'boxed' ? info.text : '') || '';

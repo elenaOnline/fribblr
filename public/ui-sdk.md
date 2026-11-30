@@ -972,7 +972,7 @@ Board (the Keyboard shortcuts sheet, `keyboardShortcuts()`; handlers in `workspa
 | E | Edit the selected (or focused) Markdown document |
 | C, ⇧C | Comment tool (Enter or Space on a focused item drops the pin), show or hide comments |
 | N | Quick jot |
-| P | Point and type (`pointing-mode.js`): inside it ⌥/Alt + M · L · W · P pick Marquee · Lasso · Wand · Point; ⌥/Alt + [ · ] make the wand narrower, wider; ⌘ (Ctrl off a Mac) held while pointing takes exactly what the user drew (no snapping); ⌥/Alt + R points at the selection (else the item that had focus); ⌥/Alt + = · − · 0 · 1 zoom in, out, 100%, fit; Enter sends (never while the @ list is open); Escape leaves |
+| P | Point and type (`pointing-mode.js`): inside it ⌥/Alt + M · L · W · P pick Marquee · Lasso · Wand · Point; ⌥/Alt + [ · ] make the wand narrower, wider; ⌘ (Ctrl off a Mac) held while pointing takes exactly what the user drew (no snapping); ↑ · ↓ while the button is held, ⌥/Alt + ↑ · ↓ after, take the reference at the caret (or the one chosen: its chip clicked, its gallery tile focused) one level larger or smaller (never past the smallest or the largest: there it stays and says so); ⌥/Alt + R points at the selection (else the item that had focus); ⌥/Alt + A opens the references gallery, goes into it, or back to the composer (`pointing-gallery.js`); ⌥/Alt + = · − · 0 · 1 zoom in, out, 100%, fit; Enter sends (never while the @ list is open); Escape leaves |
 | ? | Keyboard shortcuts |
 | Shift+F10, context-menu key | Card menu on a focused card; board menu on the focused canvas |
 | ⌥ / Alt + F10 | The drawn-object bar, from anywhere outside a field (`whiteboard.js` `focusBarKey`); Escape on the bar returns to its object |
@@ -1398,9 +1398,34 @@ in-place editor has no toolbar.
 `data-note-anchor` attribute on the opener, so card handlers never hear it. Saving holds it open; Escape, a press
 outside, Tab out and × keep the draft; Cancel drops it. Focus returns to the opener control.
 
-**Point and type.** `pointing-mode.js`, `pointing-reader.js`, `pointing-guard.js`, `pointing-geometry.js`, `pointing-wand.js`, `pointing-snap.js`, `pointing-thread.js`, `pointing.css`.
+**Point and type.** `pointing-mode.js`, `pointing-gallery.js`, `pointing-attach.js`, `pointing-reader.js`, `pointing-guard.js`, `pointing-geometry.js`, `pointing-wand.js`, `pointing-snap.js`, `pointing-thread.js`, `pointing.css`.
 A mode, not a popup: P (or the rail's Point and type key, its own `ui-toolbar-group` appended to `#edit-tools`) shows
 a bar where the rail was (`section.pointing-bar`, `data-height="float"`) and a `<canvas>` sheet over `#viewport`.
+- The references gallery (`pointing-gallery.js`; it says references, as the rest of pointing does): a key at the composer's side (`.pointing-attach-key`, before Send)
+  with the count in mono, always present at a fixed width so the composer never changes size; with no references it
+  is `aria-disabled` and its tip says why. It opens a non-modal `sharedPopover` (`#pointing-gallery`, hosted in the
+  reader's dialog when the bar is there) that rises from its key, as a Dock folder rises from its icon: `side="top"`,
+  anchored to the key's span along the bar's top edge (above its status line when that shows), centred on the key as
+  far as `collision-padding` allows. It is as wide as its tiles (one column per reference, at most four) and as tall as
+  its rows up to the top bar, cut to whole rows, so it covers as little of the board as it can; it grows upward as
+  references arrive and rises with the bar. The header says how many tiles are wholly out of view, above and below,
+  counted again on every scroll. Its words are `user-select: none`; a drag that starts on it is no reference and the
+  bar says pointing is on the board. An even grid of the
+  draft's pictures (`attachments.list()`, the server's own draft files), each with its number, name and size, or
+  "Being made", or the reason it has none. Opened code-side (`api.open`), so the key writes `aria-haspopup`,
+  `aria-controls` and `aria-expanded` itself; `initial-focus` and `final-focus` are `none`. A pointer open leaves focus
+  in the composer; ⌥A or Enter on the key focuses the grid (one tab stop, arrows, Home, End; Enter/Space enlarges,
+  Backspace/Delete removes by deleting the chip, so ⌘Z in the composer brings it back; other letters go to the
+  composer). It stays open while the reviewer points and types: the guard keeps sheet and bar presses from the SDK, and
+  `openchange` refuses `focus-out` to the bar or to nothing. Escape (in it, or in the composer while it is open) closes
+  one layer: enlarged, then the gallery, then the mode. A press anywhere else closes it. Hovering or focusing a tile
+  lights its mark (`pickMark`: `pointing-focus` on the shape and number); the focused tile shows its ring whenever focus
+  is in the grid (the tile drops `data-pointer-focus`). Show on board closes the gallery, moves the board only when the
+  mark is not wholly in the free part of it (below the top bar, above the composer, beside an open map), and then into
+  that part's middle, and leaves it lit until the next typing or reference.
+- In the opened item the composer covers the stage's foot: `ReaderCanvas` takes it as a bottom inset (`coverBottom`),
+  so fit, the floor and panning keep the item above it, refitted as the field grows. On the board, a press on the
+  composer's own ground over a card says the spot is under the composer.
 - Keys stay in the composer (a contenteditable `role=textbox`, `data-height="sunken"`, with the comment card's @
   picker, `attachPicker`). Plain letters type, so the tools take ⌥/Alt + a letter, matched by `event.code` (⌥M types
   µ on a Mac): `aria-keyshortcuts="Alt+M"` etc. on the tool keys, a single-choice `ui-toggle-group` (`choiceHTML`,
@@ -1476,6 +1501,49 @@ a bar where the rail was (`section.pointing-bar`, `data-height="float"`) and a `
   Sources inside one card plug in with `board.pointing.addSnapSource(source, {space, map})` (the request is
   documented there; `map` takes a source's own coordinates, e.g. `pointing-snap-dom.js` `pageMapping`;
   `refreshSnap()` for a source that answers later); the best proposal over `SNAP_MIN` wins.
+- Snapping on one card or inside the opened item (round 4, `pointing-snap-tree.js`): a source with a `tree(request)`
+  gives the things in the item as nodes `{id, level, x, y, w, h, parent}` in its own units (the pixel source: a
+  picture's words, lines, paragraphs, boxes and rows from `pointing-snap-layout.js`, found once per picture in the
+  worker; the DOM source: named elements near the gesture, and for blocks of text their lines, words and sentences).
+  The mode maps them to board units with the card as root, and one rule picks: **a drag takes the thing, or the run of
+  things side by side, whose outline is most like what was drawn** (the IoU of the gesture with the thing's box grown
+  by 8 screen px, or for a loop the ellipse round that box; a thing less than 75 % inside is marked down; best ≥ 0.5,
+  else the drawn shape stands); a click takes the smallest thing under it, raised to its paragraph or to the control
+  whose text it is; a wand loop is a lasso, a flat pass under text takes the line above it (or the words it ran under),
+  a sweep the thing its centre line spans. Nothing has to be a share of the card: the card is the root of the tree.
+  While dragging, what it will take is named in a red tag under the outline, in the chip's own words ("3 lines of
+  text", "box", "label \"Name\"", "as drawn"), on board things too. A thing is compared with the gesture drawn round it
+  with room and the one drawn tight to its edge (a marquee tight round a button is the button, not its label).
+  Each such mark keeps its ladder of levels (in memory, not sent): ↑ ↓ during the drag, ⌥↑ ⌥↓ after (the reference
+  chosen by clicking its chip or focusing its gallery tile, else the chip before the caret, else the first after it;
+  `stepMark`), or the two small keys beside that reference's number (`.pointing-step`, Larger part / Smaller part; a
+  press on them that moves is a gesture, `stepPress` in the guard) take it one level larger or smaller. One ladder for
+  every reference, however it was made (`rungsOf`): smallest to largest, each rung larger than the one below, so a
+  smaller part is never larger. From a click it steps in to what lies under the clicked point (a paragraph's line, then
+  its word, never its sentence); from a drag to the best smaller thing inside. A click in a live page or a document (on
+  its card or in the opened item) keeps the element the DOM source named and finds it on the page's tree for its ladder
+  (`clickPick`): in to its line and word, out to the section round it, then the card or item. A document's sections are
+  nodes of the page's tree (`sectionsOf` in `pointing-snap-dom.js`: a heading and what follows it to the next heading of
+  its rank or higher, named `section "<heading>"`). The drawn shape is a rung only when it is smaller than every other
+  (a click has none: as drawn, a click names the whole item), and below a region found in a photo (that region is the
+  drawn shape tidied to the picture's edges). At either end a step stays put and the status line says so. A thing on
+  the board itself has the board's nesting as its ladder (`boardPick`: a block, its container). A reference made with
+  ⌥R or the @ list, or brought back with the draft after a reload, gets its ladder on its first step (`ladderFor`). One
+  that has a single level says why (`oneLevel`: a spot, several things together, the opened item as shown, a whole item:
+  point inside it for a part); no reference answers both keys with nothing. A note shown on its card has its words as a
+  tree (`noteSnap`). A photo (little flat ground or text) has no tree and keeps the round-2 edge regions, offered only
+  when a region is plainly a part (`photoRegion`): at most half the picture
+  (`PART_MAX`) and more like the gesture than the item by `PART_MARGIN` (0.15), the item being the card's outline or its
+  picture's, whichever the gesture is more like. Otherwise a gesture round a picture takes the item (or, fitting
+  neither, stays as drawn), so a loop drawn a few px larger or smaller never flips between a ragged region and the item;
+  `tests/pointing-ladder-browser.mjs` sweeps a loop in 2 px steps to hold that.
+- What lands is what the outline and tag showed at release (`commitGesture`). A source that answers later (the pixel
+  worker's region in a photo) counts only with the answer on screen when the button came up (`g.shown`); one that
+  arrives later never replaces it. The one wait is for a picture whose structure is still being read (`reading(request)`
+  / `whenRead(request)` on the source): the tag says "reading the picture", and the release waits for it (at most
+  `READ`, 3 s), so a gesture gives the same result before and after the picture is read. Display type (a heavy
+  heading whose letters touch) is read as text: a component the size of a line of type is a frame only when a scan
+  line across its middle meets its ink at its sides alone.
 - A click (no drag) with any tool is recorded as `tool: "click"` with the active tool in `via`.
 - Keyboard-only: ⌥R (and the bar's Point at the selection key, `aria-keyshortcuts="Alt+R"`, `aria-disabled` with
   nothing to point at) makes one whole mark over the board's selection, else the item that had focus when the user entered;
@@ -1539,11 +1607,10 @@ a bar where the rail was (`section.pointing-bar`, `data-height="float"`) and a `
   same-origin pages, on live cards and in the opened item) and the pixel source (`pointing-snap-pixels.js`, edges in
   image items' pictures, in a worker). Each is prepared on first hover of a card (and on pointing inside an item). The
   DOM source is asked on hover too: the element a click would name is outlined, dashed, before the click (a card
-  outline otherwise). The pixel source answers late: a release waits for it at most 120 ms (`LATE`), gestures commit
-  in the order made, and the chip goes where the caret was at release. Precedence on a card: a part a source found
-  (score ≥ 0.5) beats the whole card when the user's gesture lies inside the card (80 % of its bounds) and the part is under
-  60 % of the card; otherwise the best score wins, usually the board-object snap. A click never names a part that is
-  most of the card, nor the element holding all of a page's words (a document's article): that is the card. A part
+  outline otherwise). The pixel source's tree is found in its worker: a release before it is ready waits for it at most 120 ms (`LATE`),
+  gestures commit in the order made, and the chip goes where the caret was at release. Precedence on a card: the tree
+  rule above (round 4; round 2's 80 % / 60 % rule is gone). A click never names the element holding all of a page's
+  words (a document's article): that is the card. A part
   found on a card labels the chip with what it is (`heading "Two"`, `part of the picture "Apple"`) and the sent body
   with `… in <card>`. The DOM source: a `<label>` is its control, named by the label; blocks of words count by their
   words' line boxes, not their block; a span with words of its own is a thing when it looks clickable or the click is
@@ -1582,7 +1649,7 @@ a bar where the rail was (`section.pointing-bar`, `data-height="float"`) and a `
   chords are the composer's (they move the caret by word and line), so stepping by keyboard goes through those keys.
   Not yet: shapes inside the Drawxide whiteboard (one canvas: its marks are page px over it, and the chip says so),
   PDF pages (window px, said on the chip), sent item marks drawn inside the reader.
-- Checked in `tests/pointing-browser.mjs` (1280 and 390), `tests/pointing-reader-browser.mjs` (inside the opened item,
+- Checked in `tests/pointing-snap-tree.test.mjs` and `tests/pointing-snap-browser.mjs` (round 4: a picture's structure, the rule, the step keys, on a generated sample page), `tests/pointing-browser.mjs` (1280 and 390), `tests/pointing-reader-browser.mjs` (inside the opened item,
   the sources on cards, a message from both places), `tests/pointing-wand-browser.mjs` (the wand, snapping,
   clicks, the look at 1x and 2x, light and dark), `tests/pointing-review-browser.mjs` (round 2's review fixes with a
   pointer paced like a hand) and `tests/pointing.test.mjs` (geometry, the wand's area, snapping,

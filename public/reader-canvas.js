@@ -64,8 +64,8 @@ export function resourceSize(width, height) {
 }
 
 export class ReaderCanvas {
-  constructor(stage, plane, sheet, { onChange = () => {}, onBack = () => {}, onLeave = () => {}, onLeaveProgress = () => {}, reserveBottom = () => 0 } = {}) {
-    Object.assign(this, { stage, plane, sheet, onChange, onBack, onLeave, reserveBottom });
+  constructor(stage, plane, sheet, { onChange = () => {}, onBack = () => {}, onLeave = () => {}, onLeaveProgress = () => {}, reserveBottom = () => 0, coverBottom = () => 0 } = {}) {
+    Object.assign(this, { stage, plane, sheet, onChange, onBack, onLeave, reserveBottom, coverBottom });
     this.view = { zoom: 1, x: 0, y: 0 };
     this.fitted = true;
     this.expanded = false;
@@ -89,7 +89,13 @@ export class ReaderCanvas {
   // reader's slab, its side drawn below its box (depth.css), so the stage keeps a strip under it for the side, but
   // only when the strip costs no scale: content that fits at a zoom in the whole stage fits at that zoom here, and a
   // document fitted to the stage owns all of it, as upstream. Otherwise the side runs off the stage's bottom edge.
+  // fribblr: `coverBottom()` is the stage's foot under something that floats over it (pointing's composer): fit, the
+  // floor and panning keep the window above it, so nothing to point at sits under the composer.
   insets() {
+    const base = this.ownInsets(), cover = Math.max(0, Math.ceil(this.coverBottom() || 0));
+    return cover > base.bottom ? { ...base, bottom: cover } : base;
+  }
+  ownInsets() {
     const none = { top: 0, right: 0, left: 0, bottom: 0 };
     // Expanded, the window fills the stage above the zoom pill (reserveBottom: the pill and its gap), so the pill never
     // covers a corner of it; the slab's side, a few pixels, runs under the pill.
@@ -161,7 +167,7 @@ export class ReaderCanvas {
   // The floor's zoom (the fitted view's), measured again only when the stage, the window or the mode changes: the reads
   // are ones clamp() already makes on every zoom event, so the zoom path gains no style or layout work.
   floorZoom() {
-    const key = `${this.stage.clientWidth} ${this.stage.clientHeight} ${this.sheet.offsetWidth} ${this.sheet.offsetHeight} ${this.expanded} ${this.sheet.dataset?.size} ${this.resourceSize?.width} ${this.resourceSize?.height}`;
+    const key = `${this.stage.clientWidth} ${this.stage.clientHeight} ${Math.ceil(this.coverBottom() || 0)} ${this.sheet.offsetWidth} ${this.sheet.offsetHeight} ${this.expanded} ${this.sheet.dataset?.size} ${this.resourceSize?.width} ${this.resourceSize?.height}`;
     if (key !== this.floorKey) { this.floorKey = key; this.floorZoom_ = this.fittedView().zoom; }
     return this.floorZoom_;
   }
