@@ -1,6 +1,10 @@
 // Pointing mode's pixel snap source (team/pointing/CONTRACT.md § Round 2, "The snap-source seam";
 // team/pointing/spike2/SNAP.md for what it does on real pictures and where it falls back).
 //
+// Round 4: for a picture of a screen the source's answer is its structure (`tree`, from pointing-snap-layout.js, found
+// once per picture in the worker), and the mode picks from it (pointing-snap-tree.js). What follows below is round 2's
+// edge regions, kept for photos (little flat ground, no text), where there are no words or boxes to find.
+//
 // Inside a picture there are no elements, only edges. This source tidies a gesture to a region bounded by edges, the
 // way image editors do, and only when the edges are clear; otherwise it answers null and the user's drawn shape stands.
 //

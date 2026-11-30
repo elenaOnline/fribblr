@@ -972,7 +972,7 @@ Board (the Keyboard shortcuts sheet, `keyboardShortcuts()`; handlers in `workspa
 | E | Edit the selected (or focused) Markdown document |
 | C, ⇧C | Comment tool (Enter or Space on a focused item drops the pin), show or hide comments |
 | N | Quick jot |
-| P | Point and type (`pointing-mode.js`): inside it ⌥/Alt + M · L · W · P pick Marquee · Lasso · Wand · Point; ⌥/Alt + [ · ] make the wand narrower, wider; ⌘ (Ctrl off a Mac) held while pointing takes exactly what the user drew (no snapping); ⌥/Alt + R points at the selection (else the item that had focus); ⌥/Alt + = · − · 0 · 1 zoom in, out, 100%, fit; Enter sends (never while the @ list is open); Escape leaves |
+| P | Point and type (`pointing-mode.js`): inside it ⌥/Alt + M · L · W · P pick Marquee · Lasso · Wand · Point; ⌥/Alt + [ · ] make the wand narrower, wider; ⌘ (Ctrl off a Mac) held while pointing takes exactly what the user drew (no snapping); ↑ · ↓ while the button is held, ⌥/Alt + ↑ · ↓ after, take the reference at the caret one level larger or smaller; ⌥/Alt + R points at the selection (else the item that had focus); ⌥/Alt + = · − · 0 · 1 zoom in, out, 100%, fit; Enter sends (never while the @ list is open); Escape leaves |
 | ? | Keyboard shortcuts |
 | Shift+F10, context-menu key | Card menu on a focused card; board menu on the focused canvas |
 | ⌥ / Alt + F10 | The drawn-object bar, from anywhere outside a field (`whiteboard.js` `focusBarKey`); Escape on the bar returns to its object |
@@ -1476,6 +1476,21 @@ a bar where the rail was (`section.pointing-bar`, `data-height="float"`) and a `
   Sources inside one card plug in with `board.pointing.addSnapSource(source, {space, map})` (the request is
   documented there; `map` takes a source's own coordinates, e.g. `pointing-snap-dom.js` `pageMapping`;
   `refreshSnap()` for a source that answers later); the best proposal over `SNAP_MIN` wins.
+- Snapping on one card or inside the opened item (round 4, `pointing-snap-tree.js`): a source with a `tree(request)`
+  gives the things in the item as nodes `{id, level, x, y, w, h, parent}` in its own units (the pixel source: a
+  picture's words, lines, paragraphs, boxes and rows from `pointing-snap-layout.js`, found once per picture in the
+  worker; the DOM source: named elements near the gesture, and for blocks of text their lines, words and sentences).
+  The mode maps them to board units with the card as root, and one rule picks: **a drag takes the thing, or the run of
+  things side by side, whose outline is most like what was drawn** (the IoU of the gesture with the thing's box grown
+  by 8 screen px, or for a loop the ellipse round that box; a thing less than 75 % inside is marked down; best ≥ 0.5,
+  else the drawn shape stands); a click takes the smallest thing under it, raised to its paragraph or to the control
+  whose text it is; a wand loop is a lasso, a flat pass under text takes the line above it (or the words it ran under),
+  a sweep the thing its centre line spans. Nothing has to be a share of the card: the card is the root of the tree.
+  While dragging, what it will take is named in a red tag under the outline ("3 lines of text", "box", "as drawn").
+  Each such mark keeps its ladder of levels (in memory, not sent): ↑ ↓ during the drag, ⌥↑ ⌥↓ after (the chip before
+  the caret, else the first after it; `stepMark`), or the two small keys beside the newest number
+  (`.pointing-step`, Larger part / Smaller part) take it one level larger or smaller; below the smallest is the drawn
+  shape. A photo (little flat ground or text) has no tree and keeps the round-2 edge regions.
 - A click (no drag) with any tool is recorded as `tool: "click"` with the active tool in `via`.
 - Keyboard-only: ⌥R (and the bar's Point at the selection key, `aria-keyshortcuts="Alt+R"`, `aria-disabled` with
   nothing to point at) makes one whole mark over the board's selection, else the item that had focus when the user entered;
@@ -1539,11 +1554,10 @@ a bar where the rail was (`section.pointing-bar`, `data-height="float"`) and a `
   same-origin pages, on live cards and in the opened item) and the pixel source (`pointing-snap-pixels.js`, edges in
   image items' pictures, in a worker). Each is prepared on first hover of a card (and on pointing inside an item). The
   DOM source is asked on hover too: the element a click would name is outlined, dashed, before the click (a card
-  outline otherwise). The pixel source answers late: a release waits for it at most 120 ms (`LATE`), gestures commit
-  in the order made, and the chip goes where the caret was at release. Precedence on a card: a part a source found
-  (score ≥ 0.5) beats the whole card when the user's gesture lies inside the card (80 % of its bounds) and the part is under
-  60 % of the card; otherwise the best score wins, usually the board-object snap. A click never names a part that is
-  most of the card, nor the element holding all of a page's words (a document's article): that is the card. A part
+  outline otherwise). The pixel source's tree is found in its worker: a release before it is ready waits for it at most 120 ms (`LATE`),
+  gestures commit in the order made, and the chip goes where the caret was at release. Precedence on a card: the tree
+  rule above (round 4; round 2's 80 % / 60 % rule is gone). A click never names the element holding all of a page's
+  words (a document's article): that is the card. A part
   found on a card labels the chip with what it is (`heading "Two"`, `part of the picture "Apple"`) and the sent body
   with `… in <card>`. The DOM source: a `<label>` is its control, named by the label; blocks of words count by their
   words' line boxes, not their block; a span with words of its own is a thing when it looks clickable or the click is

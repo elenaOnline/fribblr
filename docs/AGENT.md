@@ -333,6 +333,10 @@ Round 2 adds the following, all optional on a mark:
   one `path` whose `rings` lists each object's own outline, and the read says "2 separate outlines"). `shape` stays the raw gesture,
   and the read states both ("Snapped to button "Sign in" (…); what the reviewer did before it snapped: a click at x 184, y
   1239"). Targets, regions and the crop follow the snapped outline. No `snap` means exactly what the reviewer drew.
+  Inside a card the reviewer's gesture picks a level: a word, a sentence, some lines, a paragraph, a box (a button, a
+  field, a card or panel in a picture of a screen), a row, or the whole item, and `label` says which in plain words
+  ("3 lines of text in the picture "Releases"", "box in the picture …", `sentence`, `button "Sign in"`). In a picture,
+  text is found by its shape, not read: the crop shows the words.
 - `place`: where the mark was made. Absent or `{kind:"board", boardId}` is the board. `{kind:"item", itemId, boardId,
   placementId?, version?, view:{zoom, scrollX, scrollY, width, height, unit?}}` is inside the opened item: `shape`
   and `snap` are then in the item's own coordinates (CSS px of the page for an HTML item, px of the image, or
