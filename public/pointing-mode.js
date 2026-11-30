@@ -1945,6 +1945,9 @@ class PointingMode {
   // the server renders its crops (1–3 s). Messages go one at a time, in order. A quiet line on the bar says what is
   // in flight; a message that fails comes back into the composer, words, chips and marks, with the reason.
   send() {
+    // A gesture released just before (its chip waits, at most LATE ms, for a source that answers later): the message
+    // goes once that chip is in it, never without it (and the chip never lands alone in the next draft).
+    if (this.waiting) return this.sendWaiting ||= this.commits.then(() => { this.sendWaiting = null; return this.active ? this.send() : null; });
     const {parts, marks} = this.message();
     if (!marks.length && !parts.some(p => p.text?.trim())) { this.focusField(); return null; }
     const board = this.board, snap = board.snapshot, boardId = snap.id;

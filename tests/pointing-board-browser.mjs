@@ -145,6 +145,22 @@ try{
     await page.keyboard.down(process.platform==='darwin'?'Meta':'Control');await drag(...around(bold,4));await page.keyboard.up(process.platform==='darwin'?'Meta':'Control');
     const c=(await chips()).at(-1);assert.match(c,/^part of .*"bold/,c);
   });
+  await check('Enter pressed while a released gesture waits for a source that answers later: the reference goes in that message',async()=>{
+    // a source that answers 90 ms after it is asked (as the picture worker does on a picture not yet hovered)
+    await mode(m=>{m.addSnapSource({propose:()=>null,proposeAsync:()=>new Promise(r=>setTimeout(()=>r(null),90))},{late:true,accepts:c=>/A form/.test(c.item?.title||'')});});
+    let body=null;
+    await page.route('**/api/operations',async route=>{const d=route.request().postDataJSON();if(d?.type==='addComment')body=d.body;return route.continue();});
+    await page.keyboard.press(`${process.platform==='darwin'?'Meta':'Control'}+a`);await page.keyboard.press('Backspace');
+    await page.keyboard.type('then this ');
+    const c=await cardEl('A form').boundingBox();
+    await page.mouse.move(c.x+c.width*0.2,c.y+c.height*0.84);await page.mouse.down();await page.mouse.move(c.x+c.width*0.8,c.y+c.height*0.95,{steps:5});
+    await page.mouse.up();await page.keyboard.press('Enter');
+    assert.ok(await until(()=>body,6000),'sent');
+    assert.match(body,/^then this @1 /,`the reference is in the message: ${body}`);
+    await page.waitForTimeout(300);
+    assert.deepEqual(await chips(),[],'nothing left over in the next draft');
+    await page.unroute('**/api/operations');
+  });
   assert.deepEqual(errors,[],'no page errors');
 }catch(e){results.push({name:'setup',pass:false,error:e.stack||e.message});}
 finally{await browser?.close();if(server)await closeAppServer(server).catch(()=>{});if(!process.env.TINKA_EVIDENCE_DIR)await rm(fixture,{recursive:true,force:true});}
