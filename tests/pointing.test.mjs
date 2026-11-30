@@ -213,7 +213,7 @@ const record=f=>({v:1,source:'typed',startedAt:'2026-11-24T10:00:00.000Z',sentAt
   parts:[{text:'change this ',at:0,end:840},{mark:1},{text:' to look more like this ',at:1900,end:3100},{mark:2}],
   marks:[
     {n:1,tool:'marquee',at:900,end:1250,boardId:'landing',shape:{kind:'rect',x:30,y:60,w:100,h:20},
-      targets:[{kind:'placement',id:f.placementId,boardId:'landing',itemId:f.itemId,itemKind:'html',title:'Login mock',whole:false,region:{x:.1,y:.3,w:.33,h:.1}}],crop:{dataUrl:'data:image/png;base64,AAAA'}},
+      targets:[{kind:'placement',id:f.placementId,boardId:'landing',itemId:f.itemId,itemKind:'html',title:'Login mock',whole:false,region:{x:.1,y:.3,w:.33,h:.1}}],crop:{draft:'paaaaaaaaaaaaaaaaaaaaaaaa'}},
     {n:2,tool:'point',at:3200,end:3250,boardId:'landing',shape:{kind:'point',x:900,y:900},targets:[],crop:null,cropNote:'No crop.'},
   ]});
 
@@ -241,7 +241,7 @@ test('a pointing record is refused when it breaks the contract',async t=>{
     p=>{p.marks[0].targets[0].region.x=1.5;},
     p=>{p.marks[1].n=1;},
     p=>{p.marks[0].shape={kind:'path',points:Array.from({length:401},(_,i)=>[i,i])};},
-    p=>{p.marks=Array.from({length:21},(_,i)=>({...p.marks[1],n:i+1}));},
+    p=>{p.marks=Array.from({length:41},(_,i)=>({...p.marks[1],n:i+1}));},
   ];
   for(const [i,change] of bad.entries()){const p=record(f);change(p);await assert.rejects(add(p,`bad${i}`),{status:400},`case ${i}`);}
 });

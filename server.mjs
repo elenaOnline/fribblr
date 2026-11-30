@@ -13,8 +13,8 @@ import {readWorkspace,workspaceHeader,workspaceView,getBoardSnapshot,getItemSnap
 import {listTools,callTool,toolDefinition} from './lib/tools.mjs';
 import {discoveryCatalog,searchWorkspace} from './lib/discovery.mjs';
 import {listFeedback} from './lib/feedback.mjs';
-import {addPointingComment} from './lib/pointing-send.mjs';
-import {findCrop,pointingRoot,sweepCrops} from './lib/pointing-files.mjs';
+import {addPointingComment,renderDraftPictures} from './lib/pointing-send.mjs';
+import {findCrop,pointingRoot,sweepCrops,draftsRoot,draftPicture,removeDraftPicture,saveDraftPicture,sweepDraftPictures,PICTURE_MAX_BYTES,DRAFT_ID} from './lib/pointing-files.mjs';
 import {listHighlights} from './lib/highlights.mjs';
 import {migrateLegacy} from './lib/migrate.mjs';
 import {resolveResource,resourceUrl} from './lib/resources.mjs';
@@ -46,7 +46,7 @@ export function closeAppServer(server){
 }
 function sendJson(res,status,value){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8',...noStore});res.end(JSON.stringify(value));}
 function decodeSegment(value){try{return decodeURIComponent(value);}catch{throw new HttpError(400,'Invalid URL encoding.');}}
-function sendError(res,error){if(res.headersSent){res.destroy();return;}const status=Number.isInteger(error.status)&&error.status>=400&&error.status<=599?error.status:500;sendJson(res,status,{error:status===500?'Request failed.':error.message,...(error.revision!==undefined?{revision:error.revision}:{}),...(typeof error.currentRevision==='string'?{currentRevision:error.currentRevision}:{}),...(error.code==='WORKSPACE_REVISION_CHANGED'?{code:error.code}:{})});}
+function sendError(res,error){if(res.headersSent){res.destroy();return;}const status=Number.isInteger(error.status)&&error.status>=400&&error.status<=599?error.status:500;sendJson(res,status,{error:status===500?'Request failed.':error.message,...(error.revision!==undefined?{revision:error.revision}:{}),...(typeof error.currentRevision==='string'?{currentRevision:error.currentRevision}:{}),...(error.code==='WORKSPACE_REVISION_CHANGED'?{code:error.code}:{}),...(error.code==='POINTING_PICTURE_MISSING'?{code:error.code,missing:error.missing}:{})});}
 // `large`: a body over 1 MB is allowed up to `limit` only when large(parsed) says so (a pointing message carrying crop pixels).
 async function requestJson(req,{limit=1_000_000,large=null}={}){
   if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']||''))throw new HttpError(415,'Content-Type must be application/json.');
@@ -55,6 +55,13 @@ async function requestJson(req,{limit=1_000_000,large=null}={}){
   let parsed;try{parsed=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw new HttpError(400,'Invalid JSON.');}
   if(total>1_000_000&&!large?.(parsed))throw new HttpError(413,'Request too large.');
   return parsed;
+}
+// A picture's own bytes (a pointing draft picture): PNG or JPEG, at most `limit`.
+async function requestPicture(req,limit){
+  if(!/^image\/(png|jpeg)(?:\s*;|$)/i.test(req.headers['content-type']||''))throw new HttpError(415,'Content-Type must be image/png or image/jpeg.');
+  let total=0;const chunks=[];
+  for await(const chunk of req){total+=chunk.length;if(total>limit)throw new HttpError(413,`A picture can be at most ${limit/1024/1024} MB.`);chunks.push(chunk);}
+  return Buffer.concat(chunks);
 }
 const loopbackOrigins=server=>{const port=server.address()?.port;return new Set([`http://127.0.0.1:${port}`,`http://localhost:${port}`]);};
 // Every request must be addressed to this loopback listener by name. Binding to
@@ -212,9 +219,20 @@ export function createAppServer(config,{updates=createUpdateService(config)}={})
       if(documentApi&&method==='PUT'){await checkWrite(req,server,config);sendJson(res,200,await saveDocument(config,documentApi[1],await requestJson(req)));return;}
       if(pathname==='/api/link-preview'&&method==='POST'){await checkWrite(req,server,config);const input=await requestJson(req);sendJson(res,200,await createLinkPreview(input?.url));return;}
       if(pathname==='/api/workspace/migrate'&&method==='POST'){await checkWrite(req,server,config);const input=await requestJson(req);if(!input||typeof input!=='object'||Array.isArray(input)||typeof input.dryRun!=='boolean')throw new HttpError(400,'Provide dryRun: true or false explicitly.');sendJson(res,200,await migrateLegacy(config,{dryRun:input.dryRun}));return;}
-      if(pathname==='/api/operations'&&method==='POST'){await checkWrite(req,server,config);const operation=await requestJson(req,{limit:16_000_000,large:body=>body?.type==='addComment'&&!!body.pointing});if(!operation||typeof operation!=='object'||Array.isArray(operation)||typeof operation.type!=='string')throw new HttpError(400,'Provide an operation object with type.');sendJson(res,200,operation.type==='addComment'&&operation.pointing?await addPointingComment(config,operation,{url:`http://127.0.0.1:${server.address().port}/`}):await applyOperation(config,operation));return;}
+      // A pointing message's pictures are files on the server before it is sent (round4/ATTACHMENTS.md): never inside it.
+      if(pathname==='/api/operations'&&method==='POST'){await checkWrite(req,server,config);const operation=await requestJson(req,{limit:2_000_000,large:body=>body?.type==='addComment'&&!!body.pointing});if(!operation||typeof operation!=='object'||Array.isArray(operation)||typeof operation.type!=='string')throw new HttpError(400,'Provide an operation object with type.');sendJson(res,200,operation.type==='addComment'&&operation.pointing?await addPointingComment(config,operation,{url:`http://127.0.0.1:${server.address().port}/`}):await applyOperation(config,operation));return;}
+      // A draft's pictures (round4/ATTACHMENTS.md): one picture per request, made when a reference is made; previews of the
+      // marks the server renders; shown, replaced and dropped while the message is written.
+      if(pathname==='/api/pointing/drafts'&&method==='POST'){await checkWrite(req,server,config);sendJson(res,200,await saveDraftPicture(config,await requestPicture(req,PICTURE_MAX_BYTES)));return;}
+      if(pathname==='/api/pointing/renders'&&method==='POST'){await checkWrite(req,server,config);const input=await requestJson(req,{limit:2_000_000,large:()=>true});if(!input||typeof input!=='object'||!Array.isArray(input.marks)||!input.marks.length)throw new HttpError(400,'Provide the marks to render.');sendJson(res,200,{pictures:await renderDraftPictures(config,{appearance:input.appearance==='dark'?'dark':'light',marks:input.marks},{url:`http://127.0.0.1:${server.address().port}/`})});return;}
+      const draftRoute=/^\/api\/pointing\/drafts\/([^/]+)$/.exec(pathname);
+      if(draftRoute){
+        const id=decodeSegment(draftRoute[1]);if(!DRAFT_ID.test(id))throw new HttpError(404,'Picture not found.');
+        if(method==='DELETE'){await checkWrite(req,server,config);await removeDraftPicture(config,id);sendJson(res,200,{removed:id});return;}
+        if(method==='GET'||method==='HEAD'){const found=await draftPicture(config,id);if(!found)throw new HttpError(404,'Picture not found.');await sendFile(req,res,draftsRoot(config),path.basename(found.file));return;}
+      }
       // A pointing message's crop pictures, for the thread card: only files in that thread's own crop folder.
-      const cropRoute=/^\/api\/pointing\/([^/]+)\/(\d{1,2})$/.exec(pathname);
+      const cropRoute=/^\/api\/pointing\/([^/]+)\/(\d{1,2}(?:-context)?)$/.exec(pathname);
       if(cropRoute&&(method==='GET'||method==='HEAD')){const found=await findCrop(config,decodeSegment(cropRoute[1]),cropRoute[2]);await sendFile(req,res,pointingRoot(config),path.relative(pointingRoot(config),found.file).split(path.sep).join('/'));return;}
       // Covers load from a document-like frame path; the older API path stays an alias.
       const thumbnail=/^\/(?:api\/items\/([^/]+)\/cover-thumbnail|frames\/items\/([^/]+)\/cover\.html)$/.exec(pathname);
@@ -291,6 +309,7 @@ export function createAppServer(config,{updates=createUpdateService(config)}={})
 export async function listen(config,{port=config.port,persist=false,updates}={}){
   // Pictures of pointing threads that no longer exist: removed before the first request can write a new folder.
   await sweepCrops(config).catch(()=>{});
+  await sweepDraftPictures(config).catch(()=>{});
   const automatic=persist&&config.portMode==='auto';
   const attempts=automatic?PORT_ATTEMPTS:1;
   for(let attempt=0;attempt<attempts;attempt++){
