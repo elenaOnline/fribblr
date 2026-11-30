@@ -1477,13 +1477,19 @@ class PointingMode {
     if (mark) this.reveal(mark);
   }
   // A mark made without the pointer that is off screen: the board brings it into view (leaving puts the view back).
+  // Bring a reference into view: when it is not wholly in the part of the board that is free (below the top bar, above
+  // the composer, beside an open map), the board moves so it sits in the middle of that part (its top, when it is taller).
   reveal(mark) {
     const g = this.geometry(mark, true), pts = g.shapes.flatMap(outlinePoints);
     if (!pts.length) return;
     const b = boundsOf(pts), v = this.view(), [x0, y0] = this.toScreen(b.x, b.y, v), [x1, y1] = this.toScreen(b.x + b.w, b.y + b.h, v);
-    const r = this.sheetRect, bar = this.bar.getBoundingClientRect();
-    if (x1 > 0 && x0 < r.width && y1 > 0 && y0 < Math.min(r.height, bar.top - r.top)) return;
-    this.board.hooks.revealPlacements?.([{id: 'pointing', x: b.x, y: b.y, width: Math.max(b.w, 40), height: Math.max(b.h, 40)}]);
+    const r = this.sheetRect, bar = this.bar.getBoundingClientRect(), map = document.querySelector('.board-map:not([hidden])')?.getBoundingClientRect();
+    const right = map && map.width > 0 && map.left > r.left + r.width / 2 ? map.left - r.left : r.width;
+    const f = {x0: 24, y0: 24, x1: right - 24, y1: Math.min(r.height, bar.top - r.top) - 24};
+    if (x0 >= f.x0 && x1 <= f.x1 && y0 >= f.y0 && y1 <= f.y1) return;
+    const along = (a0, a1, lo, hi) => a1 - a0 <= hi - lo ? (lo + hi) / 2 - (a0 + a1) / 2 : lo - a0;
+    this.board.hooks.shiftViewport?.(along(x0, x1, f.x0, f.x1), along(y0, y1, f.y0, f.y1));
+    this.schedule();
   }
   // The gallery lights one reference's mark (a heavier outline and number); null puts it back.
   pickMark(id) {
@@ -1504,6 +1510,12 @@ class PointingMode {
         key = [...pre.cloneContents().querySelectorAll('.pointing-chip[data-mark]')].at(-1)?.dataset.mark || '';
       }
       this.words.note(key, t);
+    }
+    // A chip brought back by Undo comes back selected (the browser restores the deleted range): the caret goes after it,
+    // so going on typing or pointing keeps it (the gallery's Remove says ⌘Z brings it back).
+    if (e.inputType === 'historyUndo') {
+      const s = getSelection();
+      if (s.rangeCount && !s.isCollapsed && this.field.contains(s.anchorNode) && [...this.field.querySelectorAll('.pointing-chip')].some(c => s.containsNode(c, true))) s.collapseToEnd();
     }
     // Chips deleted (Backspace) or brought back (Undo): the board shows the marks of the chips present (a chip being
     // inserted is drawn by addMark once it is in).

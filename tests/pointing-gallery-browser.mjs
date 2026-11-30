@@ -81,17 +81,13 @@ try{
 
   await check('pointing at the board while it is open keeps it open, and the new reference appears in it',async()=>{
     await key.click();await until(isOpen);
-    // The panel hangs from a fixed top edge under the top bar (it never moves): the board is moved down a little, by
-    // the wheel, so a card shows between the panel and the composer; then back.
+    // The panel sits on the composer at its key: a card beside it is pointed at.
     const g=await page.locator('.pointing-gallery').boundingBox();
-    await page.mouse.move(500,g.y+g.height+40);await page.mouse.wheel(0,-180);await page.waitForTimeout(300);
-    const moved=await cards(),y0=Math.max(0.05,(g.y+g.height+8-moved[1].y)/moved[1].h);
-    assert.ok(y0<0.7,`part of the card is in view below the panel (${y0})`);
-    await page.keyboard.type('that ');await marquee(moved[1],[0.1,y0,0.9,Math.min(0.95,y0+0.2)]);
+    const c=boxes.find((b,i)=>i&&(b.x+b.w<g.x-4||b.x>g.x+g.width+4))||boxes[1];
+    await page.keyboard.type('that ');await marquee(c,[0.1,0.1,0.9,0.3]);
     await until(async()=>await tiles.count()===2);
     assert.equal(await isOpen(),true);assert.equal((await key.textContent()).trim(),'2');
     await page.keyboard.press('Escape');await until(async()=>!(await isOpen()));
-    await page.mouse.move(500,300);await page.mouse.wheel(0,180);await page.waitForTimeout(300);boxes=await cards();
   });
 
   await check('⌥A opens it with focus in the grid; arrows move; a letter types into the message; ⌥A goes back in, and again closes it',async()=>{
@@ -164,23 +160,88 @@ try{
     await clear();
   });
 
-  await check('the panel keeps its place and width while open: one reference or two, the grid or one enlarged',async()=>{
+  await check('the panel sits on the composer, rising from its key: its foot just above the composer, as wide as its tiles, growing as references arrive',async()=>{
+    const foot=async()=>{const g=await page.locator('.pointing-gallery').boundingBox(),bar=await page.locator('.pointing-bar').boundingBox();return {g,gap:bar.y-(g.y+g.height)};};
     await page.keyboard.type('one ');await marquee(boxes[6],[0.1,0.6,0.9,0.75]);await settled();
     await key.click();await until(isOpen);await page.waitForTimeout(250);
-    const a=await page.locator('.pointing-gallery').boundingBox();
-    await page.keyboard.type('two ');await marquee(boxes[7],[0.1,0.6,0.9,0.75]);await until(async()=>await tiles.count()===2);await page.waitForTimeout(250);
-    const b=await page.locator('.pointing-gallery').boundingBox();
-    assert.deepEqual([b.x,b.y,b.width].map(Math.round),[a.x,a.y,a.width].map(Math.round),'same place and width');
-    await tiles.first().click();await until(()=>page.locator('.pointing-gallery .pg-one').count());await page.waitForTimeout(250);
-    const c=await page.locator('.pointing-gallery').boundingBox();
-    assert.equal(Math.round(c.y),Math.round(a.y),'the enlarged view has the same top edge');
+    const a=await foot(),k=await key.boundingBox();
+    assert.ok(a.gap>=0&&a.gap<=14,`its foot is just above the composer: ${a.gap}`);
+    assert.ok(a.g.width<=240,`one tile wide for one reference: ${a.g.width}`);
+    assert.ok(a.g.x<=k.x+k.width/2&&a.g.x+a.g.width>=k.x+k.width/2,'over its key');
+    await page.keyboard.type('two ');await marquee(boxes[7],[0.1,0.6,0.9,0.75]);await until(async()=>await tiles.count()===2);await page.waitForTimeout(300);
+    const b=await foot();
+    assert.ok(b.g.width>a.g.width+150,`wider for two: ${a.g.width} -> ${b.g.width}`);assert.ok(b.gap>=0&&b.gap<=14,'still on the composer');
+    await tiles.first().click();await until(()=>page.locator('.pointing-gallery .pg-one').count());await page.waitForTimeout(300);
+    const c=await foot();assert.ok(c.gap>=0&&c.gap<=14,'the enlarged view too');
     await page.keyboard.press('Escape');await page.keyboard.press('Escape');await until(async()=>!(await isOpen()));
-    // Opened by pointer, then by key: the focused tile shows its ring.
-    await key.click();await until(isOpen);await tiles.first().click();await page.locator('.pointing-gallery .pg-show').click();await until(async()=>!(await isOpen()));
-    await page.keyboard.press('Alt+KeyA');await until(isOpen);
-    await until(async()=>(await active()).startsWith('tile:'));
-    assert.notEqual(await page.evaluate(()=>getComputedStyle(document.activeElement).outlineStyle),'none','a ring on the focused tile');
+    await clear();
+  });
+
+  await check('a drag that starts on the panel selects nothing, makes no reference and says pointing is on the board',async()=>{
+    await page.keyboard.type('one ');await marquee(boxes[6],[0.1,0.6,0.9,0.75]);await settled();
+    await key.click();await until(isOpen);await page.waitForTimeout(250);
+    const g=await page.locator('.pointing-gallery').boundingBox();
+    await page.mouse.move(g.x+20,g.y+60);await page.mouse.down();await page.mouse.move(g.x+g.width-20,g.y+g.height-20,{steps:6});await page.mouse.up();await page.waitForTimeout(200);
+    assert.equal(await page.evaluate(()=>String(getSelection())),'','no words selected');
+    assert.equal(await page.locator('.pointing-gallery .pg-one').count(),0,'no tile enlarged');
+    assert.equal((await key.textContent()).trim(),'1','no reference made');
+    assert.match(await page.locator('.pointing-status').textContent(),/Point on the board/);
+    assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('.pointing-gallery')).userSelect),'none');
     await page.keyboard.press('Escape');await until(async()=>!(await isOpen()));
+    await clear();
+  });
+
+  await check('the focused tile shows its ring whenever focus is in the grid: ⌥A after a tile was clicked, and again after Escape',async()=>{
+    await page.keyboard.type('one ');await marquee(boxes[6],[0.1,0.6,0.9,0.75]);await page.keyboard.type('two ');await marquee(boxes[7],[0.1,0.6,0.9,0.75]);await settled();
+    await key.click();await until(isOpen);await tiles.nth(1).click();await page.locator('.pointing-gallery .pg-show').click();await until(async()=>!(await isOpen()));
+    for(let i=0;i<3;i++){
+      await page.keyboard.press('Alt+KeyA');await until(isOpen);await until(async()=>(await active()).startsWith('tile:'));
+      assert.notEqual(await page.evaluate(()=>getComputedStyle(document.activeElement).outlineStyle),'none',`a ring on the focused tile (${i})`);
+      await page.keyboard.press('Escape');await until(async()=>!(await isOpen()));
+    }
+    await clear();
+  });
+
+  await check('the count says how many tiles are wholly out of view, above and below, after keys too',async()=>{
+    boxes=await cards();let n=0;
+    for(let k=0;k<2;k++)for(const box of boxes){await page.keyboard.type(`${++n} `);await marquee(box,[0.1,0.05+k*0.3,0.9,0.3+k*0.3]);}
+    await until(async()=>(await key.textContent()).trim()==='20',20000);await settled();
+    await page.keyboard.press('Alt+KeyA');await until(isOpen);await page.waitForTimeout(300);
+    const count=()=>page.evaluate(()=>{const g=document.querySelector('.pointing-gallery .pg-grid').getBoundingClientRect();const ts=[...document.querySelectorAll('.pointing-gallery .pg-item')].map(t=>t.getBoundingClientRect());return {above:ts.filter(t=>t.top+t.height/2<g.top).length,below:ts.filter(t=>t.bottom-t.height/2>g.bottom).length,said:document.querySelector('.pointing-gallery .pg-below').textContent};});
+    const says=c=>[c.above&&`${c.above} above`,c.below&&`${c.below} below`].filter(Boolean).join(' · ');
+    let c=await count();assert.equal(c.said,says(c),'on opening');assert.ok(c.below>0);
+    await page.keyboard.press('End');await page.waitForTimeout(400);c=await count();assert.equal(c.said,says(c),'after End');assert.equal(c.below,0);assert.ok(c.above>0);
+    await page.keyboard.press('Home');await page.waitForTimeout(400);c=await count();assert.equal(c.said,says(c),'after Home');assert.equal(c.above,0);
+    // no row cut at its name or size line: every tile in view shows whole
+    const cut=await page.evaluate(()=>{const g=document.querySelector('.pointing-gallery .pg-grid').getBoundingClientRect();return [...document.querySelectorAll('.pointing-gallery .pg-item')].map(t=>t.getBoundingClientRect()).filter(t=>t.top<g.bottom-1&&t.bottom>g.bottom+1).length;});
+    assert.equal(cut,0,`no tile is cut at the panel's foot: ${JSON.stringify(await page.evaluate(()=>{const g=document.querySelector('.pointing-gallery .pg-grid');const r=g.getBoundingClientRect();return {top:r.top,bottom:r.bottom,ch:g.clientHeight,st:g.scrollTop,items:[...document.querySelectorAll('.pointing-gallery .pg-item')].slice(0,12).map(t=>Math.round(t.getBoundingClientRect().bottom))};}))}`);
+    await page.keyboard.press('Escape');await until(async()=>!(await isOpen()));
+    await clear();
+  });
+
+  await check('Show on board brings the reference into the middle of the free board, above the composer',async()=>{
+    await page.keyboard.type('low ');await marquee(boxes[2],[0.1,0.85,0.9,0.95]);await settled();
+    await page.mouse.move(500,300);await page.mouse.wheel(0,500);await page.waitForTimeout(400);
+    await page.keyboard.press('Alt+KeyA');await until(isOpen);await until(async()=>(await active()).startsWith('tile:'));await page.keyboard.press('Enter');await page.locator('.pointing-gallery .pg-show').click();await until(async()=>!(await isOpen()));await page.waitForTimeout(400);
+    const b=await page.locator('.pointing-marks .pointing-badge').first().boundingBox(),bar=await page.locator('.pointing-bar').boundingBox();
+    assert.ok(b.y>60&&b.y+b.height<bar.y-10,`its number is above the composer and below the top bar: ${b.y} (composer ${bar.y})`);
+    await clear();
+    // the board back as it opened, for the checks after this one
+    await page.keyboard.press('Escape');await page.reload();await page.waitForSelector('#world .workspace-card img');await page.waitForSelector('[data-pointing-enter]',{state:'attached'});
+    await page.waitForFunction(()=>[...document.querySelectorAll('#world .workspace-card img')].every(i=>i.complete&&i.naturalWidth>0),null,{timeout:20000});
+    await page.evaluate(()=>document.getElementById('viewport').focus());await page.keyboard.press('p');await until(()=>page.evaluate(()=>document.body.classList.contains('pointing-on')));
+    await page.keyboard.press('Alt+KeyM');boxes=await cards();
+  });
+
+  await check('after Remove in the gallery, ⌘Z brings the chip back with the caret after it: typing keeps it',async()=>{
+    await page.keyboard.type('first ');await marquee(boxes[6],[0.1,0.6,0.9,0.75]);await page.keyboard.type('next ');await marquee(boxes[7],[0.1,0.6,0.9,0.75]);await page.keyboard.type('next ');await settled();
+    await page.keyboard.press('Alt+KeyA');await until(isOpen);await page.keyboard.press('Home');await page.keyboard.press('Delete');
+    await until(async()=>await field.locator('.pointing-chip').count()===1);
+    await page.keyboard.press('Escape');await until(async()=>!(await isOpen()));
+    await page.keyboard.press(`${MOD}+z`);await until(async()=>await field.locator('.pointing-chip').count()===2);
+    await page.keyboard.type('more');
+    assert.equal(await field.locator('.pointing-chip').count(),2,'the chip stays');
+    assert.match((await field.textContent()).replace(/\u00a0/g,' '),/more/);
     await clear();
   });
 
@@ -226,7 +287,7 @@ try{
     assert.ok(g.y>=0&&g.y+g.height<=610&&g.x>=0&&g.x+g.width<=1000,`in the window: ${JSON.stringify(g)}`);
     const grid=await page.locator('.pointing-gallery .pg-grid').evaluate(e=>({sh:e.scrollHeight,ch:e.clientHeight}));
     assert.ok(grid.sh>grid.ch,'the grid scrolls inside');
-    assert.match(await page.locator('.pointing-gallery .pg-below').textContent(),/^\d+ more below$/,'the header says more are below');
+    assert.match(await page.locator('.pointing-gallery .pg-below').textContent(),/^\d+ below$/,'the header says more are below');
     const face=await page.locator('.pointing-gallery .pg-face').first().boundingBox();
     assert.ok(face.width>=160&&face.height>=120,`thumbnail ${face.width}x${face.height}`);
     await shoot('forty-1000');

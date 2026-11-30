@@ -140,9 +140,11 @@ html[data-appearance="dark"], html[data-theme="night"]:not([data-document-mode="
 .pointing-attach-key svg { width: 16px; height: 16px; flex: none; }
 .pointing-attach-count { min-width: 2ch; text-align: left; font: 500 11px/1 var(--type-mono); }
 
-/* The gallery: a float above the composer, hung from a fixed top edge (pointing-gallery.js place), an even grid of the references' pictures with their names beneath, sized
-   to its content up to the window and scrolling inside. Width and columns are set by pointing-gallery.js. */
-ui-popover-content.pointing-gallery { display: flex; flex-direction: column; padding: 0; overflow: hidden; max-height: min(var(--available-height, 100dvh), 760px); --pg-tile: 200px; --pg-face: 140px; --pg-room: var(--available-height, 100dvh); }
+/* The gallery: a float on the composer, rising from its key (pointing-gallery.js), an even grid of the references'
+   pictures with their names beneath, sized to its tiles up to the room above the composer and scrolling inside in
+   whole rows. Width and columns are set by pointing-gallery.js. Its words are not selectable (a drag on it points at
+   nothing). */
+ui-popover-content.pointing-gallery { display: flex; flex-direction: column; padding: 0; overflow: hidden; max-height: min(var(--available-height, 100dvh), 760px); --pg-tile: 200px; --pg-face: 140px; --pg-room: var(--available-height, 100dvh); -webkit-user-select: none; user-select: none; }
 .pointing-gallery .pg-head { display: flex; align-items: baseline; gap: 10px; flex: none; padding: 10px 14px 8px; min-width: 0; }
 .pointing-gallery .pg-title { margin: 0; font: 600 var(--type-ui)/20px var(--type-sans); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .pointing-gallery .pg-meta { margin: 0; font: var(--type-meta)/20px var(--type-sans); color: var(--ink-2); white-space: nowrap; }
@@ -153,6 +155,8 @@ ui-popover-content.pointing-gallery { display: flex; flex-direction: column; pad
 /* More tiles below the grid's edge: a rule marks the edge (the header says how many). */
 .pointing-gallery .pg-grid { border-bottom: 1px solid transparent; }
 .pointing-gallery .pg-grid[data-more] { border-bottom-color: var(--line-seam); }
+.pointing-gallery .pg-grid { border-top: 1px solid transparent; }
+.pointing-gallery .pg-grid[data-less] { border-top-color: var(--line-seam); }
 .pointing-gallery .pg-below[hidden] { display: none; }
 .pointing-gallery .pg-item { position: relative; min-width: 0; }
 .pointing-gallery .pg-tile {

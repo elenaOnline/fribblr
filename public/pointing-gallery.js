@@ -12,15 +12,20 @@
 // typing goes to the composer. Enlarged: ← → step, Escape goes back to the grid. Escape in the grid, or anywhere while
 // it is open, closes it, and focus is back in the composer.
 //
+// Where it sits: on the composer, rising from its key (as a Dock folder rises from its icon): its foot just above the
+// composer's top, centred on the key as far as the window allows, as wide as its tiles (up to four columns) and as tall
+// as its rows (up to the top bar), so it covers as little of the board as it can. It grows upward as references
+// arrive, which the reviewer causes; the composer growing lifts it with it. Its words are not selectable, and a drag
+// that starts on it says that pointing is done on the board.
+//
 // While it is open, pointing at the board keeps working: a new reference appears in the grid as it is made. Typing
 // in the composer keeps it open too. A press anywhere else (the top bar, a panel) closes it.
 import {sharedPopover} from './popups.js';
 import {esc} from './comment-refs.js';
 
-const TILE = 200, GAP = 10, PAD = 12, MAX_WIDTH = 980;
-// The panel's top edge, fixed while it is open: as near the window's top as its tallest (CAP) allows, so the grid and
-// the enlarged view share it and the panel only ever grows down toward the composer, never moves.
-const CAP = 640, EDGE = 12, OFFSET = 8;
+const TILE = 200, GAP = 10, PAD = 12, MAX_WIDTH = 980, MAX_COLS = 4;
+// Its foot OFFSET above the composer; its top never above the top bar (EDGE from the window's top without one).
+const EDGE = 12, OFFSET = 8;
 const ICON = {
   // An even grid of four pictures.
   key: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.2"/><rect x="11" y="3" width="6" height="6" rx="1.2"/><rect x="3" y="11" width="6" height="6" rx="1.2"/><rect x="11" y="11" width="6" height="6" rx="1.2"/></svg>',
@@ -82,7 +87,7 @@ export class Gallery {
     const {root, content} = ui;
     root.setAttribute('modal', 'false');
     content.id = 'pointing-gallery-content';
-    for (const [k, v] of [['side', 'bottom'], ['align', 'center'], ['side-offset', '8'], ['collision-padding', '12'], ['initial-focus', 'none'], ['final-focus', 'none']]) content.setAttribute(k, v);
+    for (const [k, v] of [['side', 'top'], ['align', 'center'], ['side-offset', String(OFFSET)], ['collision-padding', '12'], ['initial-focus', 'none'], ['final-focus', 'none']]) content.setAttribute(k, v);
     content.tabTrigger = () => this.button;
     root.addEventListener('openchange', e => {
       if (e.detail.value) return;
@@ -103,12 +108,25 @@ export class Gallery {
       const now = document.activeElement;
       if (this.mode.active && (!now || now === document.body || content.contains(now))) this.mode.focusField();
     });
+    // (a drag that ended where it started on a tile is not a press on it)
+    content.addEventListener('click', e => { if (this.dragged) { this.dragged = false; e.preventDefault(); e.stopPropagation(); } }, true);
     content.addEventListener('click', e => this.clicked(e));
     content.addEventListener('keydown', e => this.keydown(e));
     // Pointing at a tile lights its mark on the board (still: a heavier line, nothing moves).
     content.addEventListener('pointerover', e => { const id = e.target.closest?.('[data-mark-id]')?.dataset.markId; if (id && this.isOpen && !this.enlarged) this.pick(id); });
     content.addEventListener('pointerleave', () => { if (this.isOpen && !this.enlarged) this.pick(this.focusedId()); });
+    // A drag that starts on the panel points at nothing: it says where pointing is done (and selects no words).
+    content.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      const x = e.clientX, y = e.clientY, id = e.pointerId; this.dragged = false;
+      const move = m => { if (m.pointerId === id && Math.hypot(m.clientX - x, m.clientY - y) > 8) { stop(); this.dragged = true; this.mode.notify?.('Point on the board: the references panel only shows them.'); } };
+      const stop = () => { removeEventListener('pointermove', move, true); removeEventListener('pointerup', stop, true); };
+      addEventListener('pointermove', move, true); addEventListener('pointerup', stop, true);
+    });
     content.addEventListener('focusin', e => {
+      // The focused tile always shows its ring while focus is in the grid, however focus got there (a key after a
+      // click: pointer-focus.js marks focus that follows a press as quiet).
+      e.target.closest?.('.pg-tile')?.removeAttribute('data-pointer-focus');
       const id = e.target.closest?.('.pg-tile')?.dataset.markId;
       // The focused tile's reference is the one the step keys act on (⌥↑ ⌥↓ here too, and the keys beside its number).
       if (id) { this.current = id; this.syncTabStop(); this.pick(id); this.mode.stepTarget = id; this.mode.schedule?.(); }
@@ -124,12 +142,11 @@ export class Gallery {
     this.button.setAttribute('aria-expanded', 'true');
     this.render();
     addEventListener('resize', this.onResize);
-    // Hung from a fixed top edge above the composer, centred on it; its height is what is left down to the composer
-    // (and its status line), so a composer that grows takes room from the panel's foot, not its place.
+    // On the composer, rising from its key: the anchor is the key's span along the composer's top edge.
     this.place();
     if (!this.watch && typeof ResizeObserver === 'function') this.watch = new ResizeObserver(() => { if (this.isOpen) this.fitRoom(); });
-    this.watch?.observe(this.mode.bar);
-    const anchor = {getBoundingClientRect: () => { const r = this.mode.bar.getBoundingClientRect(); return new DOMRect(r.left, this.top - OFFSET, r.width, 0); }};
+    this.watch?.observe(this.mode.bar); if (this.mode.status) this.watch?.observe(this.mode.status);
+    const anchor = {getBoundingClientRect: () => { const k = this.button.getBoundingClientRect(); return new DOMRect(k.left, this.barTop(), k.width, 0); }};
     // Focus goes in once the panel is shown (it is positioned over a frame or two; a hidden tile takes no focus).
     const focusIn = (k = 0) => { if (!this.isOpen) return; this.focusCurrent(); if (k < 20 && !this.ui.content.contains(document.activeElement)) requestAnimationFrame(() => focusIn(k + 1)); };
     const go = () => { if (this.isOpen) { root.api.open({anchor}); if (keyboard) requestAnimationFrame(() => focusIn()); } };
@@ -177,42 +194,53 @@ export class Gallery {
     const r = this.mode.bar.getBoundingClientRect(), s = this.mode.status && !this.mode.status.hidden ? this.mode.status.getBoundingClientRect() : null;
     return s && s.height ? Math.min(r.top, s.top) : r.top;
   }
-  // The panel's top edge: set on opening and on a window resize only.
-  // Never over the top bar (the board's, or the opened item's): it stays a place to press to close the panel.
+  // The highest its top may go: never over the top bar (the board's, or the opened item's), which stays a place to
+  // press to close the panel.
   place() {
     const head = document.getElementById(this.mode.bar.closest('dialog[open]') ? 'reader-header' : 'canvas-header')?.getBoundingClientRect();
-    const edge = head && head.height ? Math.max(EDGE, head.bottom + OFFSET) : EDGE;
-    this.top = Math.max(edge, this.barTop() - OFFSET - CAP); this.fitRoom();
+    this.top = head && head.height ? Math.max(EDGE, head.bottom + OFFSET) : EDGE; this.fitRoom();
   }
   fitRoom() {
     if (!this.ui) return;
-    const room = Math.max(160, this.barTop() - OFFSET - this.top);
+    let room = Math.max(160, this.barTop() - OFFSET - this.top);
     this.ui.content.style.setProperty('--pg-room', `${room}px`);
+    // The grid shows whole rows: a row is never cut at its name or size line (the rule and the count say there are more).
+    const head = this.ui.content.querySelector('.pg-head'), item = this.ui.content.querySelector('.pg-grid .pg-item');
+    if (!this.enlarged && head && item) {
+      const c = this.ui.content, edges = c.offsetHeight - c.clientHeight; // the panel's own border
+      const h = item.getBoundingClientRect().height, top = head.getBoundingClientRect().height + 2 + 1 + edges, foot = GAP - 2 + 1; // (the foot ends inside the gap below the last whole row)
+      const rows = Math.ceil(this.items.length / (this.cols || 1)), fit = Math.max(1, Math.floor((room - top - foot + GAP) / (h + GAP)));
+      if (rows > fit) room = Math.min(room, Math.ceil(top + fit * (h + GAP) - GAP + foot));
+    }
     this.ui.content.style.maxHeight = `${room}px`;
     this.more();
   }
-  // Every reference's column is there from the first one, so the panel keeps its width while references come and go.
+  // As wide as its tiles: one column per reference up to what the window holds (at most four), so a panel of one
+  // picture is one tile wide, not a slab.
   layout() {
     const {content} = this.ui;
     const room = Math.min(MAX_WIDTH, innerWidth - 2 * 16);
-    this.cols = Math.max(1, Math.floor((room - 2 * PAD + GAP) / (TILE + GAP)));
+    this.cols = Math.max(1, Math.min(MAX_COLS, this.items.length, Math.floor((room - 2 * PAD + GAP) / (TILE + GAP))));
     const grid = this.cols * TILE + (this.cols - 1) * GAP + 2 * PAD;
     content.style.width = `${Math.min(room, Math.max(grid, this.enlarged ? Math.min(room, 760) : 0))}px`;
     content.style.setProperty('--pg-cols', this.cols);
   }
-  // Tiles below the grid's edge: the header says how many, and a rule marks the edge.
+  // Tiles wholly out of the grid's view: the header says how many above and below (a tile partly in view is in view),
+  // and a rule marks the edge they are beyond. Counted again after every scroll, by wheel or by keys.
   more() {
     const grid = this.ui?.content.querySelector('.pg-grid'), note = this.ui?.content.querySelector('.pg-below'); if (!grid || !note) return;
-    const edge = grid.getBoundingClientRect().bottom - 4;
-    const below = [...grid.querySelectorAll('.pg-item')].filter(t => t.getBoundingClientRect().bottom > edge).length;
-    note.textContent = below ? `${below} more below` : '';
-    note.hidden = !below;
+    const g = grid.getBoundingClientRect(), tiles = [...grid.querySelectorAll('.pg-item')].map(t => t.getBoundingClientRect());
+    // (a tile counts as in view when at least half of it shows)
+    const above = tiles.filter(t => t.top + t.height / 2 < g.top).length, below = tiles.filter(t => t.bottom - t.height / 2 > g.bottom).length;
+    note.textContent = [above && `${above} above`, below && `${below} below`].filter(Boolean).join(' · ');
+    note.hidden = !(above || below);
     grid.toggleAttribute('data-more', below > 0);
+    grid.toggleAttribute('data-less', above > 0);
   }
   render() {
     const {content} = this.parts();
     this.layout();
-    if (this.enlarged) return this.renderEnlarged();
+    if (this.enlarged) { this.renderEnlarged(); this.fitRoom(); return; }
     const scroller = content.querySelector('.pg-grid'), top = scroller?.scrollTop || 0;
     const making = this.items.filter(i => i.pictures[0]?.state === 'making').length;
     const none = this.items.filter(i => i.pictures[0]?.state === 'none').length;
@@ -227,7 +255,7 @@ export class Gallery {
     const grid = content.querySelector('.pg-grid'); grid.scrollTop = top;
     grid.addEventListener('scroll', () => this.more(), {passive: true});
     for (const img of grid.querySelectorAll('img')) if (!img.complete) img.addEventListener('load', () => this.more(), {once: true});
-    requestAnimationFrame(() => this.more());
+    requestAnimationFrame(() => this.fitRoom());
   }
   tileHTML(i) {
     const crop = i.pictures.find(p => p.role === 'crop') || {state: 'none'}, m = this.mode.marks.get(i.markId);
@@ -280,7 +308,7 @@ export class Gallery {
     if (!this.isOpen) return;
     if (this.enlarged) { this.ui.content.querySelector('.pg-one')?.focus({preventScroll: true}); return; }
     const t = this.tileOf(this.current) || this.ui.content.querySelector('.pg-tile');
-    if (t) { t.focus({preventScroll: true}); t.scrollIntoView({block: 'nearest'}); }
+    if (t) { t.focus({preventScroll: true}); t.scrollIntoView({block: 'nearest'}); requestAnimationFrame(() => this.more()); }
   }
   enlarge(id) {
     this.enlarged = id; this.current = id; this.pick(id); this.mode.stepTarget = id; this.mode.schedule?.();
