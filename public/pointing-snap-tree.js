@@ -181,7 +181,10 @@ export function pick(tree, g, {zoom = 1, loop = g.kind !== 'rect', within = null
   // over one), else the one more wholly inside the gesture; one thing over a run of things that covers the same.
   const tied = cands.filter(c => best.fit - c.fit <= TIE), held = c => c.r >= RECALL;
   const alike = (a, b) => boxIou(a.box, b.box) > 0.85;
-  tied.sort((a, b) => (alike(a, b) && (a.kind === 'node') !== (b.kind === 'node') ? (a.kind === 'node' ? -1 : 1) : 0) || (held(b) - held(a)) || (held(a) && held(b) ? area(b.box) - area(a.box) : b.r - a.r));
+  // `whole`: every thing taken lies (nearly) wholly inside the gesture, so a run never takes a neighbour the gesture
+  // only clipped when an equally good reading leaves it out.
+  const whole = c => c.kind === 'node' || c.members.every(m => (r.get(m) ?? 0) >= 0.85);
+  tied.sort((a, b) => (alike(a, b) && (a.kind === 'node') !== (b.kind === 'node') ? (a.kind === 'node' ? -1 : 1) : 0) || (held(b) - held(a)) || (whole(b) - whole(a)) || (held(a) && held(b) ? area(b.box) - area(a.box) : b.r - a.r));
   return {...tied[0], cands};
 }
 // A text node's line strips (a sentence's own, a paragraph's lines), or null for one line or a box.
