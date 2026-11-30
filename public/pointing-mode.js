@@ -1072,8 +1072,8 @@ class PointingMode {
     return own ? `${noun} "${clip(own, 60)}"` : noun;
   }
   // ---------- stepping a reference one level larger or smaller ----------
-  // A mark's ladder: as drawn, then what its tree offers from small to large (pointing-snap-tree.js `ladder`), and
-  // where on it the mark is now. Built on the first step.
+  // A mark's ladder: what its tree offers from small to large (pointing-snap-tree.js `ladder`), and where on it the
+  // mark is now. Built on the first step.
   // One ladder for every reference, however it was made, smallest to largest, each rung larger than the one below:
   // so ⌥↓ never takes something larger and ⌥↑ never something smaller. What was drawn is the bottom rung when it is
   // smaller than everything the ladder offers (a part of a box), and the first rung below the rest when it stood; a
