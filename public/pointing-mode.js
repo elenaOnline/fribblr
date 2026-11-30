@@ -1096,7 +1096,7 @@ class PointingMode {
     L.i = Math.max(0, list.indexOf(a && !a.raw ? a : null));
     return L;
   }
-  // Step `mark` `dir` levels (+ larger, − smaller; below the smallest is the shape as drawn). Its snap, targets, chip
+  // Step `mark` `dir` levels (+ larger, − smaller; past either end it stays and says so). Its snap, targets, chip
   // and outline change; what the user drew never does.
   stepMark(dir, mark, {quiet = false, render = true} = {}) {
     const L = mark && this.ladders.get(mark.id);

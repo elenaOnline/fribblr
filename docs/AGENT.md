@@ -356,8 +356,10 @@ Round 2 adds the following, all optional on a mark:
   ("3 lines of text in the picture "Releases"", "box in the picture …" (a button, a field, a window: a box is named
   for its outline, never for the words on it), "word in the picture …", "line of text …" (a price and its note),
   "4 short texts in a row …" (a nav), `sentence`, `button "Sign in"`, `label "Name"` for a field's label, not the
-  field). Several things on the board are "N items". In a picture, text is found by its shape, not read: the crop shows
-  the words. For the words of a card's page, document or note a reference also carries `text.quote` (a word or line of
+  field; a heading in heavy display type is text too, "line of text" or "N words", never boxes). Several things on the
+  board are "N items". The reviewer saw the outline and its name before letting go, and the reference is exactly that;
+  they may then have stepped it a level larger or smaller (⌥↑ / ⌥↓), and `snap` is where they left it. In a picture,
+  text is found by its shape, not read: the crop shows the words. For the words of a card's page, document or note a reference also carries `text.quote` (a word or line of
   a live page too), and the chip shows them (`word "720"`). In the message text a part found inside a card is named with
   its card ("box in releases"), and a part of a card taken as drawn is "part of …", with the words it holds when it
   holds some (`part of Short document "bold,"`).

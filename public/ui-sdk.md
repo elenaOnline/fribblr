@@ -972,7 +972,7 @@ Board (the Keyboard shortcuts sheet, `keyboardShortcuts()`; handlers in `workspa
 | E | Edit the selected (or focused) Markdown document |
 | C, ⇧C | Comment tool (Enter or Space on a focused item drops the pin), show or hide comments |
 | N | Quick jot |
-| P | Point and type (`pointing-mode.js`): inside it ⌥/Alt + M · L · W · P pick Marquee · Lasso · Wand · Point; ⌥/Alt + [ · ] make the wand narrower, wider; ⌘ (Ctrl off a Mac) held while pointing takes exactly what the user drew (no snapping); ↑ · ↓ while the button is held, ⌥/Alt + ↑ · ↓ after, take the reference at the caret (or the one chosen: its chip clicked, its gallery tile focused) one level larger or smaller; ⌥/Alt + R points at the selection (else the item that had focus); ⌥/Alt + A opens the references gallery, goes into it, or back to the composer (`pointing-gallery.js`); ⌥/Alt + = · − · 0 · 1 zoom in, out, 100%, fit; Enter sends (never while the @ list is open); Escape leaves |
+| P | Point and type (`pointing-mode.js`): inside it ⌥/Alt + M · L · W · P pick Marquee · Lasso · Wand · Point; ⌥/Alt + [ · ] make the wand narrower, wider; ⌘ (Ctrl off a Mac) held while pointing takes exactly what the user drew (no snapping); ↑ · ↓ while the button is held, ⌥/Alt + ↑ · ↓ after, take the reference at the caret (or the one chosen: its chip clicked, its gallery tile focused) one level larger or smaller (never past the smallest or the largest: there it stays and says so); ⌥/Alt + R points at the selection (else the item that had focus); ⌥/Alt + A opens the references gallery, goes into it, or back to the composer (`pointing-gallery.js`); ⌥/Alt + = · − · 0 · 1 zoom in, out, 100%, fit; Enter sends (never while the @ list is open); Escape leaves |
 | ? | Keyboard shortcuts |
 | Shift+F10, context-menu key | Card menu on a focused card; board menu on the focused canvas |
 | ⌥ / Alt + F10 | The drawn-object bar, from anywhere outside a field (`whiteboard.js` `focusBarKey`); Escape on the bar returns to its object |
@@ -1517,9 +1517,21 @@ a bar where the rail was (`section.pointing-bar`, `data-height="float"`) and a `
   Each such mark keeps its ladder of levels (in memory, not sent): ↑ ↓ during the drag, ⌥↑ ⌥↓ after (the reference
   chosen by clicking its chip or focusing its gallery tile, else the chip before the caret, else the first after it;
   `stepMark`), or the two small keys beside that reference's number (`.pointing-step`, Larger part / Smaller part; a
-  press on them that moves is a gesture, `stepPress` in the guard) take it one level larger or smaller; below the
-  smallest is the drawn shape. A thing on the board itself has the board's nesting as its ladder (`boardPick`: a block,
-  its container). A note shown on its card has its words as a tree (`noteSnap`). A photo (little flat ground or text) has no tree and keeps the round-2 edge regions.
+  press on them that moves is a gesture, `stepPress` in the guard) take it one level larger or smaller. One ladder for
+  every reference, however it was made (`rungsOf`): smallest to largest, each rung larger than the one below, so a
+  smaller part is never larger. From a click it steps in to what lies under the clicked point (a paragraph's line, then
+  its word); from a drag to the best smaller thing inside. The drawn shape is a rung only when it is smaller than every
+  other (a click has none: as drawn, a click names the whole item). At either end a step stays put and the status line
+  says so. A thing on the board itself has the board's nesting as its ladder (`boardPick`: a block, its container). A
+  note shown on its card has its words as a tree (`noteSnap`). A photo (little flat ground or text) has no tree and
+  keeps the round-2 edge regions.
+- What lands is what the outline and tag showed at release (`commitGesture`). A source that answers later (the pixel
+  worker's region in a photo) counts only with the answer on screen when the button came up (`g.shown`); one that
+  arrives later never replaces it. The one wait is for a picture whose structure is still being read (`reading(request)`
+  / `whenRead(request)` on the source): the tag says "reading the picture", and the release waits for it (at most
+  `READ`, 3 s), so a gesture gives the same result before and after the picture is read. Display type (a heavy
+  heading whose letters touch) is read as text: a component the size of a line of type is a frame only when a scan
+  line across its middle meets its ink at its sides alone.
 - A click (no drag) with any tool is recorded as `tool: "click"` with the active tool in `via`.
 - Keyboard-only: ⌥R (and the bar's Point at the selection key, `aria-keyshortcuts="Alt+R"`, `aria-disabled` with
   nothing to point at) makes one whole mark over the board's selection, else the item that had focus when the user entered;
