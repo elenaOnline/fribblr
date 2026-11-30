@@ -132,15 +132,17 @@ export function pick(tree, g, {zoom = 1, loop = g.kind !== 'rect', within = null
   const near = n => n.x < gb.x + gb.w + m && n.x + n.w > gb.x - m && n.y < gb.y + gb.h + m && n.y + n.h > gb.y - m;
   const live = [];
   for (const n of tree.nodes) if (near(n) && area(n) > 0 && (!within || inside(n, within))) live.push(n);
+  // How much of a thing lies inside the gesture: of its box, or for text on several lines, of its lines (a paragraph
+  // whose last line is short is the shape of its lines, not of its box).
   const r = new Map();
-  for (const n of live) r.set(n, Math.min(1, G.inRect(n) / area(n)));
+  for (const n of live) { const rs = stripsOfNode(n); r.set(n, rs ? Math.min(1, rs.reduce((s, q) => s + G.inRect(q), 0) / Math.max(1e-9, rs.reduce((s, q) => s + area(q), 0))) : Math.min(1, G.inRect(n) / area(n))); }
   const same = (a, b) => Math.abs(a.x - b.x) <= 2 / zoom && Math.abs(a.y - b.y) <= 2 / zoom && Math.abs(a.x + a.w - b.x - b.w) <= 2 / zoom && Math.abs(a.y + a.h - b.y - b.h) <= 2 / zoom;
   const cands = [];
   for (const n of live) {
     if (r.get(n) < 0.5) continue;
     // a thing the size of its parent is that parent (a card and its own fill, a button and its one label): one candidate
     if (n.up && same(n, n.up) && (!within || inside(n.up, within))) continue;
-    cands.push({kind: 'node', node: n, members: [n], box: n, r: r.get(n), level: n.level, rects: n.rects || null});
+    cands.push({kind: 'node', node: n, members: [n], box: n, r: r.get(n), level: n.level, rects: stripsOfNode(n)});
   }
   // Runs of siblings: the children of one node, of one level, that the gesture took (each at least half inside, or each
   // nearly wholly inside: the two readings of its edge), when not all of them (all of them is the parent).
@@ -177,6 +179,12 @@ export function pick(tree, g, {zoom = 1, loop = g.kind !== 'rect', within = null
   const tied = cands.filter(c => best.fit - c.fit <= TIE), held = c => c.r >= RECALL;
   tied.sort((a, b) => ((a.kind === 'node') === (b.kind === 'node') ? 0 : a.kind === 'node' ? -1 : 1) || (held(b) - held(a)) || (held(a) && held(b) ? area(b.box) - area(a.box) : b.r - a.r));
   return {...tied[0], cands};
+}
+// A text node's line strips (a sentence's own, a paragraph's lines), or null for one line or a box.
+function stripsOfNode(n) {
+  if (n.rects?.length > 1) return n.rects;
+  if (n.level === 'block' && n.kids) { const ls = n.kids.filter(k => k.level === 'line'); if (ls.length > 1) return ls; }
+  return null;
 }
 const recallOf = (ms, r) => { let a = 0, s = 0; for (const n of ms) { a += area(n); s += r.get(n) * area(n); } return a ? s / a : 0; };
 const inside = (n, within) => { for (let p = n.up; p; p = p.up) if (within.has(p)) return true; return false; };

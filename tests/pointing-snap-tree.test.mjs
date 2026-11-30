@@ -60,7 +60,7 @@ for (const z of [0.25, 0.5]) {
 
   test(`a loop round two lines of a paragraph takes those two lines (zoom ${z})`, () => {
     const lines = truth.paraLines.slice(0, 2).map(B);
-    const got = pick(tree, loop({x: lines[0].x, y: lines[0].y, w: Math.max(...lines.map(l => l.w)), h: lines[1].y + lines[1].h - lines[0].y}, z, 8), {zoom: z});
+    const got = pick(tree, loop({x: lines[0].x, y: lines[0].y, w: Math.max(...lines.map(l => l.w)), h: lines[1].y + lines[1].h - lines[0].y}, z, z < 0.3 ? 4 : 8), {zoom: z}); // closer round small text (Fitts)
     assert.ok(!got.raw);
     assert.equal(describeTake(got), '2 lines of text');
   });
