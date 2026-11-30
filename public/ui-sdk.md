@@ -1524,7 +1524,9 @@ a bar where the rail was (`section.pointing-bar`, `data-height="float"`) and a `
   other (a click has none: as drawn, a click names the whole item). At either end a step stays put and the status line
   says so. A thing on the board itself has the board's nesting as its ladder (`boardPick`: a block, its container). A
   note shown on its card has its words as a tree (`noteSnap`). A photo (little flat ground or text) has no tree and
-  keeps the round-2 edge regions.
+  keeps the round-2 edge regions; a region and the card round it compete by how like the gesture each is
+  (`photoRegion`: the card by the tree rule, the region by its own area, never its box), so a loop round the whole
+  picture takes the card.
 - What lands is what the outline and tag showed at release (`commitGesture`). A source that answers later (the pixel
   worker's region in a photo) counts only with the answer on screen when the button came up (`g.shown`); one that
   arrives later never replaces it. The one wait is for a picture whose structure is still being read (`reading(request)`

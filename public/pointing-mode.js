@@ -47,7 +47,7 @@ import {resourceURL} from './workspace.js';
 import {syncPointingChips} from './pointing-thread.js';
 import {ReaderPlace, placeKey, textRangeIn, toTop} from './pointing-reader.js';
 import {domSnap, noteSnap, noteMapping, notePreview, pageMapping, resolveFrame, labelOf as elementLabel, nameKind} from './pointing-snap-dom.js';
-import {linkTree, pick, pickPoint, pickUnderline, ladder, describeTake, outlineOf} from './pointing-snap-tree.js';
+import {linkTree, pick, pickPoint, pickUnderline, ladder, describeTake, outlineOf, F_MIN} from './pointing-snap-tree.js';
 import {pixelSnap} from './pointing-snap-pixels.js';
 
 const TOOLS = [
@@ -959,7 +959,26 @@ class PointingMode {
     if (tool === 'click') return this.clickProposal(inner);
     if (this.reader) return bestProposal(inner);
     const object = objectSnap(hits, {tool, gestureArea, name: c => this.snapName(c)});
+    const region = this.photoRegion(inner, hits, geom, field);
+    if (region !== undefined) return region || bestProposal([object, ...inner.filter(p => p.source !== 'pixels')]);
     return bestProposal([object, ...inner]);
+  }
+  // A region found in a photo (round 2's edge regions) is one thing in it, and the card round it is the other: the
+  // gesture takes whichever is more like what was drawn, as on every tree (pointing-snap-tree.js): the card by the
+  // tree rule, the region by how much of the gesture and the region are the same place (a region's outline is ragged,
+  // so its own area counts, never its box). A loop round the whole picture takes the card, never a region round part
+  // of it. Returns the region's proposal, the whole card's, null (neither fits: the drawn shape, or the board's own
+  // snap), or undefined (no region).
+  photoRegion(inner, hits, geom, field) {
+    const r = inner.find(p => p.source === 'pixels');
+    if (!r || hits.targets.length !== 1 || !geom || geom.kind === 'point') return undefined;
+    const c = hits.targets[0].candidate, zoom = this.view().zoom;
+    const g = geom.kind === 'swath' ? (field?.loops ? {kind: 'path', points: geom.points} : {kind: 'rect', ...boundsOf(geom.points)}) : geom;
+    const one = pick(linkTree([{id: 'card', level: 'item', x: c.x, y: c.y, w: c.w, h: c.h, parent: null}]), g, {zoom, loop: g.kind !== 'rect'});
+    const cardFit = one.raw ? one.best?.fit ?? 0 : one.fit, regionFit = sameArea(g, r.shape);
+    if (regionFit >= F_MIN && regionFit > cardFit) return r;
+    if (cardFit >= F_MIN) return {source: 'object', shape: {kind: 'rect', x: c.x, y: c.y, w: c.w, h: c.h}, label: this.snapName(c), what: 'whole item', score: 1, targets: [{candidate: c, whole: true}]};
+    return null;
   }
   // The tree of the one card under a gesture (or of the opened item), in board units (the opened item's own units
   // inside it), with the card itself as its root: {tree, root, card, source}. Null when no source has one.
@@ -2301,6 +2320,18 @@ export function flatStroke(points, width) {
   return b.w >= width && b.h <= Math.max(0.5 * width, 0.25 * b.w) && len <= 1.35 * b.w;
 }
 const growBox = (b, d) => ({x: b.x - d, y: b.y - d, w: b.w + 2 * d, h: b.h + 2 * d});
+// How much two shapes are the same place: the IoU of a gesture (rect or loop) and a shape (rect, path or rings),
+// scan-filled on a grid of at most 96 cells a side over both.
+function sameArea(a, b) {
+  const polys = s => s.kind === 'rect' ? [[[s.x, s.y], [s.x + s.w, s.y], [s.x + s.w, s.y + s.h], [s.x, s.y + s.h]]] : s.rings || [s.points];
+  const A = polys(a), Bp = polys(b), all = [...A, ...Bp].flat(), box = boundsOf(all);
+  const cell = Math.max(box.w, box.h) / 96 || 1, nx = Math.ceil(box.w / cell) || 1, ny = Math.ceil(box.h / cell) || 1;
+  // a row's inside spans (even-odd over all of a shape's rings) as a cell mask
+  const row = (ps, y, m) => { const xs = []; for (const P of ps) for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const [x1, y1] = P[i], [x2, y2] = P[j]; if ((y1 > y) !== (y2 > y)) xs.push(x1 + (y - y1) / (y2 - y1) * (x2 - x1)); } xs.sort((p, q) => p - q); m.fill(0); for (let k = 0; k + 1 < xs.length; k += 2) for (let i = Math.max(0, Math.ceil((xs[k] - box.x) / cell - .5)); i <= Math.min(nx - 1, Math.floor((xs[k + 1] - box.x) / cell - .5)); i++) m[i] = 1; };
+  const ma = new Uint8Array(nx), mb = new Uint8Array(nx); let inter = 0, uni = 0;
+  for (let j = 0; j < ny; j++) { const y = box.y + (j + .5) * cell; row(A, y, ma); row(Bp, y, mb); for (let i = 0; i < nx; i++) { inter += ma[i] & mb[i]; uni += ma[i] | mb[i]; } }
+  return uni ? inter / uni : 0;
+}
 // The size of what was drawn (its box), in the gesture's units: where the drawn shape sits on a reference's ladder.
 function drawnArea(g) {
   if (!g) return 0;

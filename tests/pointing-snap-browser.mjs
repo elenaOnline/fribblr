@@ -225,6 +225,17 @@ try {
         if (pre.tag === 'as drawn') assert.match(chip, /^part of /, `${held ? 'held back' : 'shown'}: as drawn`);
         else assert.equal(chip, pre.tag, `${held ? 'held back' : 'shown'}: the chip says what the tag said`);
       }
+      // a loop round the whole picture, held long enough for the picture's answer to arrive: the card, never a region
+      // round part of it (the card and a region compete by how like the gesture each is)
+      await pg.keyboard.type(' and ');
+      const cx = card.x + card.w / 2, cy = card.y + card.h / 2, rx = card.w * 0.56, ry = card.h * 0.56;
+      await pg.mouse.move(cx + rx, cy); await pg.mouse.down();
+      for (let i = 1; i <= 40; i++) { const t = i / 40 * 2 * Math.PI; await pg.mouse.move(cx + rx * Math.cos(t), cy + ry * Math.sin(t)); }
+      await pg.waitForTimeout(700);
+      const n0 = await md(m => m.marks.size); await pg.mouse.up();
+      await until(async () => (await md(m => m.marks.size)) > n0 && !(await md(m => m.waiting)));
+      const w = await md(m => JSON.parse(JSON.stringify([...m.marks.values()].at(-1))));
+      assert.equal(w.targets[0]?.whole, true, `the whole card: ${w.label}`);
     } finally { await pg.close(); }
   });
   await check('no page errors', async () => assert.deepEqual(errors, []));
