@@ -201,14 +201,14 @@ try{
       });
       await check(`${tag} Send clears at once; the next message can be typed while it sends; a failure gives the message back`,async()=>{
         let posts=0;
-        await page.route('**/api/operations',async route=>{const body=route.request().postDataJSON();if(body?.type!=='addComment')return route.continue();posts++;await new Promise(r=>setTimeout(r,1200));await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'The server is restarting.'})});});
+        await page.route('**/api/operations',async route=>{const body=route.request().postDataJSON();if(body?.type!=='addComment')return route.continue();posts++;await new Promise(r=>setTimeout(r,1200));await route.fulfill({status:400,contentType:'application/json',body:JSON.stringify({error:'Operation is too large.'})});});
         await page.keyboard.press('Enter');
         assert.equal(await field.textContent(),'','cleared at once');
         assert.ok(await until(async()=>(await page.locator('.pointing-status').textContent())==='Sending…',1000),'Sending… on the bar');
         assert.equal(await page.locator('.pointing-marks .pointing-badge').count(),0,'its marks went with it');
         await page.keyboard.type('next one');
         assert.equal(await field.textContent(),'next one','typing goes on while it sends');
-        assert.ok(await until(async()=>/^Not sent: The server is restarting\. Your message is back/.test(await page.locator('.pointing-status').textContent()),5000),'the reason, plainly');
+        assert.ok(await until(async()=>/^Not sent: the message is too large to send in one go\. Remove a few references and send again\. Your message is back/.test(await page.locator('.pointing-status').textContent()),5000),`the reason, plainly, in the app's words (never the server's): ${await page.locator('.pointing-status').textContent()}`);
         assert.equal(posts,1);
         assert.match((await field.textContent()).replace(/ /g,' '),/^this 1Pricing\s*\nnext one$/,`the message is back, before the new one: ${JSON.stringify(await field.textContent())}`);
         assert.deepEqual(await chips(),['1Pricing'],'its chip, numbered');
@@ -309,7 +309,7 @@ try{
       await enterMode();await emptyField();
       const {b}=await centre(card('Login mock'));for(let i=0;i<41;i++)await page.mouse.click(b.x+30+(i%10)*12,b.y+40+Math.floor(i/10)*12);
       assert.equal((await chips()).length,40,'the 41st was not taken');
-      assert.equal(await page.locator('.pointing-status').textContent(),'A message can have at most 40 marks. Send this one, or delete a mark first.');
+      assert.equal(await page.locator('.pointing-status').textContent(),'A message can have at most 40 references. Send this one, or remove one first.');
       await emptyField();
       await page.evaluate(()=>document.execCommand('insertText',false,'x'.repeat(25000)));
       await page.keyboard.press('Enter');

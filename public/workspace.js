@@ -108,7 +108,7 @@ export class WorkspaceClient {
             : r.status===409&&!appendOnly
               ? 'This workspace changed elsewhere. Reload the board, review the latest version, then retry your change.'
               : d.error||`Change failed (${r.status})`);
-          e.conflict=r.status===409;e.rejected=r.status>=400&&r.status<500;e.code=d.code;e.revision=d.revision;throw e;
+          e.conflict=r.status===409;e.rejected=r.status>=400&&r.status<500;e.status=r.status;e.code=d.code;e.revision=d.revision;throw e;
         }
         this.revision = Math.max(this.revision,d.revision);
         if (d.history && recordHistory && type !== "restoreMovement") this.onHistory?.(d.history,{type,data});

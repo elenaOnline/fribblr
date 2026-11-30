@@ -188,7 +188,7 @@ class PointingMode {
         html: `<svg viewBox="0 0 20 20" aria-hidden="true">${t.icon}</svg>`}))})}
       <button type="button" class="tk-btn tk-icon pointing-selected" aria-label="Point at the selection" aria-keyshortcuts="Alt+R" data-tip="Point at the selection">${ICON.selected}</button>
       <div class="pointing-field-wrap" data-tip-zone><div class="pointing-field" contenteditable="true" data-live-safe role="textbox" aria-multiline="true" aria-label="Message to the agent" data-height="sunken" data-placeholder="${PLACEHOLDER}"></div></div>
-      <button type="button" class="tk-btn tk-icon pointing-attach-key" aria-label="Attachments: none" aria-keyshortcuts="Alt+A" aria-haspopup="dialog" aria-expanded="false" aria-controls="pointing-gallery-content" aria-disabled="true">${GALLERY_KEY_ICON}<span class="pointing-attach-count">0</span></button>
+      <button type="button" class="tk-btn tk-icon pointing-attach-key" aria-label="References: none" aria-keyshortcuts="Alt+A" aria-haspopup="dialog" aria-expanded="false" aria-controls="pointing-gallery-content" aria-disabled="true">${GALLERY_KEY_ICON}<span class="pointing-attach-count">0</span></button>
       <button type="button" class="tk-btn tk-primary pointing-send" data-height="raised" aria-keyshortcuts="Enter">Send</button>
       <button type="button" class="tk-btn tk-icon pointing-leave" data-height="raised" aria-label="Leave pointing" aria-keyshortcuts="Escape" data-tip="Leave pointing">${ICON.close}</button>
       <p class="pointing-status" role="status" hidden></p>`;
@@ -1308,7 +1308,7 @@ class PointingMode {
   // Marks on screen now (the chips in the composer); at the limit, a new one is not taken and the bar says why.
   full() {
     if (this.chips().length < MAX_MARKS) return false;
-    this.notify(`A message can have at most ${MAX_MARKS} marks. Send this one, or delete a mark first.`);
+    this.notify(`A message can have at most ${MAX_MARKS} references. Send this one, or remove one first.`);
     return true;
   }
   // The next mark's number: one past every mark of this draft, deleted ones too (Undo can bring a chip back), so a
@@ -2067,9 +2067,14 @@ class PointingMode {
       // Marks whose chips were deleted (Undo can bring them back) take the numbers after, so none is on screen twice.
       let n = chips.length; for (const [id, m] of this.marks) if (!live.has(id)) m.n = ++n;
     }
-    // Plain reasons: the app not answering, or what the server said (lib/feedback.mjs words its refusals for the user's).
-    const said = String(error?.message || error || '').trim().replace(/\.$/, ''), back = `Your message is back in the field${empty ? '' : ', before the one you were writing'}.`;
-    this.failure = !said || NOT_ANSWERING.test(said) || error?.name === 'TypeError' ? `The app isn't answering. ${back}` : `Not sent: ${said}. ${back}`;
+    // Plain reasons in the app's own words, never the server's sentence: the app not answering, the message too large,
+    // the board changed meanwhile, or (anything else) that it could not be saved. The server's words go to the console.
+    const said = String(error?.message || error || '').trim(), back = `Your message is back in the field${empty ? '' : ', before the one you were writing'}.`;
+    if (said) console.warn('Pointing message not sent:', said);
+    this.failure = !said || NOT_ANSWERING.test(said) || error?.name === 'TypeError' || error?.status >= 500 ? `The app isn't answering. ${back}`
+      : error?.status === 413 || /too large/i.test(said) ? `Not sent: the message is too large to send in one go. Remove a few references and send again. ${back}`
+      : error?.conflict ? `Not sent: the board changed while it was sending. Send it again. ${back}`
+      : `Not sent: the app could not save this message. ${back}`;
     this.saveSoon();
     this.syncStatus();
     this.renderMarks();
