@@ -150,7 +150,7 @@ export class Attachments {
         e[role] = {state: 'ready', draft: saved.id, url: saved.url, width: saved.width, height: saved.height, bytes: saved.bytes, type: saved.type, from: pic.from, ...(pic.pixels ? {pixels: pic.pixels} : {}), blob: pic.blob};
       } catch (error) {
         // Kept to try again at send; the gallery says why.
-        e[role] = {state: 'none', reason: `The picture could not be saved: ${plain(error)}.`, blob: pic.blob, from: pic.from, ...(pic.pixels ? {pixels: pic.pixels} : {}), width: pic.width, height: pic.height};
+        e[role] = {state: 'none', reason: 'The picture could not be saved. Sending will try again.', detail: plain(error), blob: pic.blob, from: pic.from, ...(pic.pixels ? {pixels: pic.pixels} : {}), width: pic.width, height: pic.height};
       }
       this.changed();
     }
@@ -223,7 +223,7 @@ export class Attachments {
         }
       } catch (error) {
         // Not made now: the send asks the server to render them then.
-        for (const e of batch) if (!e.gone) e.crop = {state: 'none', reason: `Not made yet: ${plain(error)}. Sending makes it.`, later: true};
+        for (const e of batch) if (!e.gone) e.crop = {state: 'none', reason: 'Not made yet. Sending will try again.', detail: plain(error), later: true};
       } finally {
         this.rendering = null; this.changed();
         if (this.renderAgain) { this.renderAgain = false; this.renderSoon(0); }
@@ -244,7 +244,7 @@ export class Attachments {
     for (const id of ids) if (!this.entries.has(id)) { const m = job.draft.marks.get(id); if (m) this.start(m, keyOf(m)); }
     const deadline = Date.now() + SEND_WAIT;
     // Renders that have not started: the server renders them with the message itself (and, if it comes back, here).
-    for (const id of ids) { const e = this.entries.get(id); if (e?.kind === 'render' && e.waiting) { e.waiting = false; e.crop = {state: 'none', reason: 'Made with the message.', later: true}; } }
+    for (const id of ids) { const e = this.entries.get(id); if (e?.kind === 'render' && e.waiting) { e.waiting = false; e.crop = {state: 'none', reason: 'Made when you send.', later: true}; } }
     for (;;) {
       const busy = ids.map(id => this.entries.get(id)).flatMap(e => [e?.job, e?.renderJob]).filter(Boolean);
       if (!busy.length || Date.now() > deadline) break;

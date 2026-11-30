@@ -8,13 +8,13 @@ body.pointing-on :is(#edit-tools, #workspace-selection, .whiteboard-toolbar, .wh
 /* The composer sits where the canvas tools were. */
 .pointing-bar {
   position: fixed; left: 50%; bottom: 60px; transform: translateX(-50%); z-index: 37;
-  width: min(760px, calc(100vw - 32px)); box-sizing: border-box;
+  width: min(880px, calc(100vw - 32px)); box-sizing: border-box;
   display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto auto; align-items: end; gap: 6px;
   padding: 6px; background: var(--surface-frame); color: var(--ink); border-radius: var(--shape-bar);
   font: var(--type-ui)/1.4 var(--type-sans);
 }
 .pointing-bar[hidden] { display: none; }
-body.navigator-docked .pointing-bar { left: calc((100vw + var(--navigator-dock-width, 340px)) / 2); width: min(760px, calc(100vw - var(--navigator-dock-width, 340px) - 32px)); }
+body.navigator-docked .pointing-bar { left: calc((100vw + var(--navigator-dock-width, 340px)) / 2); width: min(880px, calc(100vw - var(--navigator-dock-width, 340px) - 32px)); }
 .pointing-tools { display: flex; gap: 1px; align-self: center; }
 .pointing-tools .tk-btn { width: 36px; min-width: 36px; height: 36px; min-height: 36px; padding: 0; border: 0; display: grid; place-items: center; }
 .pointing-tools .tk-btn:not([aria-pressed="true"]) { background: transparent; }
@@ -23,7 +23,9 @@ body.navigator-docked .pointing-bar { left: calc((100vw + var(--navigator-dock-w
 .pointing-field-wrap { min-width: 0; }
 .pointing-field-wrap > ui-trigger-menu { display: block; }
 .pointing-field {
-  min-height: 36px; max-height: 132px; overflow: auto; box-sizing: border-box; padding: 8px 10px;
+  /* Capped low on a short window (four lines at 610 px), so the composer never covers much of the board; it scrolls,
+     and the newest chip is kept in view (pointing-mode.js showInField). */
+  min-height: 36px; max-height: min(132px, max(56px, 16vh)); overflow: auto; box-sizing: border-box; padding: 8px 10px;
   border-radius: var(--shape-key); color: var(--ink);
   white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; outline: none; line-height: 20px;
 }
@@ -138,7 +140,7 @@ html[data-appearance="dark"], html[data-theme="night"]:not([data-document-mode="
 .pointing-attach-key svg { width: 16px; height: 16px; flex: none; }
 .pointing-attach-count { min-width: 2ch; text-align: left; font: 500 11px/1 var(--type-mono); }
 
-/* The gallery: a float above the composer, an even grid of the references' pictures with their names beneath, sized
+/* The gallery: a float above the composer, hung from a fixed top edge (pointing-gallery.js place), an even grid of the references' pictures with their names beneath, sized
    to its content up to the window and scrolling inside. Width and columns are set by pointing-gallery.js. */
 ui-popover-content.pointing-gallery { display: flex; flex-direction: column; padding: 0; overflow: hidden; max-height: min(var(--available-height, 100dvh), 760px); --pg-tile: 200px; --pg-face: 140px; --pg-room: var(--available-height, 100dvh); }
 .pointing-gallery .pg-head { display: flex; align-items: baseline; gap: 10px; flex: none; padding: 10px 14px 8px; min-width: 0; }
@@ -148,6 +150,10 @@ ui-popover-content.pointing-gallery { display: flex; flex-direction: column; pad
   list-style: none; margin: 0; padding: 2px 12px 12px; min-height: 0; overflow: auto; overscroll-behavior: contain;
   display: grid; grid-template-columns: repeat(var(--pg-cols, 4), var(--pg-tile)); gap: 10px; align-content: start;
 }
+/* More tiles below the grid's edge: a rule marks the edge (the header says how many). */
+.pointing-gallery .pg-grid { border-bottom: 1px solid transparent; }
+.pointing-gallery .pg-grid[data-more] { border-bottom-color: var(--line-seam); }
+.pointing-gallery .pg-below[hidden] { display: none; }
 .pointing-gallery .pg-item { position: relative; min-width: 0; }
 .pointing-gallery .pg-tile {
   display: grid; grid-template-rows: var(--pg-face) auto auto; gap: 0; width: 100%; padding: 6px 6px 7px; margin: 0;
@@ -155,11 +161,16 @@ ui-popover-content.pointing-gallery { display: flex; flex-direction: column; pad
 }
 .pointing-gallery .pg-tile:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
 .pointing-gallery .pg-tile:focus-visible { outline: 2px solid var(--mark-blue); outline-offset: -2px; }
+/* While focus is in the grid, its tile always shows the ring, however the gallery was opened (a key after a click). */
+.pointing-gallery .pg-grid:focus-within .pg-tile:focus { outline: 2px solid var(--mark-blue); outline-offset: -2px; }
+/* The wells have one definite track, so a picture's max-height resolves against the well: every picture shows whole,
+   scaled down to fit (a tall page or a thin strip is letterboxed, never cut). A hairline round the picture itself shows
+   its bounds on a white well. */
 .pointing-gallery .pg-face {
-  position: relative; display: grid; place-items: center; overflow: hidden; min-height: 0;
+  position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: hidden; min-height: 0;
   border-radius: var(--shape-preview); background: var(--surface-paper);
 }
-.pointing-gallery .pg-face img { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: scale-down; display: block; }
+.pointing-gallery :is(.pg-face, .pg-frame) img { max-width: 100%; max-height: 100%; width: auto; height: auto; min-width: 0; min-height: 0; object-fit: scale-down; display: block; box-sizing: border-box; box-shadow: 0 0 0 1px var(--line-seam); }
 .pointing-gallery .pg-face .pointing-n { position: absolute; left: 5px; top: 5px; }
 .pointing-gallery .pg-name { margin-top: 6px; font: 500 12px/16px var(--type-sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pointing-gallery .pg-size { font: 11px/15px var(--type-mono); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -188,8 +199,7 @@ ui-popover-content.pointing-gallery { display: flex; flex-direction: column; pad
 .pointing-gallery .pg-one:focus, .pointing-gallery .pg-one:focus-visible { outline: none; box-shadow: none; }
 .pointing-gallery .pg-one.pg-one-alone { grid-template-columns: minmax(0, 1fr); }
 .pointing-gallery .pg-fig { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 6px; margin: 0; min-height: 0; min-width: 0; }
-.pointing-gallery .pg-frame { display: grid; place-items: center; overflow: hidden; min-height: 0; border-radius: var(--shape-preview); background: var(--surface-paper); }
-.pointing-gallery .pg-frame img { max-width: 100%; max-height: 100%; object-fit: scale-down; display: block; }
+.pointing-gallery .pg-frame { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: hidden; min-height: 0; border-radius: var(--shape-preview); background: var(--surface-paper); }
 .pointing-gallery .pg-fig figcaption { font: 500 12px/16px var(--type-sans); color: var(--ink); }
 .pointing-gallery .pg-fig figcaption span { font: 11px/16px var(--type-mono); color: var(--ink-2); margin-left: 6px; }
 /* The reference the gallery points at, on the board: a heavier outline, its number ringed (still; nothing moves). */

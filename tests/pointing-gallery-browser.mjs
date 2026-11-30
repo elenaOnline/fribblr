@@ -55,7 +55,7 @@ try{
 
   await check('the key is there before any reference: dimmed, 0, saying why; the composer keeps its size when one is made',async()=>{
     assert.equal(await key.getAttribute('aria-disabled'),'true');assert.equal((await key.textContent()).trim(),'0');
-    assert.match(await key.getAttribute('data-tip'),/No attachments yet/);
+    assert.match(await key.getAttribute('data-tip'),/No references yet/);
     await key.click({force:true});await page.waitForTimeout(200);assert.equal(await isOpen(),false,'nothing opens');assert.equal(await active(),'field');
     const before=await page.locator('.pointing-bar').boundingBox();
     await page.keyboard.type('this ');await marquee(boxes[0],[0.1,0.1,0.9,0.3]);
@@ -81,10 +81,17 @@ try{
 
   await check('pointing at the board while it is open keeps it open, and the new reference appears in it',async()=>{
     await key.click();await until(isOpen);
-    await page.keyboard.type('that ');await marquee(boxes[1],[0.1,0.1,0.9,0.3]);
+    // The panel hangs from a fixed top edge under the top bar (it never moves): the board is moved down a little, by
+    // the wheel, so a card shows between the panel and the composer; then back.
+    const g=await page.locator('.pointing-gallery').boundingBox();
+    await page.mouse.move(500,g.y+g.height+40);await page.mouse.wheel(0,-180);await page.waitForTimeout(300);
+    const moved=await cards(),y0=Math.max(0.05,(g.y+g.height+8-moved[1].y)/moved[1].h);
+    assert.ok(y0<0.7,`part of the card is in view below the panel (${y0})`);
+    await page.keyboard.type('that ');await marquee(moved[1],[0.1,y0,0.9,Math.min(0.95,y0+0.2)]);
     await until(async()=>await tiles.count()===2);
     assert.equal(await isOpen(),true);assert.equal((await key.textContent()).trim(),'2');
     await page.keyboard.press('Escape');await until(async()=>!(await isOpen()));
+    await page.mouse.move(500,300);await page.mouse.wheel(0,180);await page.waitForTimeout(300);boxes=await cards();
   });
 
   await check('⌥A opens it with focus in the grid; arrows move; a letter types into the message; ⌥A goes back in, and again closes it',async()=>{
@@ -142,6 +149,41 @@ try{
     await clear();
   });
 
+  await check('every picture shows whole: a tall part fits its tile and both enlarged frames, inside a hairline',async()=>{
+    await page.keyboard.type('tall ');await marquee(boxes[5],[0.05,0.01,0.25,0.99]);
+    await until(async()=>(await key.textContent()).trim()==='1');await settled();
+    await page.keyboard.press('Alt+KeyA');await until(isOpen);
+    await until(()=>page.locator('.pointing-gallery .pg-face img').evaluate(i=>i.complete&&i.naturalWidth>0));
+    const fit=sel=>page.locator(sel).evaluateAll(fs=>fs.map(f=>{const w=f.getBoundingClientRect(),i=f.querySelector('img').getBoundingClientRect();return {w:[w.left,w.top,w.right,w.bottom],i:[i.left,i.top,i.right,i.bottom],tall:i.height>i.width};}));
+    for(const f of await fit('.pointing-gallery .pg-face')){assert.ok(f.tall,'a tall picture');assert.ok(f.i[1]>=f.w[1]-0.5&&f.i[3]<=f.w[3]+0.5&&f.i[0]>=f.w[0]-0.5&&f.i[2]<=f.w[2]+0.5,`inside its well: ${JSON.stringify(f)}`);}
+    assert.notEqual(await page.locator('.pointing-gallery .pg-face img').evaluate(i=>getComputedStyle(i).boxShadow),'none','a hairline round the picture');
+    await page.keyboard.press('Enter');await until(()=>page.locator('.pointing-gallery .pg-frame img').count().then(n=>n===2));
+    await until(()=>page.locator('.pointing-gallery .pg-frame img').evaluateAll(is=>is.every(i=>i.complete&&i.naturalWidth>0)));
+    for(const f of await fit('.pointing-gallery .pg-frame'))assert.ok(f.i[1]>=f.w[1]-0.5&&f.i[3]<=f.w[3]+0.5,`inside its frame: ${JSON.stringify(f)}`);
+    await page.keyboard.press('Escape');await page.keyboard.press('Escape');await until(async()=>!(await isOpen()));
+    await clear();
+  });
+
+  await check('the panel keeps its place and width while open: one reference or two, the grid or one enlarged',async()=>{
+    await page.keyboard.type('one ');await marquee(boxes[6],[0.1,0.6,0.9,0.75]);await settled();
+    await key.click();await until(isOpen);await page.waitForTimeout(250);
+    const a=await page.locator('.pointing-gallery').boundingBox();
+    await page.keyboard.type('two ');await marquee(boxes[7],[0.1,0.6,0.9,0.75]);await until(async()=>await tiles.count()===2);await page.waitForTimeout(250);
+    const b=await page.locator('.pointing-gallery').boundingBox();
+    assert.deepEqual([b.x,b.y,b.width].map(Math.round),[a.x,a.y,a.width].map(Math.round),'same place and width');
+    await tiles.first().click();await until(()=>page.locator('.pointing-gallery .pg-one').count());await page.waitForTimeout(250);
+    const c=await page.locator('.pointing-gallery').boundingBox();
+    assert.equal(Math.round(c.y),Math.round(a.y),'the enlarged view has the same top edge');
+    await page.keyboard.press('Escape');await page.keyboard.press('Escape');await until(async()=>!(await isOpen()));
+    // Opened by pointer, then by key: the focused tile shows its ring.
+    await key.click();await until(isOpen);await tiles.first().click();await page.locator('.pointing-gallery .pg-show').click();await until(async()=>!(await isOpen()));
+    await page.keyboard.press('Alt+KeyA');await until(isOpen);
+    await until(async()=>(await active()).startsWith('tile:'));
+    assert.notEqual(await page.evaluate(()=>getComputedStyle(document.activeElement).outlineStyle),'none','a ring on the focused tile');
+    await page.keyboard.press('Escape');await until(async()=>!(await isOpen()));
+    await clear();
+  });
+
   await check('a picture being made says so, and one that could not be saved says why',async()=>{
     let release;const held=new Promise(r=>{release=r;});
     const slow=async route=>{if(route.request().method()==='POST')await held;return route.continue().catch(()=>{});};
@@ -151,16 +193,20 @@ try{
     await key.click();await until(isOpen);
     await until(()=>page.locator('.pg-item[data-state="making"]').count());
     assert.match(await page.locator('.pg-item[data-state="making"]').textContent(),/Being made/);
-    assert.match(await page.locator('.pointing-gallery .pg-meta').textContent(),/1 being made/);
+    assert.match(await page.locator('.pointing-gallery .pg-meta').first().textContent(),/1 being made/);
     release();
     await until(()=>page.locator('.pg-item[data-state="ready"]').count());
     await page.unroute('**/api/pointing/drafts',slow);
     const refuse=route=>(route.request().method()==='POST'?route.fulfill({status:500,contentType:'application/json',body:'{"error":"Request failed."}'}):route.continue()).catch(()=>{});
     await page.route('**/api/pointing/drafts',refuse);
+    await page.keyboard.press('Escape');await until(async()=>!(await isOpen()));
     await page.keyboard.type('broken ');await marquee(boxes[4],[0.1,0.1,0.9,0.3]);
+    await until(async()=>(await key.textContent()).trim()==='2');await key.click();await until(isOpen);
     await until(()=>page.locator('.pg-item[data-state="none"]').count());
+    assert.match(await page.locator('.pg-item[data-state="none"]').textContent(),/Sending will try again/,'what happens next, not the server\'s words');
+    assert.doesNotMatch(await page.locator('.pg-item[data-state="none"]').textContent(),/Request failed/);
     assert.match(await page.locator('.pg-item[data-state="none"]').textContent(),/The picture could not be saved/);
-    assert.match(await page.locator('.pointing-gallery .pg-meta').textContent(),/1 without a picture/);
+    assert.match(await page.locator('.pointing-gallery .pg-meta').first().textContent(),/1 without a picture/);
     await page.unroute('**/api/pointing/drafts',refuse);
     await clear();
   });
@@ -176,6 +222,7 @@ try{
     assert.ok(g.y>=0&&g.y+g.height<=610&&g.x>=0&&g.x+g.width<=1000,`in the window: ${JSON.stringify(g)}`);
     const grid=await page.locator('.pointing-gallery .pg-grid').evaluate(e=>({sh:e.scrollHeight,ch:e.clientHeight}));
     assert.ok(grid.sh>grid.ch,'the grid scrolls inside');
+    assert.match(await page.locator('.pointing-gallery .pg-below').textContent(),/^\d+ more below$/,'the header says more are below');
     const face=await page.locator('.pointing-gallery .pg-face').first().boundingBox();
     assert.ok(face.width>=160&&face.height>=120,`thumbnail ${face.width}x${face.height}`);
     await shoot('forty-1000');

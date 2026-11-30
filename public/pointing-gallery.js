@@ -1,4 +1,4 @@
-// The composer's attachments gallery (pointing mode, round 4): every reference of the draft as the agent will receive
+// The composer's references gallery (pointing mode, round 4): every reference of the draft as the agent will receive
 // it, before sending. A key at the side of the composer shows how many there are and opens a panel above it, an even
 // grid of the references' pictures, each numbered as its chip and its mark on the board, with its name beneath (the
 // arrangement of a folder opened from the macOS Dock; fribblr's own float, no translucency).
@@ -18,6 +18,9 @@ import {sharedPopover} from './popups.js';
 import {esc} from './comment-refs.js';
 
 const TILE = 200, GAP = 10, PAD = 12, MAX_WIDTH = 980;
+// The panel's top edge, fixed while it is open: as near the window's top as its tallest (CAP) allows, so the grid and
+// the enlarged view share it and the panel only ever grows down toward the composer, never moves.
+const CAP = 640, EDGE = 12, OFFSET = 8;
 const ICON = {
   // An even grid of four pictures.
   key: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.2"/><rect x="11" y="3" width="6" height="6" rx="1.2"/><rect x="3" y="11" width="6" height="6" rx="1.2"/><rect x="11" y="11" width="6" height="6" rx="1.2"/></svg>',
@@ -47,7 +50,7 @@ export class Gallery {
     mode.attachments.subscribe(list => this.update(list));
     // Typing in the composer puts the board's light back to plain (a reference shown from here stays lit until then).
     mode.field.addEventListener('input', () => { if (!this.isOpen) this.pick(null); });
-    this.onResize = () => { if (this.isOpen) this.layout(); };
+    this.onResize = () => { if (this.isOpen) { this.layout(); this.place(); } };
     this.sync();
   }
 
@@ -57,8 +60,8 @@ export class Gallery {
     this.count.textContent = String(n);
     const empty = n === 0;
     if (empty) this.button.setAttribute('aria-disabled', 'true'); else this.button.removeAttribute('aria-disabled');
-    this.button.setAttribute('aria-label', empty ? 'Attachments: none' : `Attachments: ${n}`);
-    this.button.dataset.tip = empty ? 'No attachments yet. Point at something to add one.' : `Attachments (${n}): check each one before sending`;
+    this.button.setAttribute('aria-label', empty ? 'References: none' : `References: ${n}`);
+    this.button.dataset.tip = empty ? 'No references yet. Point at something to add one.' : `References (${n}): check each one before sending`;
   }
   press(e) {
     if (!this.items.length) return;
@@ -67,7 +70,7 @@ export class Gallery {
   }
   // ⌥A, from the composer or the gallery.
   key() {
-    if (!this.isOpen) { if (this.items.length) this.open({keyboard: true}); else this.mode.notify?.('No attachments yet. Point at something to add one.'); return; }
+    if (!this.isOpen) { if (this.items.length) this.open({keyboard: true}); else this.mode.notify?.('No references yet. Point at something to add one.'); return; }
     if (this.ui.content.contains(document.activeElement)) this.close({focus: true});
     else this.focusCurrent();
   }
@@ -75,11 +78,11 @@ export class Gallery {
   // ---------- the panel ----------
   parts() {
     if (this.ui) return this.ui;
-    const ui = this.ui = sharedPopover({id: 'pointing-gallery', label: 'Attachments', className: 'pointing-gallery'});
+    const ui = this.ui = sharedPopover({id: 'pointing-gallery', label: 'References', className: 'pointing-gallery'});
     const {root, content} = ui;
     root.setAttribute('modal', 'false');
     content.id = 'pointing-gallery-content';
-    for (const [k, v] of [['side', 'top'], ['align', 'center'], ['side-offset', '8'], ['collision-padding', '12'], ['initial-focus', 'none'], ['final-focus', 'none']]) content.setAttribute(k, v);
+    for (const [k, v] of [['side', 'bottom'], ['align', 'center'], ['side-offset', '8'], ['collision-padding', '12'], ['initial-focus', 'none'], ['final-focus', 'none']]) content.setAttribute(k, v);
     content.tabTrigger = () => this.button;
     root.addEventListener('openchange', e => {
       if (e.detail.value) return;
@@ -120,13 +123,15 @@ export class Gallery {
     this.button.setAttribute('aria-expanded', 'true');
     this.render();
     addEventListener('resize', this.onResize);
-    const bar = this.mode.bar, status = this.mode.status;
-    // Above the composer, and above its status line when that shows.
-    const anchor = {getBoundingClientRect: () => {
-      const r = bar.getBoundingClientRect(), s = status && !status.hidden ? status.getBoundingClientRect() : null;
-      return s && s.height ? new DOMRect(r.left, Math.min(r.top, s.top), r.width, r.bottom - Math.min(r.top, s.top)) : r;
-    }};
-    const go = () => { if (this.isOpen) { root.api.open({anchor}); if (keyboard) requestAnimationFrame(() => this.focusCurrent()); } };
+    // Hung from a fixed top edge above the composer, centred on it; its height is what is left down to the composer
+    // (and its status line), so a composer that grows takes room from the panel's foot, not its place.
+    this.place();
+    if (!this.watch && typeof ResizeObserver === 'function') this.watch = new ResizeObserver(() => { if (this.isOpen) this.fitRoom(); });
+    this.watch?.observe(this.mode.bar);
+    const anchor = {getBoundingClientRect: () => { const r = this.mode.bar.getBoundingClientRect(); return new DOMRect(r.left, this.top - OFFSET, r.width, 0); }};
+    // Focus goes in once the panel is shown (it is positioned over a frame or two; a hidden tile takes no focus).
+    const focusIn = (k = 0) => { if (!this.isOpen) return; this.focusCurrent(); if (k < 20 && !this.ui.content.contains(document.activeElement)) requestAnimationFrame(() => focusIn(k + 1)); };
+    const go = () => { if (this.isOpen) { root.api.open({anchor}); if (keyboard) requestAnimationFrame(() => focusIn()); } };
     if (root.api) go(); else customElements.whenDefined('ui-popover').then(() => requestAnimationFrame(go));
   }
   close({focus = false} = {}) {
@@ -141,6 +146,7 @@ export class Gallery {
     this.isOpen = false; this.enlarged = null;
     this.button.setAttribute('aria-expanded', 'false');
     removeEventListener('resize', this.onResize);
+    this.watch?.disconnect();
     if (this.picked && !this.shown) this.pick(null);
     this.shown = false;
   }
@@ -165,14 +171,42 @@ export class Gallery {
   }
 
   // ---------- drawing ----------
+  // The top of the composer (and of its status line when that shows), in the window.
+  barTop() {
+    const r = this.mode.bar.getBoundingClientRect(), s = this.mode.status && !this.mode.status.hidden ? this.mode.status.getBoundingClientRect() : null;
+    return s && s.height ? Math.min(r.top, s.top) : r.top;
+  }
+  // The panel's top edge: set on opening and on a window resize only.
+  // Never over the top bar (the board's, or the opened item's): it stays a place to press to close the panel.
+  place() {
+    const head = document.getElementById(this.mode.bar.closest('dialog[open]') ? 'reader-header' : 'canvas-header')?.getBoundingClientRect();
+    const edge = head && head.height ? Math.max(EDGE, head.bottom + OFFSET) : EDGE;
+    this.top = Math.max(edge, this.barTop() - OFFSET - CAP); this.fitRoom();
+  }
+  fitRoom() {
+    if (!this.ui) return;
+    const room = Math.max(160, this.barTop() - OFFSET - this.top);
+    this.ui.content.style.setProperty('--pg-room', `${room}px`);
+    this.ui.content.style.maxHeight = `${room}px`;
+    this.more();
+  }
+  // Every reference's column is there from the first one, so the panel keeps its width while references come and go.
   layout() {
-    const {content} = this.ui, n = this.items.length;
+    const {content} = this.ui;
     const room = Math.min(MAX_WIDTH, innerWidth - 2 * 16);
-    const fit = Math.max(1, Math.floor((room - 2 * PAD + GAP) / (TILE + GAP)));
-    this.cols = this.enlarged ? fit : Math.min(fit, Math.max(1, n));
+    this.cols = Math.max(1, Math.floor((room - 2 * PAD + GAP) / (TILE + GAP)));
     const grid = this.cols * TILE + (this.cols - 1) * GAP + 2 * PAD;
-    content.style.width = `${Math.min(room, this.enlarged ? Math.max(grid, Math.min(room, 760)) : grid)}px`;
+    content.style.width = `${Math.min(room, Math.max(grid, this.enlarged ? Math.min(room, 760) : 0))}px`;
     content.style.setProperty('--pg-cols', this.cols);
+  }
+  // Tiles below the grid's edge: the header says how many, and a rule marks the edge.
+  more() {
+    const grid = this.ui?.content.querySelector('.pg-grid'), note = this.ui?.content.querySelector('.pg-below'); if (!grid || !note) return;
+    const edge = grid.getBoundingClientRect().bottom - 4;
+    const below = [...grid.querySelectorAll('.pg-item')].filter(t => t.getBoundingClientRect().bottom > edge).length;
+    note.textContent = below ? `${below} more below` : '';
+    note.hidden = !below;
+    grid.toggleAttribute('data-more', below > 0);
   }
   render() {
     const {content} = this.parts();
@@ -183,17 +217,21 @@ export class Gallery {
     const none = this.items.filter(i => i.pictures[0]?.state === 'none').length;
     const meta = [making && `${making} being made`, none && `${none} without a picture`].filter(Boolean).join(' · ');
     content.dataset.view = 'grid';
-    const head = `<header class="pg-head"><h2 class="pg-title">${plural(this.items.length, 'attachment')}</h2>${meta ? `<p class="pg-meta">${esc(meta)}</p>` : ''}</header>`;
+    const head = `<header class="pg-head"><h2 class="pg-title">${plural(this.items.length, 'reference')}</h2>${meta ? `<p class="pg-meta">${esc(meta)}</p>` : ''}<p class="pg-meta pg-below" hidden></p></header>`;
     // Tiles keep their element (and loaded picture) while what they show is the same.
     const old = new Map([...content.querySelectorAll('.pg-item')].map(el => [el.dataset.sig, el]));
-    content.innerHTML = `${head}<ul class="pg-grid" role="list" aria-label="Attachments">${this.items.map(i => old.has(sig(i)) ? `<li data-keep="${esc(sig(i))}"></li>` : this.tileHTML(i)).join('')}</ul>`;
+    content.innerHTML = `${head}<ul class="pg-grid" role="list" aria-label="References">${this.items.map(i => old.has(sig(i)) ? `<li data-keep="${esc(sig(i))}"></li>` : this.tileHTML(i)).join('')}</ul>`;
     for (const slot of content.querySelectorAll('li[data-keep]')) slot.replaceWith(old.get(slot.dataset.keep));
     this.syncTabStop();
     const grid = content.querySelector('.pg-grid'); grid.scrollTop = top;
+    grid.addEventListener('scroll', () => this.more(), {passive: true});
+    for (const img of grid.querySelectorAll('img')) if (!img.complete) img.addEventListener('load', () => this.more(), {once: true});
+    requestAnimationFrame(() => this.more());
   }
   tileHTML(i) {
     const crop = i.pictures.find(p => p.role === 'crop') || {state: 'none'}, m = this.mode.marks.get(i.markId);
-    const name = i.label || m?.label || 'Reference';
+    // The level first, then the item it was found in (a chip says only the level: "box", then "box · releases").
+    const label = i.label || m?.label || 'Reference', name = m?.where && !m.place && !m.targets?.[0]?.whole ? `${label} · ${m.where}` : label;
     let face, meta, said;
     if (crop.state === 'ready') { face = `<img src="${esc(crop.url)}" alt="" decoding="async" loading="lazy" draggable="false">`; meta = size(crop); said = `picture ${size(crop)}`; }
     else if (crop.state === 'making') { face = '<span class="pg-state">Being made</span>'; meta = 'Being made'; said = 'picture being made'; }
@@ -210,7 +248,7 @@ export class Gallery {
     const {content} = this.ui, k = this.items.findIndex(i => i.markId === this.enlarged), i = this.items[k];
     if (!i) { this.enlarged = null; return this.render(); }
     content.dataset.view = 'one';
-    const name = i.label || this.mode.marks.get(i.markId)?.label || 'Reference';
+    const m = this.mode.marks.get(i.markId), label = i.label || m?.label || 'Reference', name = m?.where && !m.place && !m.targets?.[0]?.whole ? `${label} · ${m.where}` : label;
     const crop = i.pictures.find(p => p.role === 'crop') || {state: 'none'}, ctx = i.pictures.find(p => p.role === 'context');
     const figure = (p, title) => {
       if (p?.state === 'ready') return `<figure class="pg-fig"><span class="pg-frame" data-height="sunken"><img src="${esc(p.url)}" alt="${esc(`${title} for ${i.n}`)}" draggable="false"></span><figcaption>${title} <span>${esc(size(p))}</span></figcaption></figure>`;
@@ -221,11 +259,11 @@ export class Gallery {
     content.innerHTML = `<header class="pg-head pg-head-one">
         <b class="pointing-n">${i.n}</b><h2 class="pg-title">${esc(name)}</h2><p class="pg-meta">${k + 1} of ${this.items.length}</p>
         <span class="pg-keys">
-          <button type="button" class="tk-btn tk-icon" data-step="-1" aria-label="Previous attachment" aria-keyshortcuts="ArrowLeft" data-tip="Previous"${k ? '' : ' aria-disabled="true"'}>${ICON.prev}</button>
-          <button type="button" class="tk-btn tk-icon" data-step="1" aria-label="Next attachment" aria-keyshortcuts="ArrowRight" data-tip="Next"${k < this.items.length - 1 ? '' : ' aria-disabled="true"'}>${ICON.next}</button>
+          <button type="button" class="tk-btn tk-icon" data-step="-1" aria-label="Previous reference" aria-keyshortcuts="ArrowLeft" data-tip="Previous"${k ? '' : ' aria-disabled="true"'}>${ICON.prev}</button>
+          <button type="button" class="tk-btn tk-icon" data-step="1" aria-label="Next reference" aria-keyshortcuts="ArrowRight" data-tip="Next"${k < this.items.length - 1 ? '' : ' aria-disabled="true"'}>${ICON.next}</button>
           ${here}
           <button type="button" class="tk-btn pg-remove-one" data-remove="${esc(i.markId)}" aria-keyshortcuts="Backspace Delete">Remove</button>
-          <button type="button" class="tk-btn tk-icon pg-back" data-back aria-label="All attachments" aria-keyshortcuts="Escape" data-tip="All attachments">${ICON.back}</button>
+          <button type="button" class="tk-btn tk-icon pg-back" data-back aria-label="All references" aria-keyshortcuts="Escape" data-tip="All references">${ICON.back}</button>
         </span>
       </header>
       <div class="pg-one${ctx ? '' : ' pg-one-alone'}" tabindex="-1" aria-label="${esc(`${i.n}: ${name}`)}">${figure(crop, 'Picture')}${ctx ? figure(ctx, 'Where it sits') : ''}</div>`;
