@@ -110,7 +110,8 @@ export class Gallery {
     content.addEventListener('pointerleave', () => { if (this.isOpen && !this.enlarged) this.pick(this.focusedId()); });
     content.addEventListener('focusin', e => {
       const id = e.target.closest?.('.pg-tile')?.dataset.markId;
-      if (id) { this.current = id; this.syncTabStop(); this.pick(id); }
+      // The focused tile's reference is the one the step keys act on (⌥↑ ⌥↓ here too, and the keys beside its number).
+      if (id) { this.current = id; this.syncTabStop(); this.pick(id); this.mode.stepTarget = id; this.mode.schedule?.(); }
     });
     return ui;
   }
@@ -282,7 +283,7 @@ export class Gallery {
     if (t) { t.focus({preventScroll: true}); t.scrollIntoView({block: 'nearest'}); }
   }
   enlarge(id) {
-    this.enlarged = id; this.current = id; this.pick(id);
+    this.enlarged = id; this.current = id; this.pick(id); this.mode.stepTarget = id; this.mode.schedule?.();
     this.render();
     this.ui.content.querySelector('.pg-one')?.focus({preventScroll: true});
   }

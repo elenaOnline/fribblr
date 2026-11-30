@@ -66,7 +66,7 @@ try {
     const m = await until(lastMark);
     assert.equal(m.snap?.source, 'pixels', JSON.stringify(m.snap));
     assert.ok(iou(await takenBox(), B(truth.btn)) > 0.75, `the button: ${JSON.stringify(await takenBox())}`);
-    assert.match((await chips()).at(-1), /^box · Sample screen/);
+    assert.match((await chips()).at(-1), /^box$/, 'the level first, the picture in the hint');
     assert.deepEqual(m.shape.kind, 'rect', 'the drawn shape is kept as drawn');
   });
   await check('⌥↑ takes the card round it, then the whole picture; ⌥↓ steps back, then to the shape as drawn', async () => {
@@ -110,8 +110,47 @@ try {
     await page.mouse.up();
     const m = await until(lastMark);
     assert.equal(m.snap?.source, 'pixels');
-    assert.match((await chips()).at(-1), /^\d+ words on 2 lines · Sample/);
+    assert.match((await chips()).at(-1), /^\d+ words on 2 lines$/);
     assert.equal(m.snap.shape.rings?.length, 2, 'outlined line by line');
+    // Its picture keeps only the two outlined strips: the rectangle round them is transparent where the words before
+    // the sentence are (top left) and after it (bottom right), never the neighbours cut mid-word.
+    const alpha = await until(() => mode(async m => {
+      await m.attachments.settled(); const it = m.attachments.list().find(i => i.markId === [...m.marks.values()].at(-1).id), crop = it?.pictures.find(p => p.role === 'crop');
+      if (crop?.state !== 'ready') return null;
+      const bmp = await createImageBitmap(await (await fetch(crop.url)).blob()), c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d'); g.drawImage(bmp, 0, 0);
+      const a = (x, y) => g.getImageData(Math.round(x), Math.round(y), 1, 1).data[3];
+      return {topLeft: a(2, 2), bottomRight: a(bmp.width - 3, bmp.height - 3), inside: a(bmp.width - 3, 2)};
+    }), 15000);
+    assert.deepEqual(alpha, {topLeft: 0, bottomRight: 0, inside: 255}, JSON.stringify(alpha));
+  });
+  await check('a gesture that starts on the step keys is a gesture, never swallowed by them', async () => {
+    await page.keyboard.press('Alt+KeyM'); await page.keyboard.type(' then ');
+    const n0 = await mode(m => m.marks.size), step = await page.locator('.pointing-step').boundingBox();
+    assert.ok(step, 'the step keys show');
+    const [bx, by] = at(truth.card[0] + truth.card[2] * 0.5, truth.card[1] + truth.card[3] * 0.9);
+    await page.mouse.move(step.x + step.width / 2, step.y + step.height / 2); await page.mouse.down();
+    for (let i = 1; i <= 10; i++) await page.mouse.move(step.x + step.width / 2 + (bx - step.x - step.width / 2) * i / 10, step.y + step.height / 2 + (by - step.y - step.height / 2) * i / 10);
+    await page.mouse.up();
+    assert.equal(await until(() => mode(m => m.marks.size)) && await until(async () => (await mode(m => m.marks.size)) === n0 + 1), true, 'one more reference');
+  });
+  await check('the step keys act on the chip chosen: clicking an older chip, then ⌥↑, changes that one and not the newest', async () => {
+    const before = await mode(m => [...m.marks.values()].map(x => [x.n, x.label]));
+    const first = page.locator('.pointing-field .pointing-chip').first(); await first.click();
+    await page.keyboard.press('Alt+ArrowUp');
+    const after = await mode(m => [...m.marks.values()].map(x => [x.n, x.label]));
+    assert.notDeepEqual(after[0], before[0], `the first changed: ${JSON.stringify(after)}`);
+    assert.deepEqual(after.at(-1), before.at(-1), 'the newest did not');
+    const nb = await page.locator(`.pointing-badge[data-n="${after[0][0]}"]`).boundingBox(), step = await page.locator('.pointing-step').boundingBox();
+    assert.ok(nb && step && Math.abs(step.y + step.height / 2 - (nb.y + nb.height / 2)) < 12, 'the step keys sit beside its number');
+    await page.keyboard.press('Alt+ArrowDown');
+    await page.locator('.pointing-field').press('End'); await page.keyboard.type(' ');
+  });
+  await check('before release a tag names what the chip will say', async () => {
+    await page.keyboard.press('Alt+KeyM');
+    const up = await marquee(B(truth.btn)); await page.waitForTimeout(150);
+    const tag = await mode(m => m.gesture && (m.preview(m.gesture).tag ?? m.tagText(m.preview(m.gesture))));
+    await up();
+    assert.equal(tag, (await chips()).at(-1));
   });
   await check('⌘ held takes exactly what was drawn', async () => {
     await page.keyboard.press('Alt+KeyM'); await page.keyboard.type(' and ');

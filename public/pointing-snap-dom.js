@@ -122,7 +122,8 @@ export function createDomSnap() {
       const f = resolveFrame(el); if (!f || !geometry) return null;
       try { return treeNear(f, boundsOfGeometry(geometry)); } catch { return null; }
     },
-    describe(el) { const f = el?.ownerDocument; const win = f?.defaultView; return win ? describeElement(labelControl(el) || el, f, win) : null; },
+    // `own`: the element itself (a snapped outline round a <label> is the label); else a label stands for its field.
+    describe(el, {own = false} = {}) { const f = el?.ownerDocument; const win = f?.defaultView; return win ? describeElement((!own && labelControl(el)) || el, f, win) : null; },
     propose({kind, geometry, el} = {}) {
       const f = resolveFrame(el); if (!f || !geometry) return null;
       kind = kind || geometry.kind;
@@ -136,6 +137,40 @@ export function createDomSnap() {
 }
 
 export const domSnap = createDomSnap();
+
+// A note's words on its card (a card that shows its text inline, not in a page of its own): one block, its lines, words
+// and sentences, as the DOM source gives for a page, in client px (`noteMapping`). Only words in view on the card count
+// (a long note is cut at the card's foot).
+export function notePreview(el) { return el && !el.querySelector?.('iframe') ? el.querySelector?.('.workspace-document-preview') || null : null; }
+export function noteMapping(el) {
+  if (!notePreview(el)) return null;
+  return {toPage: (x, y) => ({x, y}), toClient: (x, y) => ({x, y}), scale: () => 1};
+}
+export const noteSnap = {
+  propose() { return null; },
+  tree({el} = {}) {
+    const block = notePreview(el); if (!block) return null;
+    const doc = block.ownerDocument, win = doc.defaultView, r = block.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0)) return null;
+    const sx = win.scrollX || 0, sy = win.scrollY || 0;
+    const nodes = [], all = [];
+    textNodes(block, 'note', all, doc, win, {});
+    // in view only: drop words below the card's visible text, then lines and sentences left without words
+    const clipR = {x0: r.left + sx, y0: r.top + sy, x1: r.right + sx, y1: r.bottom + sy};
+    const seen = n => n.y >= clipR.y0 - 1 && n.y + n.h <= clipR.y1 + 1;
+    const words = all.filter(n => n.level === 'word' && seen(n));
+    if (!words.length) return null;
+    const live = new Set(words.map(w => w.parent));
+    const lines = all.filter(n => n.level === 'line' && live.has(n.id));
+    const keep = new Set(words.map(w => w.id));
+    const sents = all.filter(n => n.level === 'sentence' && n.words?.every(id => keep.has(id)));
+    const ink = [...words]; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const w of ink) { x0 = Math.min(x0, w.x); y0 = Math.min(y0, w.y); x1 = Math.max(x1, w.x + w.w); y1 = Math.max(y1, w.y + w.h); }
+    nodes.push({id: 'note', level: 'block', x: x0 - sx, y: y0 - sy, w: x1 - x0, h: y1 - y0, parent: null, el: block, lines: lines.length || 1});
+    for (const n of [...lines, ...words, ...sents]) nodes.push({...n, x: n.x - sx, y: n.y - sy, ...(n.rects ? {rects: n.rects.map(q => ({...q, x: q.x - sx, y: q.y - sy}))} : {})});
+    return {nodes};
+  },
+};
 
 // ---------------------------------------------------------------- the tree (round 4)
 
@@ -841,7 +876,8 @@ const NOUNS = {link: 'link', button: 'button', checkbox: 'checkbox', radio: 'rad
 // How a chip names an element: its noun and its words. A box or a group with a heading of its own is named by it
 // (`box "Two"`, not all of its words); an unnamed group of things side by side is that many columns, by their headings.
 export function labelOf(info, kind, el = null) {
-  const noun = NOUNS[info.role] || ({media: info.tag === 'video' ? 'video' : info.tag === 'canvas' ? 'canvas' : 'image', heading: 'heading', text: 'text', boxed: 'box', labelled: 'section', group: info.tag === 'form' ? 'form' : 'group', control: 'control'})[kind] || info.tag;
+  // A <label> is named as a label, never as the field it is for (the two are different references).
+  const noun = info.tag === 'label' ? 'label' : NOUNS[info.role] || ({media: info.tag === 'video' ? 'video' : info.tag === 'canvas' ? 'canvas' : 'image', heading: 'heading', text: 'text', boxed: 'box', labelled: 'section', group: info.tag === 'form' ? 'form' : 'group', control: 'control'})[kind] || info.tag;
   const title = !info.name && el && (kind === 'boxed' || kind === 'group' || kind === 'labelled') ? headingOf(el) : '';
   if (!info.name && !title && el && kind === 'group') { const cols = columnsOf(el); if (cols) return cols; }
   const words = info.name || title || (kind === 'text' || kind === 'boxed' ? info.text : '') || '';

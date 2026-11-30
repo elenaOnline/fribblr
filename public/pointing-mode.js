@@ -46,7 +46,7 @@ import {Gallery, GALLERY_KEY_ICON} from './pointing-gallery.js';
 import {resourceURL} from './workspace.js';
 import {syncPointingChips} from './pointing-thread.js';
 import {ReaderPlace, placeKey, textRangeIn, toTop} from './pointing-reader.js';
-import {domSnap, pageMapping, resolveFrame, labelOf as elementLabel, nameKind} from './pointing-snap-dom.js';
+import {domSnap, noteSnap, noteMapping, notePreview, pageMapping, resolveFrame, labelOf as elementLabel, nameKind} from './pointing-snap-dom.js';
 import {linkTree, pick, pickPoint, pickUnderline, ladder, describeTake, outlineOf} from './pointing-snap-tree.js';
 import {pixelSnap} from './pointing-snap-pixels.js';
 
@@ -204,6 +204,9 @@ class PointingMode {
     bar.querySelector('.pointing-send').addEventListener('click', () => this.send());
     bar.querySelector('.pointing-leave').addEventListener('click', () => this.leave());
     this.field.addEventListener('input', e => this.typed(e));
+    // A chip clicked is the reference the step keys (⌥↑ ⌥↓, and the two keys beside its number) act on.
+    this.field.addEventListener('click', e => { const c = e.target.closest?.('.pointing-chip[data-mark]'); if (c && this.marks.has(c.dataset.mark)) { this.stepTarget = c.dataset.mark; this.schedule(); } });
+    document.addEventListener('selectionchange', () => { if (this.active && document.activeElement === this.field) this.schedule(); });
     this.field.addEventListener('paste', e => { // plain text only, so a pasted chip can never be a mark without data
       e.preventDefault(); document.execCommand('insertText', false, e.clipboardData?.getData('text/plain') || '');
     });
@@ -253,18 +256,21 @@ class PointingMode {
     const el = this.stepper = document.createElement('div');
     el.className = 'pointing-step'; el.hidden = true; el.setAttribute('role', 'group');
     el.innerHTML = `<button type="button" class="tk-btn tk-icon" data-step="1" aria-label="Larger part" aria-keyshortcuts="Alt+ArrowUp" data-tip="Larger part (⌥↑)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 12 4-4 4 4"/></svg></button><button type="button" class="tk-btn tk-icon" data-step="-1" aria-label="Smaller part" aria-keyshortcuts="Alt+ArrowDown" data-tip="Smaller part (⌥↓)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button>`;
-    // A press keeps the caret in the composer (as the bar's keys do).
-    el.addEventListener('pointerdown', e => e.preventDefault());
-    el.addEventListener('click', e => { const b = e.target.closest('[data-step]'); if (b && this.stepFor) this.stepMark(Number(b.dataset.step), this.marks.get(this.stepFor)); });
+    // A press keeps the caret in the composer (as the bar's keys do). The keys sit on the board, where the next gesture
+    // often starts: a press there that moves is that gesture (handed to the sheet, from where it was pressed), never
+    // swallowed; only a press that stays put is a press on the key.
+    // (The move is watched in the guard, which sees it before any handler of the board's.)
+    el.addEventListener('pointerdown', e => { e.preventDefault(); this.stepPress = e.button === 0 ? e : null; this.stepperDragged = false; });
+    el.addEventListener('click', e => { if (this.stepperDragged) { this.stepperDragged = false; return; } const b = e.target.closest('[data-step]'); if (b && this.stepFor) this.stepMark(Number(b.dataset.step), this.marks.get(this.stepFor)); });
     document.body.append(el);
     tips(el);
   }
-  // Where the keys go: beside the number of the newest reference made here that has other levels; hidden while a
+  // Where the keys go: beside the number of the reference they act on (markAtCaret), when it has other levels; hidden while a
   // gesture is under way, and when its number is not on screen.
   placeStepper() {
     const el = this.stepper; if (!el) return;
-    let m = null;
-    if (this.active && !this.gesture && !this.sent) for (const c of this.chips()) { const x = this.marks.get(c.dataset.mark); if (x && this.ladders.has(x.id) && placeKey(x.place) === this.here() && (!m || x.n > m.n)) m = x; }
+    const t = this.active && !this.gesture && !this.sent ? this.markAtCaret() : null;
+    const m = t && this.ladders.has(t.id) && placeKey(t.place) === this.here() ? t : null;
     const layer = this.reader ? this.reader.layer : this.layer, badge = m && layer?.querySelector(`.pointing-badge[data-n="${m.n}"]`);
     const r = badge?.getBoundingClientRect(), view = this.sheetRect;
     const show = !!r && r.width > 0 && view && r.right > view.left && r.left < view.right && r.bottom > view.top && r.top < view.bottom;
@@ -321,9 +327,10 @@ class PointingMode {
     for (const el of this.world.querySelectorAll('.workspace-decoration[data-decoration]')) {
       const d = (snap.decorations || []).find(x => x.id === el.dataset.decoration); if (!d) continue;
       const line = d.type === 'line';
-      // A text box is wider than its words (a heading's box spans the board): what counts is the text as drawn.
+      // A text box is wider than its words (a heading's box spans the board): what counts is the text as drawn. A text
+      // element drawn as a box (a fill or a border: a block in a stack) is that box, as its selection frame shows.
       const own = box(el); if (!own) continue;
-      const b = (d.type === 'text' && this.inkBox(el, v)) || own;
+      const b = (d.type === 'text' && !(d.textFill || d.textBorder) && this.inkBox(el, v)) || own;
       out.push({...b, own, key: `decoration:${d.id}`, kind: 'decoration', id: d.id, decoration: d, el, line,
         ...(line ? {points: this.linePoints(el, v)} : {}), frame: d.type === 'region' && !d.sticker && (!!d.container || !d.shape)});
     }
@@ -552,6 +559,12 @@ class PointingMode {
     if (!this.active) return false;
     if (this.board.snapshot.id !== this.boardId || this.board.mode !== 'canvas') { this.leave(); return false; }
     if (e.type === 'keydown') return this.key(e);
+    // A press on the step keys that moves is a gesture from where it was pressed (buildStepper).
+    const sp = this.stepPress;
+    if (sp && e.pointerId === sp.pointerId) {
+      if (e.type === 'pointermove' && Math.hypot(e.clientX - sp.clientX, e.clientY - sp.clientY) > 4) { this.stepPress = null; this.stepperDragged = true; this.down(sp); this.move(e); return true; }
+      if (e.type === 'pointerup' || e.type === 'pointercancel') this.stepPress = null;
+    }
     const onSheet = e.target === this.sheet;
     if (!onSheet) return this.chrome(e);
     if (e.type === 'pointerdown') this.down(e);
@@ -583,7 +596,7 @@ class PointingMode {
     if (e.key === RAW_KEY) { this.setRaw(true); return false; }
     // A reference one level larger or smaller: ↑ ↓ while the button is held (nothing is typed then), ⌥↑ ⌥↓ after (the
     // reference at the caret: the chip just before it, else the first after it).
-    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.ctrlKey && !e.metaKey && !e.shiftKey && ((this.gesture && !this.gesture.pan) || (e.altKey && !inPopup(e) && !this.picker?.open))) {
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.ctrlKey && !e.metaKey && !e.shiftKey && ((this.gesture && !this.gesture.pan) || (e.altKey && (!inPopup(e) || this.gallery?.ui?.content.contains(e.target)) && !this.picker?.open))) {
       e.preventDefault();
       const dir = e.key === 'ArrowUp' ? 1 : -1;
       if (this.gesture) { this.gesture.shift = (this.gesture.shift || 0) + dir; this.gesture.version++; this.schedule(); }
@@ -845,6 +858,8 @@ class PointingMode {
   resolve(tool, hits, gestureArea, raw, field = null, geom = this.gestureGeometry(tool, field)) {
     this.lastPick = null;
     const best = raw ? null : this.proposal(tool, hits, gestureArea, field, geom);
+    // A thing on the board itself (no tree inside it): its ladder is the board's own nesting (a block, its stack, …).
+    if (!raw && !this.lastPick && !this.reader && geom) this.lastPick = this.boardPick(hits, best, geom);
     // What a later step out or in needs: the tree and gesture it was picked from (pointing-snap-tree.js ladder).
     const rungs = !raw && this.lastPick ? {...this.lastPick, hits, geom, field, reader: !!this.reader} : null;
     return {...this.settle(best, hits, geom, field), rungs};
@@ -854,7 +869,7 @@ class PointingMode {
     const snap = best ? {source: best.source, label: clip(best.label, 120), shape: best.shape.kind === 'rect' ? {kind: 'rect', x: ROUND(best.shape.x), y: ROUND(best.shape.y), w: ROUND(best.shape.w), h: ROUND(best.shape.h)}
       : {kind: 'path', points: best.shape.points.slice(0, 400).map(([x, y]) => [ROUND(x), ROUND(y)]), ...(best.shape.rings ? {rings: best.shape.rings.map(r => r.map(([x, y]) => [ROUND(x), ROUND(y)]))} : {})}} : null;
     const chip = best?.chip || null, what = best?.what || null;
-    if (this.reader) return {...this.resolveInside(hits, best, snap, geom, field), chip, what};
+    if (this.reader) { const got = this.resolveInside(hits, best, snap, geom, field); return {...got, chip: withQuote(chip, got.hits.targets[0]?.text?.quote), what}; }
     if (!best) {
       // A part of one document card, unsnapped: the words the user's gesture holds.
       const t = hits.targets.length === 1 && !hits.more && !hits.targets[0].whole ? hits.targets[0] : null, doc = t && geom && geom.kind !== 'point' && this.cardDocument(t.candidate);
@@ -868,7 +883,7 @@ class PointingMode {
     const x = f((b.x - c.x) / c.w), y = f((b.y - c.y) / c.h);
     const region = {x, y, w: Math.min(1 - x, f(b.w / c.w)), h: Math.min(1 - y, f(b.h / c.h))};
     const doc = geom && this.cardDocument(c), text = doc && this.textFor(doc, geom, snap, best, field, b);
-    return {hits: {targets: [{candidate: c, whole: false, region, ...(best.element ? {element: best.element} : {}), ...(best.elements ? {elements: best.elements} : {}), ...(text ? {text} : {})}], more: 0}, snap, chip, what};
+    return {hits: {targets: [{candidate: c, whole: false, region, ...(best.element ? {element: best.element} : {}), ...(best.elements ? {elements: best.elements} : {}), ...(text ? {text} : {})}], more: 0}, snap, chip: withQuote(chip, text?.quote), what};
   }
   // Inside the opened item every reference is the item itself, and where in it: the snapped element (or the part the user's
   // gesture covers), in the content's own units, with the element the DOM source named and, in a document or a note,
@@ -903,7 +918,11 @@ class PointingMode {
   }
   // A document card on the board (a Markdown page in its frame): its column, and its page px -> board units.
   cardDocument(c) {
-    if (c?.kind !== 'placement' || !c.el || !['markdown', 'text'].includes(kindOf(c.item))) return null;
+    if (c?.kind !== 'placement' || !c.el) return null;
+    // A note's words shown on the card itself: client px are the page's.
+    const note = notePreview(c.el);
+    if (note) { const v = this.boardView(); return {article: note, toUnits: (x, y) => { const p = this.toBoard(x, y, v); return [p.x, p.y]; }}; }
+    if (!['markdown', 'text'].includes(kindOf(c.item))) return null;
     const f = resolveFrame(c.el), article = f?.doc.querySelector('.markdown, .item-text'); if (!article) return null;
     const t = toTop(f.win), v = this.boardView(); if (!t) return null;
     return {article, toUnits: (x, y) => { const p = this.toBoard(t.x + t.k * x, t.y + t.k * y, v); return [p.x, p.y]; }};
@@ -932,7 +951,7 @@ class PointingMode {
       if (geom.kind === 'point' && entry.source === domSnap) continue;
       let t = null; try { t = entry.source.tree(req); } catch {}
       if (!t?.nodes?.length) continue;
-      const source = entry.source === domSnap ? 'dom' : 'pixels';
+      const source = entry.source === pixelSnap ? 'pixels' : 'dom';
       // A picture's tree in board units depends only on where the card is: kept until the card moves.
       const key = source === 'pixels' ? `${c.key || c.id}|${c.x}|${c.y}|${c.w}|${c.h}|${this.reader ? this.here() : ''}` : null;
       if (key && this.treeCache?.key === key && this.treeCache.nodes === t.nodes) return this.treeCache.value;
@@ -982,22 +1001,45 @@ class PointingMode {
     const shape = outlineOf(a, tree);
     const what = describeTake(a), title = clip(c.item?.title || this.reader?.name() || 'Untitled', 40);
     const out = {source, shape, what, score: Math.round((a.fit || 1) * 100) / 100, candidate: c};
-    if (source === 'pixels') { out.label = `${what} in the picture "${title}"`; out.chip = this.reader ? what : `${what} · ${title}`; return out; }
+    // A part of a picture: its chip says the level only (the picture is the mark's `where`: in the hint, the gallery and
+    // the message text).
+    if (source === 'pixels') { out.label = `${what} in the picture "${title}"`; out.chip = what; return out; }
     // a page: the element it names, or the block of text the words are in
     const els = a.members.map(n => n.el).filter(Boolean);
     const text = ['word', 'line', 'sentence', 'range'].includes(a.level);
     const holder = text ? (a.members[0].up?.el || a.members[0].up?.up?.el) : null;
     if (!text && els.length === 1) {
-      const info = domSnap.describe(els[0]); if (info) { out.element = info; out.label = elementLabel(info, nameKind(els[0]) || 'group', els[0]); }
+      const info = domSnap.describe(els[0], {own: true}); if (info) { out.element = info; out.label = elementLabel(info, nameKind(els[0]) || 'group', els[0]); }
     } else if (!text && els.length > 1) {
-      out.elements = els.slice(0, 12).map(e => domSnap.describe(e)).filter(Boolean);
+      out.elements = els.slice(0, 12).map(e => domSnap.describe(e, {own: true})).filter(Boolean);
       const up = a.parent?.el; const where = up ? domSnap.describe(up) : null;
-      out.element = where || out.elements[0]; out.label = `${els.length} elements`;
+      out.element = where || out.elements[0]; out.label = what;
     } else if (holder) out.element = domSnap.describe(holder);
     out.label ||= what; out.chip = out.label;
     return out;
   }
 
+  // The board's own nesting as a tree for one thing taken on it: every element and card by its own box, each under the
+  // smallest frame (a container, a region) that lists it or holds it. The pick is the thing taken (or, for a part of one
+  // thing taken as drawn, that thing as the next level up). Null when nothing on the board is one thing.
+  boardPick(hits, best, geom) {
+    const one = best?.targets?.length === 1 ? best.targets[0] : !best && hits.targets.length === 1 && !hits.more ? hits.targets[0] : null;
+    if (!one?.candidate?.key) return null;
+    const v = this.boardView(), list = this.gesture?.list || this.boardCandidates(v), nodes = [], byKey = new Map();
+    for (const c of list) { const b = c.own || c, n = {id: c.key, level: c.frame ? 'box' : 'element', x: b.x, y: b.y, w: b.w, h: b.h, parent: null, c}; nodes.push(n); byKey.set(c.key, n); }
+    const holds = (o, n) => n.x >= o.x - 1 && n.y >= o.y - 1 && n.x + n.w <= o.x + o.w + 1 && n.y + n.h <= o.y + o.h + 1;
+    for (const n of nodes) {
+      let up = nodes.find(m => m.c.decoration?.container?.children?.includes(n.c.id)) || null;
+      if (!up) for (const m of nodes) if (m !== n && m.c.frame && holds(m, n) && m.w * m.h > n.w * n.h && (!up || m.w * m.h < up.w * up.h)) up = m;
+      n.parent = up ? up.id : null;
+    }
+    const tree = linkTree(nodes), node = byKey.get(one.candidate.key); if (!node) return null;
+    const a = {kind: 'node', node, members: [node], box: node, fit: 1, level: node.level};
+    const make = x => x && !x.raw ? {source: 'object', shape: {kind: 'rect', x: x.node.x, y: x.node.y, w: x.node.w, h: x.node.h}, label: this.snapName(x.node.c), what: this.snapName(x.node.c), score: 1, targets: [{candidate: x.node.c, whole: true}]} : null;
+    // A part taken as drawn: one step up is the whole thing.
+    const taken = best ? a : one.whole ? a : {raw: true, best: a};
+    return {a: taken, tree, g: geom.kind === 'point' ? {kind: 'point'} : geom, opts: {zoom: v.zoom, loop: geom.kind !== 'rect'}, root: null, make};
+  }
   // How a snap names one thing: its kind, then its title.
   snapName(c) {
     const t = this.target({candidate: c, whole: true});
@@ -1041,10 +1083,16 @@ class PointingMode {
     if (!quiet) this.announce(`${mark.n}: ${got.what || (got.snap ? mark.label : 'as drawn')}`);
     return true;
   }
-  // The reference the step keys act on: the chip just before the caret, else the first after it, else the newest.
+  // The reference the step keys act on: the one chosen (its chip clicked, or its tile in the gallery focused), else the
+  // chip selected or just before the caret, else the first after it, else the newest.
   markAtCaret() {
     const chips = this.chips(); if (!chips.length) return null;
+    if (this.stepTarget && chips.some(c => c.dataset.mark === this.stepTarget)) return this.marks.get(this.stepTarget);
     const s = getSelection();
+    if (s.rangeCount && !s.isCollapsed && this.field.contains(s.anchorNode)) {
+      const inSel = chips.find(c => s.containsNode(c, false));
+      if (inSel) return this.marks.get(inSel.dataset.mark);
+    }
     if (s.rangeCount && this.field.contains(s.anchorNode)) {
       const pre = document.createRange(); pre.selectNodeContents(this.field); pre.setEnd(s.anchorNode, s.anchorOffset);
       const id = [...pre.cloneContents().querySelectorAll('.pointing-chip[data-mark]')].at(-1)?.dataset.mark;
@@ -1081,6 +1129,8 @@ class PointingMode {
   // image items' pictures, in a worker).
   wireSources() {
     this.addSnapSource(domSnap, {map: pageMapping, hover: true, prepare: c => domSnap.prepare(c.el)});
+    // A note shown on its card (its words inline, no page of its own): its lines, words and sentences.
+    this.addSnapSource(noteSnap, {map: noteMapping, accepts: c => !c.reader && !!notePreview(c.el)});
     const picture = c => kindOf(c.item) === 'image' && (!c.reader || this.reader?.current().kind === 'image');
     pixelSnap.onReady = () => this.refreshSnap();
     this.addSnapSource(pixelSnap, {accepts: picture, prepare: c => pixelSnap.prepare(c.item, c.el), late: true});
@@ -1278,6 +1328,7 @@ class PointingMode {
     if (rungs && this.shiftNext) { const k = this.shiftNext; this.shiftNext = 0; this.stepMark(k, mark, {quiet: true, render: false}); }
     this.shiftNext = 0;
     this.hoverList = null;
+    this.stepTarget = null;
     this.insertChip(mark);
     this.notice = null; this.syncStatus();
     this.renderMarks();
@@ -1332,6 +1383,14 @@ class PointingMode {
     c.collapse(true);
     const s2 = getSelection(); s2.removeAllRanges(); s2.addRange(c); this.caret = c.cloneRange();
     if (resume && this.field.contains(resume.startContainer) && resume.compareBoundaryPoints(Range.START_TO_START, c) > 0) { s2.removeAllRanges(); s2.addRange(resume); this.caret = resume.cloneRange(); }
+    this.showInField(placed);
+  }
+  // The field scrolls inside itself (it has a low cap): the chip just made, and the caret's line, are always in view.
+  showInField(el) {
+    const f = this.field; if (!el || !f.contains(el) || f.scrollHeight <= f.clientHeight) return;
+    const fr = f.getBoundingClientRect(), r = el.getBoundingClientRect(), pad = 6;
+    if (r.bottom > fr.bottom - pad) f.scrollTop += r.bottom - fr.bottom + pad;
+    else if (r.top < fr.top + pad) f.scrollTop -= fr.top + pad - r.top;
   }
   // A chip the @ picker inserted becomes a mark made by the keyboard.
   adoptPicked() {
@@ -1422,6 +1481,7 @@ class PointingMode {
     if (this.field.dataset.placeholder !== PLACEHOLDER) this.field.dataset.placeholder = PLACEHOLDER;
     if (!this.inserting && TYPING.test(e.inputType || 'insert')) {
       this.wandLast = null; // typing after a wand drag: the next press is a new reference
+      this.stepTarget = null; // and the step keys go back to the reference at the caret
       const t = this.stamp(e.timeStamp), s = getSelection();
       let key = '';
       if (s.rangeCount && this.field.contains(s.anchorNode)) {
@@ -1721,7 +1781,7 @@ class PointingMode {
       else for (const h of got?.hits.targets || []) if (!h.candidate.reader) outline(h.candidate, v ||= this.view(), !h.whole);
       // What it will take, named under the outline (at this size a word and a sentence differ by a few pixels): inside
       // a card with a tree of things, the level it takes, or "as drawn".
-      if (got?.rungs) this.drawTag(got.snap ? got.what || got.chip || '' : 'as drawn', got.snap?.shape, v ||= this.view(), red);
+      if (got) this.drawTag(got.tag ??= this.tagText(got), got.snap?.shape, v ||= this.view(), red);
     }
     // At rest: what a click would point at, dashed (the element inside a live card or the item, else the card).
     if (!g && this.tool !== 'wand') {
@@ -1737,6 +1797,17 @@ class PointingMode {
       if (g && performance.now() - (this.lastMove || 0) < 50) { clearTimeout(this.fadeTimer); this.fadeTimer = setTimeout(() => this.schedule(), 60); }
       else this.schedule();
     }
+  }
+  // What the tag before release says: what the chip will say (the same words), without the card's name.
+  tagText(got) {
+    if (!got.snap) {
+      const t = got.hits.targets;
+      if (!t.length) return '';
+      return t.length === 1 && !got.hits.more ? (t[0].whole ? clip(this.target(t[0])?.title || '', 40) : 'as drawn') : `${t.length + (got.hits.more || 0)} items`;
+    }
+    if (got.chip) return clip(got.chip, 40);
+    const t = got.hits.targets;
+    return t.length === 1 && !got.hits.more && t[0].whole ? clip(this.target(t[0])?.title || got.what || '', 40) : got.what || clip(got.snap.label, 40);
   }
   // A small tag in the mark's red under a live outline (above it near the composer): what the gesture will take.
   drawTag(text, shape, v, red) {
@@ -1861,8 +1932,8 @@ class PointingMode {
     if (!marks.length && !parts.some(p => p.text?.trim())) { this.focusField(); return null; }
     const board = this.board, snap = board.snapshot, boardId = snap.id;
     // A mark made inside an item says which (the sent card is read later, out of the item).
-    // A part of a picture already names its picture in its chip ("box · releases"): no second "in releases".
-    const label = m => `${m.n} ${clip(m.where && !m.targets[0]?.whole && m.snap?.source !== 'pixels' ? `${m.label} in ${m.where}` : m.label, 60)}`;
+    // A part found inside a card (a box in a picture, a paragraph of a page) names that card: "box in releases".
+    const label = m => `${m.n} ${clip(m.where && !m.targets[0]?.whole ? `${m.label} in ${m.where}` : m.label, 60)}`;
     const body = parts.map(p => 'mark' in p ? `@${label(marks[p.mark - 1])}` : p.text).join('').replace(/[ \t]{2,}/g, ' ').trim() || marks.map(m => `@${label(m)}`).join(' ');
     // Too long to send: said now, and the message stays where it is.
     if (body.length > MAX_TEXT) {
@@ -2140,7 +2211,11 @@ const growBox = (b, d) => ({x: b.x - d, y: b.y - d, w: b.w + 2 * d, h: b.h + 2 *
 // A placement's or drawn element's saved box (board units), as the server stores `placed`; null when it has none.
 const dataBox = o => o && [o.x, o.y, o.width, o.height].every(Number.isFinite) ? {x: o.x, y: o.y, w: o.width, h: o.height} : null;
 // Where a mark's number sits for a shape as drawn: its top-left corner, or a path's topmost point.
-const labelOf = (targets, more, empty) => targets.length === 0 ? empty : targets.length === 1 && !more ? targets[0].title : `${targets.length + more} items`;
+// One thing whole is its title; a part of one taken as drawn says so ("part of Dense item 1"), in the chip and the message.
+const labelOf = (targets, more, empty) => targets.length === 0 ? empty : targets.length === 1 && !more ? `${targets[0].whole ? '' : 'part of '}${targets[0].title}` : `${targets.length + more} items`;
+// A chip for words of a page or a document carries the words: 'word "bold"', 'sentence "This is the…"'.
+const TEXTY = /^(\d+ )?(word|words|sentence|sentences|line of text|lines of text)$|^\d+ (words on \d+ lines|short texts in a row)$/;
+const withQuote = (chip, quote) => chip && quote && TEXTY.test(chip) ? `${chip} "${clip(quote, 32)}"` : chip;
 // A shape's outline as points in board units: a rect's corners, a path's points, a swath's band (its points' boxes).
 function outlinePoints(s) {
   if (s.kind === 'rect' || s.kind === 'outline') return [[s.x, s.y], [s.x + s.w, s.y + s.h]];
