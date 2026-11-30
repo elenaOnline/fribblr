@@ -601,12 +601,12 @@ export function createPixelSnap({threshold = .6, onReady = null} = {}) {
   // Round 4: a picture's structure (pointing-snap-layout.js: words, lines, paragraphs, boxes), found once per picture
   // in the worker and kept here, so the mode matches gestures against it on the pointer's path with no wait. Only a
   // photo (a picture with hardly any flat ground or text) is left to round 2's edge regions below.
-  const structures = new Map(); // url -> {job: Promise, value: {nw, nh, photo, nodes} | null}
+  const structures = new Map(); // url -> {job: Promise, value: {nw, nh, photo, nodes} | null, failed}
   const structure = (item, el) => {
     const p = pictureOf(item, el); if (!p) return null;
     let s = structures.get(p.url);
     if (!s) {
-      s = {value: null};
+      s = {value: null, failed: false};
       s.job = (async () => {
         const url = new URL(p.url, location.href).href;
         let r;
@@ -623,7 +623,8 @@ export function createPixelSnap({threshold = .6, onReady = null} = {}) {
         }
         s.value = r; api.onReady?.(null, null); return r;
       })();
-      s.job.catch(() => structures.delete(p.url));
+      // A picture that cannot be read is not asked again (it has no structure: the drawn shape stands on it).
+      s.job.catch(() => { s.failed = true; });
       structures.set(p.url, s);
     }
     return s;
@@ -680,6 +681,11 @@ export function createPixelSnap({threshold = .6, onReady = null} = {}) {
     onReady,
     prepare: (item, el) => (structure(item, el)?.job || Promise.resolve(null)).catch(() => null),
     ready(item, el) { const p = pictureOf(item, el); return !!p && !!structures.get(p.url)?.value; },
+    /** Whether the picture's structure is being read now (it is asked for if it was not): a gesture released meanwhile
+     *  waits for it, and its tag says so. */
+    reading({item, el} = {}) { const s = structure(item, el); return !!s && !s.value && !s.failed; },
+    /** Resolves once the picture's structure is read (or could not be). */
+    whenRead({item, el} = {}) { const s = structure(item, el); return s ? s.job.then(() => true, () => false) : Promise.resolve(false); },
     /** The picture's structure when it is ready: {nw, nh, photo, nodes} in pixels of the file, else null (and it is asked for). */
     tree({item, el} = {}) { const s = structure(item, el); return s?.value && !s.value.photo ? s.value : null; },
     proposeAsync,

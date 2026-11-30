@@ -88,7 +88,7 @@ const PLACEHOLDER = 'Message to the agent. Point at things as you type.';
 const ROUND = v => Math.round(v * 10) / 10;
 const BLOCKS = new Set(['p', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'td', 'th', 'pre', 'dd', 'dt', 'figcaption', 'div', 'article', 'section', 'ul', 'ol', 'table']);
 const FAINT = 0.5;               // a snapped wand mark's own sweep, at half under the snapped outline's tint and dotted line (quiet over words)
-const LATE = 120;                // ms a release waits at most for a source that answers later (the pixel worker)
+const READ = 3000;               // ms a release waits at most for a picture still being read (its tag says so meanwhile)
 const clip = (text, n) => { text = String(text || '').replace(/\s+/g, ' ').trim(); return text.length > n ? text.slice(0, n - 1).trimEnd() + '…' : text; };
 const TYPING = /^(insert|delete|history)/;
 const FIELD = 'input,textarea,select,[contenteditable="true"],[contenteditable=""]';
@@ -745,45 +745,50 @@ class PointingMode {
       const rect = {x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y)};
       const shape = {kind: 'rect', x: ROUND(rect.x), y: ROUND(rect.y), w: ROUND(rect.w), h: ROUND(rect.h)};
       const geom = {kind: 'rect', ...rect}, hits = rectHits(rect, g.list);
-      this.commitGesture('marquee', hits, null, geom, () => this.addMark({tool: 'marquee', at: g.at, end, shape, ...this.resolve('marquee', hits, polygonArea([[rect.x, rect.y], [rect.x + rect.w, rect.y], [rect.x + rect.w, rect.y + rect.h], [rect.x, rect.y + rect.h]]), raw, null, geom), empty}));
+      this.commitGesture('marquee', hits, null, geom, () => this.addMark({tool: 'marquee', at: g.at, end, shape, ...this.resolve('marquee', hits, polygonArea([[rect.x, rect.y], [rect.x + rect.w, rect.y], [rect.x + rect.w, rect.y + rect.h], [rect.x, rect.y + rect.h]]), raw, null, geom), empty}), g.shown);
     } else if (g.tool === 'lasso') {
       const points = this.loopPoints(g, v);
       if (points.length >= 3 && boundsOf(points).w * v.zoom + boundsOf(points).h * v.zoom > 12) {
         const geom = {kind: 'path', points}, hits = pathHits(points, g.list);
-        this.commitGesture('lasso', hits, null, geom, () => this.addMark({tool: 'lasso', at: g.at, end, shape: {kind: 'path', points: points.map(([x, y]) => [ROUND(x), ROUND(y)])}, ...this.resolve('lasso', hits, polygonArea(points), raw, null, geom), empty}));
+        this.commitGesture('lasso', hits, null, geom, () => this.addMark({tool: 'lasso', at: g.at, end, shape: {kind: 'path', points: points.map(([x, y]) => [ROUND(x), ROUND(y)])}, ...this.resolve('lasso', hits, polygonArea(points), raw, null, geom), empty}), g.shown);
       } else this.pointAt(e.clientX, e.clientY, g.at, end, 'lasso', raw);
     } else if (g.tool === 'wand') this.cast(g, end, raw, e);
     this.schedule();
   }
-  // A released gesture is taken at once, unless a source that answers later (the pixel source's worker) has not yet
-  // answered for it: then it waits for that answer, at most LATE ms (CONTRACT § Round 2, after phase A), and commits
-  // with what there is. Gestures commit in the order the user made them, and a chip lands where the caret was at release.
-  commitGesture(tool, hits, field, geom, finish) {
-    const late = this.raw ? [] : this.lateRequests(tool, hits, field, geom);
-    if (!late.length && !this.waiting) { finish(); return; }
+  // What lands is what the outline and tag showed at release. A source that answers later (the pixel worker's region
+  // in a photo) counts only with the answer that was on screen when the button came up: an answer that arrives after
+  // it never replaces what was promised (it was never seen). The one wait: a picture whose structure is still being
+  // read when the gesture is released (its tag said so); the reference is then taken once it is read, as the same
+  // gesture would be on a picture read long ago, so a gesture gives the same result cold and warm (at most READ ms).
+  // Gestures commit in the order the user made them, and a chip lands where the caret was at release.
+  commitGesture(tool, hits, field, geom, finish, shown = null) {
+    const fixed = new Map();
+    if (!this.raw) for (const r of this.innerRequests(tool, hits, field, geom)) if (r.entry.late) fixed.set(r.entry, shown?.get(r.entry) ?? null);
+    const reading = this.raw ? [] : this.readingRequests(tool, hits, field, geom);
+    const take = () => { this.late = fixed; try { finish(); } finally { this.late = null; } };
+    if (!reading.length && !this.waiting) { take(); return; }
     const caret = this.caretNow(), place = this.here();
     this.waiting++;
     this.commits = this.commits.then(async () => {
-      const answers = new Map();
       let timer = 0;
       await Promise.race([
-        Promise.all(late.map(async ({entry, req}) => { try { answers.set(entry, await entry.source.proposeAsync(req)); } catch {} })),
-        new Promise(r => { timer = setTimeout(r, LATE); }),
+        Promise.all(reading.map(({entry, req}) => entry.source.whenRead(req).catch(() => false))),
+        new Promise(r => { timer = setTimeout(r, READ); }),
       ]);
       clearTimeout(timer);
       this.waiting--;
       if (!this.active || this.here() !== place) { this.pending = null; this.schedule(); return; } // the user left the place in between: nothing to name it with
-      this.late = answers; this.insertAt = caret;
-      try { finish(); } finally { this.late = null; this.insertAt = null; this.schedule(); }
+      this.insertAt = caret;
+      try { take(); } finally { this.insertAt = null; this.schedule(); }
     });
   }
-  // The sources that answer later and have no answer for this gesture yet: their requests.
-  lateRequests(tool, hits, field, geom) {
+  // The sources still reading the picture under a gesture (a late source with a `reading` state): their requests.
+  readingRequests(tool, hits, field, geom) {
     const out = [];
     for (const r of this.innerRequests(tool, hits, field, geom)) {
-      if (!r.entry.late) continue;
-      let now = null; try { now = r.entry.source.propose(r.req); } catch {}
-      if (!now) out.push(r);
+      if (!r.entry.late || !r.entry.source.reading) continue;
+      let now = false; try { now = r.entry.source.reading(r.req); } catch {}
+      if (now) out.push(r);
     }
     return out;
   }
@@ -835,7 +840,7 @@ class PointingMode {
     if (shape.points.length < 2) shape.points.push([...shape.points[0]]);
     const hits = areaHits(f, g.list), geom = {kind: 'swath', width: f.width, points: f.points.slice()};
     const v = this.view(), at = {x: e.clientX, y: e.clientY};
-    // Until the mark is drawn (a release may wait up to LATE ms for a late snap source) the sheet keeps the area as cast,
+    // Until the mark is drawn (a release on a picture still being read waits for it) the sheet keeps the area as cast,
     // so nothing blinks out between the release and the mark.
     this.pending = {field: f, place: this.here()};
     this.commitGesture('wand', hits, f, geom, () => {
@@ -863,7 +868,7 @@ class PointingMode {
       if (this.hold?.field === f && !mark) this.hold = null;
       // The sheet gives the area up in the same task the mark's canvas arrives in, so the two never show together.
       this.draw();
-    });
+    }, g.shown);
   }
   // Snapping: the best proposal (board objects, and sources inside the one card under the gesture) unless the user holds the
   // take-what-I-drew key. Returns {hits, snap}: the targets to keep (the snapped ones when it snapped) and the record's
@@ -871,6 +876,8 @@ class PointingMode {
   resolve(tool, hits, gestureArea, raw, field = null, geom = this.gestureGeometry(tool, field)) {
     this.lastPick = null;
     if (!raw && !this.reader) hits = byWords(hits, geom, this.view().zoom);
+    // A picture still being read: nothing is promised yet but that (the tag says so); the release waits for it.
+    if (!raw && this.gesture && geom && this.readingRequests(tool, hits, field, geom).length) return {hits, snap: null, reading: true, rungs: null};
     const best = raw ? null : this.proposal(tool, hits, gestureArea, field, geom);
     // A thing on the board itself (no tree inside it): its ladder is the board's own nesting (a block, its stack, …).
     if (!raw && !this.lastPick && !this.reader && geom) this.lastPick = this.boardPick(hits, best, geom);
@@ -1148,7 +1155,9 @@ class PointingMode {
    *   - `prepare(candidate)`: called once per card or item, on first hover (and on pointing inside an item);
    *   - `hover: true`: asked on hover too, so the element a click would name is outlined before the click;
    *   - `late: true`: it answers later (a worker): `propose` returns what it has and asks, `proposeAsync` resolves; it
-   *     calls refreshSnap() when an answer arrives, and a release waits for it at most LATE ms.
+   *     calls refreshSnap() when an answer arrives. A release takes the answer that was on screen, never a later one;
+   *     a source with `reading(request)` / `whenRead(request)` (the picture's structure still being read) makes a
+   *     release wait for it, at most READ ms, and the tag says so meanwhile.
    */
   addSnapSource(source, {space = 'content', map = null, accepts = null, prepare = null, hover = false, late = false} = {}) {
     if (source?.propose) this.snapSources.push({source, space, map, accepts, prepare, hover, late});
@@ -1197,6 +1206,7 @@ class PointingMode {
     for (const {entry, c, back, req} of this.innerRequests(tool, hits, field, g, opts)) {
       let p = null;
       try { p = this.late?.has(entry) ? this.late.get(entry) : entry.source.propose(req); } catch (error) { console.warn('Snap source failed:', error?.message); }
+      if (entry.late && this.shown) this.shown.set(entry, p || null);
       if (!p?.shape) continue;
       const rect = ([x0, y0], [x1, y1]) => ({kind: 'rect', x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0)});
       const shape = p.shape.kind === 'rect' ? rect(back([p.shape.x, p.shape.y]), back([p.shape.x + p.shape.w, p.shape.y + p.shape.h]))
@@ -1778,7 +1788,9 @@ class PointingMode {
       const pts = this.loopPoints(g);
       hits = pathHits(pts, g.list); size = polygonArea(pts);
     } else if (g.tool === 'wand' && g.field) { hits = areaHits(g.field, g.list); size = g.field.area(); }
-    g.preview = hits ? this.resolve(g.tool, hits, size, this.raw, g.tool === 'wand' ? g.field : null) : null;
+    // (the answers late sources gave for what is drawn now: the release takes these, never a later one)
+    this.shown = new Map();
+    try { g.preview = hits ? this.resolve(g.tool, hits, size, this.raw, g.tool === 'wand' ? g.field : null) : null; } finally { g.shown = this.shown; this.shown = null; }
     // Stepped with ↑ ↓ while held: the rung that many levels larger or smaller.
     if (g.shift && g.preview?.rungs) {
       const L = this.rungsOf({ctx: g.preview.rungs}), i = Math.max(0, Math.min(L.list.length - 1, L.i + g.shift)), r = L.list[i];
@@ -1857,18 +1869,20 @@ class PointingMode {
       else this.schedule();
     }
   }
-  // What the tag before release says: what the chip will say (the same words), without the card's name.
+  // What the tag before release says: what the chip will say, in the chip's own words and cut as the chip cuts them,
+  // without the card's name.
   tagText(got) {
+    if (got.reading) return 'reading the picture';
     if (!got.snap) {
       const t = got.hits.targets;
       if (!t.length) return '';
-      return t.length === 1 && !got.hits.more ? (t[0].whole ? clip(this.target(t[0])?.title || '', 40) : 'as drawn') : `${t.length + (got.hits.more || 0)} items`;
+      return t.length === 1 && !got.hits.more ? (t[0].whole ? chipText(this.target(t[0])?.title || '') : 'as drawn') : `${t.length + (got.hits.more || 0)} items`;
     }
-    if (got.chip) return clip(got.chip, 40);
+    if (got.chip) return chipText(got.chip);
     const t = got.hits.targets;
     // Things on the board: the chip's own words (markLabel), without the item's name for a part.
-    if (got.snap.source === 'object') return clip(labelOf(t.map(x => this.target(x)).filter(Boolean), got.hits.more || 0, ''), 40);
-    return t.length === 1 && !got.hits.more && t[0].whole ? clip(this.target(t[0])?.title || got.what || '', 40) : got.what || clip(got.snap.label, 40);
+    if (got.snap.source === 'object') return chipText(labelOf(t.map(x => this.target(x)).filter(Boolean), got.hits.more || 0, ''));
+    return chipText(t.length === 1 && !got.hits.more && t[0].whole ? this.target(t[0])?.title || got.what || '' : got.what || got.snap.label);
   }
   // A small tag in the mark's red under a live outline (above it near the composer): what the gesture will take.
   drawTag(text, shape, v, red) {
@@ -1989,7 +2003,7 @@ class PointingMode {
   // the server renders its crops (1–3 s). Messages go one at a time, in order. A quiet line on the bar says what is
   // in flight; a message that fails comes back into the composer, words, chips and marks, with the reason.
   send() {
-    // A gesture released just before (its chip waits, at most LATE ms, for a source that answers later): the message
+    // A gesture released just before (its chip waits for a picture still being read, at most READ ms): the message
     // goes once that chip is in it, never without it (and the chip never lands alone in the next draft).
     if (this.waiting) return this.sendWaiting ||= this.commits.then(() => { this.sendWaiting = null; return this.active ? this.send() : null; });
     const {parts, marks} = this.message();

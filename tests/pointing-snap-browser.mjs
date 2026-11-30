@@ -4,7 +4,7 @@
 // the same by mouse; ↑ while the button is held takes the level above before release; a lasso round a sentence takes
 // its words on two lines (not a word); ⌘ held takes what was drawn. Isolated fixture, headless, port 0.
 import assert from 'node:assert/strict';
-import {mkdtemp, mkdir, copyFile, readFile} from 'node:fs/promises';
+import {mkdtemp, mkdir, copyFile, readFile, writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -32,6 +32,10 @@ try {
   await applyOperation(config, {type: 'updateWorkspace', patch: {resourceRoots: {assets: {path: '../assets'}}}});
   const boardId = (await applyOperation(config, {type: 'createBoard', title: 'Snap'})).result.boardId;
   await applyOperation(config, {type: 'createItem', boardId, item: {title: 'Sample screen', content: {kind: 'image', resource: {rootId: 'assets', path: 'screen.png'}}}, placement: {x: 0, y: 0, width: 900, height: 560}});
+  // A picture with no text or flat ground (a photo, for snapping): shapes on a gradient, on a board of its own.
+  await writeFile(path.join(assets, 'photo.svg'), `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2b4a6f"/><stop offset="1" stop-color="#d98c5f"/></linearGradient></defs><rect width="1600" height="900" fill="url(#g)"/><rect x="0" y="0" width="260" height="900" fill="#1d2b3a"/><circle cx="900" cy="450" r="260" fill="#f2d7a1"/><circle cx="1240" cy="260" r="90" fill="#7fb3c9"/></svg>`);
+  const photoBoard = (await applyOperation(config, {type: 'createBoard', title: 'Photo'})).result.boardId;
+  await applyOperation(config, {type: 'createItem', boardId: photoBoard, item: {title: 'Wide picture', content: {kind: 'image', resource: {rootId: 'assets', path: 'photo.svg'}}}, placement: {x: 0, y: 0, width: 640, height: 400}});
   browser = await chromium.launch({headless: true, args: ['--mute-audio'], ...(process.env.CHROMIUM_EXECUTABLE ? {executablePath: process.env.CHROMIUM_EXECUTABLE} : {})});
   const context = await browser.newContext({viewport: {width: 1000, height: 700}, reducedMotion: 'reduce'}), page = await context.newPage(), errors = [];
   page.setDefaultTimeout(8000); page.on('pageerror', e => errors.push(e.message));
@@ -185,6 +189,43 @@ try {
     }
     assert.deepEqual(names, ['line of text', 'word', 'word'], 'line, word, and there it stays');
     assert.match(await page.locator('.pointing-status').textContent(), /already the smallest part/);
+  });
+  await check('what lands is what the tag showed at release: a late answer from the picture never replaces it, and a shown one lands', async () => {
+    // a page of its own, on a board holding one picture with no text or flat ground (a photo)
+    const pg = await context.newPage(); pg.setDefaultTimeout(8000); pg.on('pageerror', e => errors.push(e.message));
+    try {
+      await pg.goto(`${url}/boards/${photoBoard}/`, {waitUntil: 'domcontentloaded', timeout: 30000}); await pg.waitForSelector('#world .workspace-card img'); await pg.waitForSelector('[data-pointing-enter]', {state: 'attached'}); await pg.waitForTimeout(400);
+      const md = fn => pg.evaluate(async src => { const {pointingGuard} = await import('/app/pointing-guard.js'); return new Function('m', `return (${src})(m)`)(pointingGuard.mode); }, fn.toString());
+      await pg.keyboard.press('p'); await until(() => pg.evaluate(() => document.body.classList.contains('pointing-on')));
+      await pg.keyboard.press('Alt+KeyL');
+      // the picture's answer for a gesture is held back while the button is down (a slow worker): the tag cannot show it
+      await md(m => { const s = m.snapSources.find(x => x.late).source; s.__propose ||= s.propose; s.propose = req => window.__holdLate ? null : s.__propose(req); });
+      const card = await pg.evaluate(() => { const r = document.querySelector('#world .workspace-card img').getBoundingClientRect(); return {x: r.left, y: r.top, w: r.width, h: r.height}; });
+      await pg.mouse.move(card.x + card.w / 2, card.y + card.h / 2); await pg.waitForTimeout(600);
+      // a loop round the disc in the picture (centre 900, 450, radius 260 of 1600 x 900), with room
+      const loopRound = async wait => {
+        const cx = card.x + card.w * 900 / 1600, cy = card.y + card.h * 450 / 900, rx = card.w * 310 / 1600, ry = card.h * 310 / 900;
+        await pg.mouse.move(cx + rx, cy); await pg.mouse.down();
+        for (let i = 1; i <= 40; i++) { const t = i / 40 * 2 * Math.PI; await pg.mouse.move(cx + rx * Math.cos(t), cy + ry * Math.sin(t)); }
+        await pg.waitForTimeout(wait);
+        const pre = await md(m => { const p = m.preview(m.gesture); return {tag: p.tag ?? m.tagText(p), source: p.snap?.source || null}; });
+        const n0 = await md(m => m.marks.size);
+        await pg.mouse.up();
+        await until(async () => (await md(m => m.marks.size)) > n0 && !(await md(m => m.waiting)));
+        await pg.waitForTimeout(300);
+        const m = await md(m => JSON.parse(JSON.stringify([...m.marks.values()].at(-1))));
+        return {pre, m, chip: (await pg.locator('.pointing-field .pointing-chip .cref-label').allTextContents()).at(-1)};
+      };
+      for (const held of [true, false]) {
+        await pg.evaluate(h => { window.__holdLate = h; }, held);
+        await pg.keyboard.type(' and ');
+        const {pre, m, chip} = await loopRound(held ? 30 : 700);
+        assert.equal(m.snap?.source || null, pre.source, `${held ? 'held back' : 'shown'}: promised ${pre.source} "${pre.tag}", landed ${m.snap?.source} "${m.label}"`);
+        // (a part as drawn: the tag says "as drawn", the chip "part of" the picture)
+        if (pre.tag === 'as drawn') assert.match(chip, /^part of /, `${held ? 'held back' : 'shown'}: as drawn`);
+        else assert.equal(chip, pre.tag, `${held ? 'held back' : 'shown'}: the chip says what the tag said`);
+      }
+    } finally { await pg.close(); }
   });
   await check('no page errors', async () => assert.deepEqual(errors, []));
 } finally {
