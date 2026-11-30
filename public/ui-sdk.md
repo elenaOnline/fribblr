@@ -1404,10 +1404,13 @@ a bar where the rail was (`section.pointing-bar`, `data-height="float"`) and a `
 - The references gallery (`pointing-gallery.js`; it says references, as the rest of pointing does): a key at the composer's side (`.pointing-attach-key`, before Send)
   with the count in mono, always present at a fixed width so the composer never changes size; with no references it
   is `aria-disabled` and its tip says why. It opens a non-modal `sharedPopover` (`#pointing-gallery`, hosted in the
-  reader's dialog when the bar is there), hung from a fixed top edge under the top bar (as near it as 640 px of panel
-  allows) and centred on the bar, with every column from the first reference, so it never moves or changes width while
-  open; its height is the room down to the bar (and its status line), and the header says how many tiles are below the
-  grid's edge. An even grid of the
+  reader's dialog when the bar is there) that rises from its key, as a Dock folder rises from its icon: `side="top"`,
+  anchored to the key's span along the bar's top edge (above its status line when that shows), centred on the key as
+  far as `collision-padding` allows. It is as wide as its tiles (one column per reference, at most four) and as tall as
+  its rows up to the top bar, cut to whole rows, so it covers as little of the board as it can; it grows upward as
+  references arrive and rises with the bar. The header says how many tiles are wholly out of view, above and below,
+  counted again on every scroll. Its words are `user-select: none`; a drag that starts on it is no reference and the
+  bar says pointing is on the board. An even grid of the
   draft's pictures (`attachments.list()`, the server's own draft files), each with its number, name and size, or
   "Being made", or the reason it has none. Opened code-side (`api.open`), so the key writes `aria-haspopup`,
   `aria-controls` and `aria-expanded` itself; `initial-focus` and `final-focus` are `none`. A pointer open leaves focus
@@ -1416,8 +1419,13 @@ a bar where the rail was (`section.pointing-bar`, `data-height="float"`) and a `
   composer). It stays open while the reviewer points and types: the guard keeps sheet and bar presses from the SDK, and
   `openchange` refuses `focus-out` to the bar or to nothing. Escape (in it, or in the composer while it is open) closes
   one layer: enlarged, then the gallery, then the mode. A press anywhere else closes it. Hovering or focusing a tile
-  lights its mark (`pickMark`: `pointing-focus` on the shape and number); Show on board closes the gallery, reveals the
-  mark and leaves it lit until the next typing or reference.
+  lights its mark (`pickMark`: `pointing-focus` on the shape and number); the focused tile shows its ring whenever focus
+  is in the grid (the tile drops `data-pointer-focus`). Show on board closes the gallery, moves the board only when the
+  mark is not wholly in the free part of it (below the top bar, above the composer, beside an open map), and then into
+  that part's middle, and leaves it lit until the next typing or reference.
+- In the opened item the composer covers the stage's foot: `ReaderCanvas` takes it as a bottom inset (`coverBottom`),
+  so fit, the floor and panning keep the item above it, refitted as the field grows. On the board, a press on the
+  composer's own ground over a card says the spot is under the composer.
 - Keys stay in the composer (a contenteditable `role=textbox`, `data-height="sunken"`, with the comment card's @
   picker, `attachPicker`). Plain letters type, so the tools take ⌥/Alt + a letter, matched by `event.code` (⌥M types
   µ on a Mac): `aria-keyshortcuts="Alt+M"` etc. on the tool keys, a single-choice `ui-toggle-group` (`choiceHTML`,
