@@ -286,8 +286,17 @@ export class FeedbackController {
     try{await this.client.write('vote',{itemId,actor:{...this.actor},value});await this.refresh();this.ballotMessage='Vote saved';}catch(error){this.ballotMessage=error.message;throw error;}finally{this.voting.delete(itemId);this.renderBallot();this.syncVoteTriggers();this.onVotesChanged?.();}
     if(this.wantVote!==undefined&&this.ballot&&this.ballotId===itemId){const next=this.wantVote;this.wantVote=undefined;return this.vote(itemId,next);}
   }
+  // Runs on every step of a drag, so it writes only what changed: rewriting even an unchanged `hidden` restyles every card.
   syncVoteTriggers(){
-    for(const b of document.querySelectorAll('[data-item-vote]')){const itemId=b.dataset.itemVote,item=this.getBoard().items?.[itemId];if(!item)continue;const{mine,totals,pending}=this.voteState(itemId),label=`Vote on ${item.title}${mine?`; your vote: ${mine}`:''}. Yes ${totals.yes}, No ${totals.no}, Abstain ${totals.abstain}`;b.setAttribute('aria-pressed',String(Boolean(mine)));b.setAttribute('aria-label',label);setTip(b,label);b.dataset.voteValue=mine||'';b.disabled=pending;if(b.classList.contains('workspace-vote-trigger'))b.hidden=!this.showsVote(itemId);const text=b.querySelector('[data-vote-summary]');if(text)text.textContent=mine?capital(mine):'Vote';}
+    const put=(el,name,value)=>{if(el.getAttribute(name)!==value)el.setAttribute(name,value);};
+    for(const b of document.querySelectorAll('[data-item-vote]')){
+      const itemId=b.dataset.itemVote,item=this.getBoard().items?.[itemId];if(!item)continue;
+      const{mine,totals,pending}=this.voteState(itemId),label=`Vote on ${item.title}${mine?`; your vote: ${mine}`:''}. Yes ${totals.yes}, No ${totals.no}, Abstain ${totals.abstain}`;
+      put(b,'aria-pressed',String(Boolean(mine)));put(b,'aria-label',label);if(b.dataset.tip!==label)setTip(b,label);put(b,'data-vote-value',mine||'');
+      if(b.disabled!==!!pending)b.disabled=pending;
+      if(b.classList.contains('workspace-vote-trigger')){const hidden=!this.showsVote(itemId);if(b.hidden!==hidden)b.hidden=hidden;}
+      const text=b.querySelector('[data-vote-summary]'),words=mine?capital(mine):'Vote';if(text&&text.textContent!==words)text.textContent=words;
+    }
   }
   async annotationAction(type,itemId,detail,options={}){
     const key=JSON.stringify({type,itemId,...detail});let action=this.annotationActions.get(key);if(action?.pending)return;

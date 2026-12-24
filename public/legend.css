@@ -31,8 +31,9 @@
 /* With the legend in the foot, the routine status ("Saved", the live dot) steps
    back; anything that needs the user (a save problem, new work to load, a lost
    connection, an app update) still shows, and so does the one line that dates the whole
-   board (workspace-board.js sayAge) where the foot is wide enough for it. */
-.canvas-footer:has(> .kind-legend:not([hidden])) .status-line:not(:has(#save-status:is([data-state="error"], [data-state="local"]), #live-refresh:not([hidden]), #live-status[data-connection="offline"], .update-chip, .update-refresh)) > :not(#age-status, :has(> #age-status)) { display: none; }
+   board (workspace-board.js sayAge) where the foot is wide enough for it. The parts
+   are named: `> :not(…)` or `> *` after a :has() makes every step of a drag restyle the whole page. */
+.canvas-footer:has(> .kind-legend:not([hidden])) .status-line:not(:has(#save-status:is([data-state="error"], [data-state="local"]), #live-refresh:not([hidden]), #live-status[data-connection="offline"], .update-chip, .update-refresh)) :is(#save-status, #live-status, #live-refresh, #round-status) { display: none; }
 .canvas-footer:has(> .kind-legend:not([hidden])) .status-line { flex: 1 1 auto; justify-content: flex-start; padding-left: 14px; }
 @media (max-width: 1280px) { .canvas-footer:has(> .kind-legend:not([hidden])) .status-line:not(:has(#save-status:is([data-state="error"], [data-state="local"]), #live-refresh:not([hidden]), #live-status[data-connection="offline"], .update-chip, .update-refresh)) { display: none; } }
 
@@ -52,7 +53,7 @@ body:has(#workspace-item-controls, #board-info:not([hidden])) .kind-legend-entry
   body:has(#project-navigator:not([hidden], [data-state="peek"])) .kind-legend { display: none; }
 }
 @media (max-width: 1560px) {
-  body:has(#workspace-item-controls, #board-info:not([hidden])):is(.navigator-docked, :has(#project-navigator:not([hidden], [data-state="peek"]))) .kind-legend { display: none; }
+  body.navigator-docked:has(#workspace-item-controls, #board-info:not([hidden])) .kind-legend, body:has(#workspace-item-controls, #board-info:not([hidden])):has(#project-navigator:not([hidden], [data-state="peek"])) .kind-legend { display: none; }
 }
 
 /* ---------- lighting one kind: every other card and drawn element dims ----------

@@ -716,7 +716,7 @@ body:is(.workspace-box-fit, .workspace-box-zoom) #workspace-marquee { border-sty
    preview's own "Open ‹title› ↗" label stays hidden whenever the pill can show.
    Narrow cards, whose pill drops Open, and board tiles keep the label. */
 @container tinka-card (min-width: 180px) {
-  #world .workspace-card:not(.workspace-place-only):not(.workspace-icon):has(> .workspace-tile-toolbar) .workspace-preview-launch span { display: none; }
+  #world .workspace-card:not(.workspace-place-only):not(.workspace-icon) .workspace-preview-launch span { display: none; }
 }
 
 /* The compact selection bar: a finger still gets full-size keys, and a phone gives up the divider first. */
