@@ -138,6 +138,8 @@ export class WorkspaceClient {
           e.conflict=r.status===409;e.rejected=r.status>=400&&r.status<500;e.status=r.status;e.code=d.code;e.revision=d.revision;throw e;
         }
         this.revision = Math.max(this.revision,d.revision);
+        // A replayed answer is an older receipt; the board may have moved on since.
+        if (d.history && !d.replayed) this.onWritten?.(d.history);
         const historyOperation=type==='guarded' ? {type:data.operation.type,data:data.operation} : {type,data};
         if (d.history && recordHistory && historyOperation.type !== "restoreMovement") this.onHistory?.(d.history,historyOperation);
         return includeHistory ? {result:d.result || d,history:d.history || null,replayed:!!d.replayed} : d.result || d;

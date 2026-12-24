@@ -1358,6 +1358,7 @@ try {
   await post("/api/operations", { type: "updateBoard", boardId: stableBoard.boardId, patch: { reviewOrder: reversed } });
   await page.waitForFunction(id => document.querySelector(".workspace-card").dataset.placement === id, reversed[0]);
   assert.equal(await page.evaluate(() => window.gridProof.every(p => document.querySelector(`[data-placement="${p.id}"]`) === p.card && p.card.querySelector("iframe") === p.frame && p.frame.contentDocument === p.doc)), true, "Grid external review order preserves both preview documents");
+  assert.equal(await page.locator(".workspace-card [data-item-controls]").evaluateAll(els => els.every(el => el.getBoundingClientRect().width > 0)), true, "A moved card keeps its actions button");
   await openItemDetails(page.locator(".workspace-card [data-item-controls]").first());
   for (const [mode, className] of [["card", "workspace-compact"], ["icon", "workspace-icon"], ["panel", "workspace-panel"]]) {
     await page.locator(`#workspace-item-controls [data-presentation="${mode}"]`).click();
