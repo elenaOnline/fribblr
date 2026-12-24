@@ -148,12 +148,21 @@ export class BoardMap {
     if (!this.visible || this.raf) return;
     this.raf = requestAnimationFrame(() => { this.raf = 0; if (this.visible) this.layout(); });
   }
-  // The map's size follows the window width; the drawing follows the content.
+  // The map stands over the board's foot and is never wider than it: two open panels leave it little.
+  width() {
+    const foot = document.querySelector('.canvas-footer'), full = innerWidth <= 720 ? 220 : 248;
+    if (!foot?.clientWidth) return full;
+    const f = getComputedStyle(foot), m = getComputedStyle(this.el);
+    const room = foot.clientWidth - parseFloat(f.paddingLeft) - parseFloat(f.paddingRight) - parseFloat(m.paddingLeft) - parseFloat(m.paddingRight);
+    return Math.max(140, Math.min(full, Math.floor(room)));
+  }
+  // The map's size follows the room it has; the drawing follows the content.
   layout() {
     this.shapes = this.hooks.shapes();
-    const narrow = innerWidth <= 720;
-    const box = mapBox(this.shapes.bounds, { width: narrow ? 220 : 248, maxHeight: narrow ? 150 : 200 });
-    const W = box?.W || (narrow ? 220 : 248), H = box?.H || 96;
+    const width = this.width();
+    const box = mapBox(this.shapes.bounds, { width, maxHeight: innerWidth <= 720 ? 150 : 200 });
+    const W = box?.W || width, H = box?.H || 96;
+    this.el.toggleAttribute('data-narrow', W < 220);
     const dpr = devicePixelRatio || 1;
     if (this.canvas.width !== Math.round(W * dpr) || this.canvas.height !== Math.round(H * dpr)) {
       this.canvas.width = Math.round(W * dpr); this.canvas.height = Math.round(H * dpr);
@@ -164,11 +173,10 @@ export class BoardMap {
     this.draw();
     this.syncFrame();
   }
-  // A narrow/wide crossing resizes the map; otherwise nothing needs drawing.
+  // Less or more room resizes the map; otherwise nothing needs drawing.
   resize() {
     if (!this.visible) return;
-    const want = innerWidth <= 720 ? 220 : 248;
-    if (!this.box || this.box.W !== want) this.layout(); else this.syncFrame();
+    if (!this.box || this.box.W !== this.width()) this.layout(); else this.syncFrame();
   }
   draw() {
     this.dirty = false;

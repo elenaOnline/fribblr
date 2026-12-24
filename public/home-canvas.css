@@ -11,9 +11,8 @@
 .home-canvas-viewport.is-canvas .board-card{margin:0;touch-action:none}
 .home-canvas-viewport.is-canvas .board-card .board-link{height:100%;cursor:grab}
 .home-canvas-viewport.is-canvas .board-card .board-art{min-height:0;max-height:60%;flex-shrink:1}
-/* held: the slab rises, above the others (depth.css, drag) */
+/* held: the slab rises (depth.css, drag); a moved board lies on top of the others (home-canvas.js raise) */
 .home-canvas-viewport.is-canvas .home-dragging .board-link{cursor:grabbing;user-select:none}
-.home-canvas-viewport.is-canvas .board-card.home-lifted{z-index:5}
 .home-canvas-viewport.is-canvas .board-card.home-lifted .board-link{--lift:var(--side-lift);--rim-close:1}
 .home-selection-bar [data-home-action=arrange] svg{width:16px;height:16px}
 /* the order is the user's own here, so sorting waits (its hint says so) */

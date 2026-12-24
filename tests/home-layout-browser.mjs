@@ -50,6 +50,10 @@ try{
   const first=cards.first(),id=await first.getAttribute('data-home-board'),beforeDrag=await saved(),box=await first.boundingBox();
   await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2+50,box.y+box.height/2+35,{steps:8});await page.mouse.up();await wait(async()=>(await saved())[id].x===beforeDrag[id].x+50);
   assert(page.url().replace(/\/$/,'')===base,'drag does not open the board');
+  // The board moved last lies on top, also after a reload: the saved layout keeps the order.
+  const top=()=>cards.evaluateAll(all=>all.sort((a,b)=>b.style.zIndex-a.style.zIndex)[0].dataset.homeBoard);
+  assert.equal(await top(),id);assert.equal(Object.keys(await saved()).at(-1),id);
+  await page.reload();await cards.nth(2).waitFor();assert.equal(await top(),id,'on top after a reload');
   await page.locator('[data-home-undo]').click();await wait(async()=>JSON.stringify(await saved())===JSON.stringify(beforeDrag));
   // Focused controls keep Enter and arrow keys; canceled drags do not consume
   // the next intended click or accidentally navigate/open a selected board.
@@ -63,7 +67,10 @@ try{
   await first.locator('[role=option]').focus();await page.keyboard.press('ArrowRight');await page.waitForTimeout(500);assert.deepEqual(await saved(),nativeBefore);await first.locator('[role=option]').focus();
   await page.keyboard.down('Alt');await page.keyboard.press('ArrowRight');await page.keyboard.press('ArrowRight');await page.keyboard.press('Shift+ArrowDown');await page.keyboard.up('Alt');
   await wait(async()=>{const now=(await saved())[id],was=nativeBefore[id];return now.x===was.x+2&&now.y===was.y+10;});await page.keyboard.press('ControlOrMeta+z');await wait(async()=>JSON.stringify(await saved())===JSON.stringify(nativeBefore));
-  await page.locator('[data-home-layout=grid]').click();assert.equal(await page.locator('[data-home-layout=grid]').getAttribute('aria-checked'),'true');await page.locator('[data-home-layout=canvas]').click();
+  // A layout chosen while that is still being saved is not lost.
+  await page.locator('[data-home-layout=grid]').click();assert.equal(await page.locator('[data-home-layout=grid]').getAttribute('aria-checked'),'true');
+  await wait(()=>page.locator('#board-grid').evaluate(grid=>grid.dataset.homeCanvas==='false'));assert.equal(await page.locator('[data-home-layout=grid]').getAttribute('aria-checked'),'true');
+  await page.locator('[data-home-layout=canvas]').click();
   // A real intervening workspace write rejects stale Home geometry atomically.
   await first.locator('[data-home-select]').click();await page.keyboard.down('Shift');await cards.nth(1).locator('[data-home-select]').click();await page.keyboard.up('Shift');
   await bar.getByRole('button',{name:'Arrange',exact:true}).click();assert(await page.getByRole('menuitem',{name:'Distribute horizontally',exact:true}).isDisabled());await page.keyboard.press('Escape');

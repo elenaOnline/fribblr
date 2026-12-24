@@ -2218,6 +2218,8 @@ export class WorkspaceBoard {
       ids.forEach(id => this.selection.delete(id));
       if (ids.includes(this.contextPlacement)) this.closeContext();
       await this.refresh({saveReview:false});
+      // Focus was in the selection bar, its menu or the question, and they are gone: it goes to the board's next stop.
+      this.boardFocus.afterBar();
       toast(drawn.length ? `Removed ${ids.length} item${ids.length === 1 ? "" : "s"} and ${drawn.length} drawn element${drawn.length === 1 ? "" : "s"}.`
         : `Removed ${ids.length} item${ids.length === 1 ? "" : "s"} from this board.`,
         {action:{label:"Undo", onAction:() => this.replayMovement("undo", {explicit:true})}});
@@ -2527,7 +2529,7 @@ export class WorkspaceBoard {
     if (this.tileMenuPlacement && this.tileMenuPlacement !== id) this.tileMenuClosed();
     content.setAttribute("aria-label", `Actions for ${item.title}`);
     const mi = (value, label, options = {}) => menuItem(value, label, {...options, attrs:`data-tile-menu="${value}"`});
-    content.innerHTML = mi("open", placeOnly ? "Open board" : "Open experiment", {shortcut:"enter", disabled:unavailable})
+    content.innerHTML = mi("open", placeOnly ? "Open board" : "Open item", {shortcut:"enter", disabled:unavailable})
       + (handoff ? menuLink(handoff, "Handoff") : "")
       + (this.editableDocument(item) ? mi("edit-document", "Edit document", {shortcut:"e"}) + mi("edit-document-source", "Edit Markdown source") : "")
       + mi("notes", "Notes") + mi("details", "Details…", {shortcut:"mod+i"})
@@ -3912,10 +3914,10 @@ export class WorkspaceBoard {
     handle.addEventListener("pointerenter", event => { if (event.pointerType === "mouse" && !this.editToolsHoverHeld) this.expandEditTools(); });
     handle.addEventListener("pointerleave", () => { this.editToolsHoverHeld = false; });
     document.addEventListener("pointermove", event => { this.toolsPointer = { x: event.clientX, y: event.clientY }; }, { passive: true, capture: true });
-    handle.addEventListener("click", event => {
+    handle.addEventListener("click", () => {
       this.expandEditTools({ tuckAfter: 2500 });
-      // From the keyboard, carry focus into the rail, onto its Tab stop.
-      if (event.detail === 0) requestAnimationFrame(() => (palette.querySelector('button[tabindex="0"]') || palette.querySelector("button"))?.focus());
+      // Carry focus into the rail, onto its Tab stop (a pointer's focus lets the rail tuck again, pointer-focus.js).
+      requestAnimationFrame(() => (palette.querySelector('button[tabindex="0"]') || palette.querySelector("button"))?.focus());
     });
     palette.addEventListener("pointerenter", () => clearTimeout(this.editToolsTuckTimer));
     palette.addEventListener("pointerleave", () => this.scheduleTuckEditTools());
@@ -3971,7 +3973,7 @@ export class WorkspaceBoard {
   tuckEditTools({ focusHandle = false } = {}) {
     clearTimeout(this.editToolsTuckTimer);
     if (this.editToolsOpen || !this.editToolsExpanded) return;
-    const palette = $("edit-tools"), hadFocus = palette?.contains(document.activeElement) && !document.activeElement.hasAttribute("data-pointer-focus");
+    const palette = $("edit-tools"), hadFocus = palette?.contains(document.activeElement);
     this.editToolsExpanded = false;
     this.syncEditTools();
     const handle = $("edit-tools-handle"), r = handle?.getBoundingClientRect(), p = this.toolsPointer;
@@ -3987,7 +3989,7 @@ export class WorkspaceBoard {
       const palette = $("edit-tools");
       const focused = palette?.contains(document.activeElement) && !document.activeElement.hasAttribute("data-pointer-focus");
       const picking = !!this.stickerPicker && palette?.contains(this.stickerPicker.anchor);
-      if (palette?.matches(":hover") || focused || picking) this.scheduleTuckEditTools(delay);
+      if (palette?.matches(":hover") || $("edit-tools-handle")?.matches(":hover") || focused || picking) this.scheduleTuckEditTools(delay);
       else this.tuckEditTools();
     }, delay);
   }
@@ -3996,9 +3998,16 @@ export class WorkspaceBoard {
     if (!palette || (palette.hidden && (!handle || handle.hidden))) return;
     const selectedTop = selection && !selection.hidden ? selection.getBoundingClientRect().top : innerHeight;
     const footer = document.querySelector('.canvas-footer');
+    const foot = footer?.getBoundingClientRect(), narrow = innerWidth <= 720 || foot?.width > 0 && foot.width < 440;
+    // Centred on the foot, which is what the open panels leave of the board (a selection bar has already centred it).
+    if (!palette.style.left && foot?.width) palette.style.left = `${foot.left + foot.width / 2}px`;
+    // Between two panels the rail folds into rows, so none of it lies under them.
+    const folds = narrow && innerWidth > 720;
+    palette.toggleAttribute("data-folds", folds);
+    palette.style.maxWidth = folds ? `${foot.width}px` : "";
     const footerSpace = innerWidth <= 720 && footer?.querySelector('.update-chip') ? innerHeight-footer.getBoundingClientRect().top+4 : 60;
-    // On phones an open board map sits above the footer at the right: the tools go above it.
-    const map = innerWidth <= 720 ? $("board-map") : null;
+    // Where the open board map takes the width above the footer (a phone, two open panels), the tools go above it.
+    const map = narrow ? $("board-map") : null;
     const mapTop = map && !map.hidden ? map.getBoundingClientRect().top : innerHeight;
     palette.style.bottom = `${Math.max(footerSpace,innerHeight-selectedTop+8,innerHeight-mapTop+8)}px`;
     if (handle && !handle.hidden) this.positionToolsHandle(handle, footer, palette.style.bottom);
@@ -4006,7 +4015,8 @@ export class WorkspaceBoard {
   // The handle rests in the footer's own row, between the legend (or the status words) and the view pill, where it covers
   // none of the board that the footer does not already; without room there it sits above the row, where the rail opens.
   positionToolsHandle(handle, footer, above) {
-    handle.style.left = "";
+    this.handleInRow = false;
+    handle.style.left = $("edit-tools").style.left;
     handle.style.bottom = above;
     const pill = footer?.querySelector(".zoom-pill")?.getBoundingClientRect(), h = handle.getBoundingClientRect();
     if (!pill?.width || !h.width) return;
@@ -4014,11 +4024,12 @@ export class WorkspaceBoard {
     this.footerParts ||= {seen:new WeakSet(), observer:new ResizeObserver(() => this.positionEditTools())};
     const parts = [...footer.querySelectorAll(".kind-legend, .status-line :is(span, button, a)")];
     for (const el of [...parts, footer.querySelector(".zoom-pill")]) if (!this.footerParts.seen.has(el)) { this.footerParts.seen.add(el); this.footerParts.observer.observe(el); }
-    const space = 12, left = Math.max(0, ...parts.map(el => el.getBoundingClientRect()).filter(r => r.width && r.left < pill.left).map(r => r.right)) + space;
+    const space = 12, left = Math.max(footer.getBoundingClientRect().left, ...parts.map(el => el.getBoundingClientRect()).filter(r => r.width && r.left < pill.left).map(r => r.right)) + space;
     if (pill.left - space - left < h.width) return;
     const middle = Math.min(Math.max(h.left + h.width / 2, left + h.width / 2), pill.left - space - h.width / 2);
     handle.style.left = `${middle}px`;
     handle.style.bottom = `${innerHeight - (pill.top + pill.height / 2) - h.height / 2}px`;
+    this.handleInRow = true;
   }
   syncEditTools() {
     const palette = $("edit-tools"), toggle = $("edit-tools-toggle");
@@ -4031,7 +4042,9 @@ export class WorkspaceBoard {
     palette.hidden = !open;
     palette.classList.toggle("edit-tools-pinned", !!this.editToolsOpen);
     const handle = $("edit-tools-handle");
-    if (handle) { handle.hidden = !canvas || open; handle.setAttribute("aria-expanded", String(open)); }
+    // In the footer's row the handle stays while its rail stands above, so the press that follows the hover lands on it;
+    // above the row the rail opens in its place.
+    if (handle) { handle.hidden = !canvas || this.editToolsOpen || (open && !this.handleInRow); handle.setAttribute("aria-expanded", String(open)); }
     const current = this.panTool ? "pan" : this.commentPins?.armed ? "comment" : "pointer";
     for (const group of palette.querySelectorAll("[data-edit-choice]")) setChoice(group, [...group.querySelectorAll("[data-edit-tool]")].some(b => b.dataset.editTool === current) ? current : null);
     if (toggle) { toggle.hidden = !canvas; setPressed(toggle, !!this.editToolsOpen); }
@@ -4569,7 +4582,7 @@ export class WorkspaceBoard {
   resizePlacementBox(p, edge, dx, dy) { return resizePlacementBox(p, edge, dx, dy); }
   // Focus the card for a placement, keeping the board's Tab stop on it (the board step and the reader's return use it).
   focusPlacement(id, options) { return this.boardFocus.focusKey(`placement:${id}`, options); }
-  async deleteDecoration() { return this.whiteboard.remove(); }
+  async deleteDecoration() { await this.whiteboard.remove(); this.boardFocus.afterBar(); }
   async saveBackground(background, original = this.snapshot) {
     await this.client.guarded('updateBoard', {boardId:original.id,patch:{background}},
       [fieldFact('boardField',{boardId:original.id},original,'background')]);

@@ -69,11 +69,21 @@ export class HomeCanvas {
     this.paint();
     if(this.mode==='canvas'){this.viewport.scrollLeft=left;if(scrollY!==page[1])scrollTo(...page);}
   }
+  /** The layout chosen. While a move is held or being saved the choice shows at once and is applied when that is done. */
   setMode(mode) {
-    if(this.busy || this.holding){setSegmented(this.segments,this.mode);return;}
-    this.mode=mode==='canvas'?'canvas':'grid';
-    try{localStorage.setItem(this.key,this.mode);}catch{}
+    mode=mode==='canvas'?'canvas':'grid';
+    try{localStorage.setItem(this.key,mode);}catch{}
+    this.closeMenu();
+    if(this.busy || this.holding){this.wanted=mode;setSegmented(this.segments,mode);this.settle();return;}
+    this.wanted=null;this.mode=mode;
     this.render();this.host.syncSelection();
+  }
+  applyWanted(){if(this.wanted&&!this.busy)this.setMode(this.wanted);}
+  /** The same positions with these boards last, in their own order: the last one lies on top (paint). The saved layout keeps
+      the order of its boards, so what was moved stays on top. */
+  raise(ids){
+    const entries=Object.entries(this.positions),up=([id])=>ids.includes(id);
+    return Object.fromEntries([...entries.filter(entry=>!up(entry)),...entries.filter(up)]);
   }
   paint() {
     const canvas=this.mode==='canvas';this.viewport.classList.toggle('is-canvas',canvas);
@@ -81,9 +91,10 @@ export class HomeCanvas {
     const sort=document.querySelector('.home-sort');
     if(sort&&!!sort.disabled!==canvas){sort.disabled=canvas;setTip(sort,canvas?'Choose Grid to sort boards':'');}
     document.getElementById('sort-label').textContent=canvas?'your arrangement':SORT_LABELS[homeView.sort];
+    const order=Object.keys(this.positions);
     for(const card of this.cards()){
       const box=this.positions[card.dataset.homeBoard];
-      card.style.cssText=canvas?`position:absolute;left:${box.x}px;top:${box.y}px;width:${box.width}px;height:${box.height}px`:'';
+      card.style.cssText=canvas?`position:absolute;left:${box.x}px;top:${box.y}px;width:${box.width}px;height:${box.height}px;z-index:${order.indexOf(card.dataset.homeBoard)+1}`:'';
     }
     if(canvas){
       const boxes=this.cards().map(card=>this.positions[card.dataset.homeBoard]);
@@ -93,7 +104,7 @@ export class HomeCanvas {
       const style=getComputedStyle(this.viewport),room=this.viewport.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
       this.grid.style.width=`${Math.max(room,right)}px`;this.grid.style.height=`${bottom+200}px`;
     }else{this.grid.style.cssText='';this.grid.querySelector('.empty-card')?.removeAttribute('style');}
-    setSegmented(this.segments,this.mode);
+    setSegmented(this.segments,this.wanted || this.mode);
     this.undoButton.hidden=this.redoButton.hidden=!canvas;
     setButtonOff(this.undoButton,this.busy || !this.undo.length);
     setButtonOff(this.redoButton,this.busy || !this.redo.length);
@@ -116,15 +127,16 @@ export class HomeCanvas {
     const across=arrangePositions(kind,objects,24),down=arrangePositions(kind,objects,46);
     const next=across.map(({x},index)=>({x,y:down[index].y})),layout=copy(this.positions);
     objects.forEach((object,index)=>Object.assign(layout[object.id],next[index]));
-    this.mode='canvas';try{localStorage.setItem(this.key,'canvas');}catch{}
+    this.mode='canvas';this.wanted=null;try{localStorage.setItem(this.key,'canvas');}catch{}
     await this.save(layout);
   }
   async save(layout,{history=true}={}){
     if(this.busy)return false;
     const source=copy(this.host.workspace),before=copy(source.homeLayout);
-    if(same(before,layout)){this.paint();return false;}
+    if(same(before,layout)){this.paint();this.applyWanted();return false;}
     let done;this.saving=new Promise(resolve=>{done=resolve;});
-    this.busy=true;this.positions={...this.positions,...copy(layout)};this.paint();
+    const others=Object.entries(this.positions).filter(([id])=>!Object.hasOwn(layout || {},id));
+    this.busy=true;this.positions={...copy(layout),...Object.fromEntries(others)};this.paint();
     try{
       // updateWorkspace deliberately uses the strict revision captured from the
       // displayed Home, never a later client watermark or a weaker retry.
@@ -136,13 +148,14 @@ export class HomeCanvas {
       this.busy=false;this.paint();done();
       // Keys pressed while the move was being saved go on from where it left the board.
       for(const [ids,dx,dy] of this.queued.splice(0))this.nudge(ids,dx,dy);
+      this.applyWanted();
       this.host.drainLive();
     }
   }
   /** ⌥ + arrow. A run of presses moves the boards at once and is saved, and undone, as one move. */
   nudge(ids,dx,dy){
     if(this.busy||this.host.client.pendingWrites){this.queued.push([ids,dx,dy]);return;}
-    this.moving??={layout:copy(this.positions)};
+    if(!this.moving){this.moving={layout:copy(this.positions)};this.positions=this.raise(ids);}
     clearTimeout(this.moving.timer);
     dx=Math.max(dx,-Math.min(...ids.map(id=>this.positions[id].x)));dy=Math.max(dy,-Math.min(...ids.map(id=>this.positions[id].y)));
     for(const id of ids)this.positions[id]={...this.positions[id],x:this.positions[id].x+dx,y:this.positions[id].y+dy};
@@ -173,12 +186,12 @@ export class HomeCanvas {
       this.drag={id:e.pointerId,x:e.clientX,y:e.clientY,layout:copy(this.positions),ids,active:false};
     });
     const lift=ids=>{this.grid.classList.toggle('home-dragging',!!ids);for(const card of this.cards())card.classList.toggle('home-lifted',!!ids?.includes(card.dataset.homeBoard));};
-    const finish=async(cancel=false)=>{const drag=this.drag;if(!drag)return;this.drag=null;lift(null);if(!drag.active){this.host.drainLive();return;}swallow=true;if(cancel){this.positions=drag.layout;this.paint();this.host.drainLive();return;}await this.save(this.positions);};
+    const finish=async(cancel=false)=>{const drag=this.drag;if(!drag)return;this.drag=null;lift(null);if(!drag.active){this.applyWanted();this.host.drainLive();return;}swallow=true;if(cancel){this.positions=drag.layout;this.paint();this.applyWanted();this.host.drainLive();return;}await this.save(this.positions);};
     document.addEventListener('pointermove',e=>{
       const drag=this.drag;if(!drag||drag.id!==e.pointerId)return;
       let dx=Math.round(e.clientX-drag.x),dy=Math.round(e.clientY-drag.y);
       if(!drag.active&&Math.hypot(dx,dy)<6)return;
-      if(!drag.active)lift(drag.ids);
+      if(!drag.active){lift(drag.ids);this.positions=this.raise(drag.ids);}
       drag.active=true;getSelection()?.removeAllRanges();
       dx=Math.max(dx,-Math.min(...drag.ids.map(id=>drag.layout[id].x)));dy=Math.max(dy,-Math.min(...drag.ids.map(id=>drag.layout[id].y)));
       for(const id of drag.ids)this.positions[id]={...drag.layout[id],x:drag.layout[id].x+dx,y:drag.layout[id].y+dy};this.paint();

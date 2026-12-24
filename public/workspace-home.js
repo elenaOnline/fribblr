@@ -55,7 +55,7 @@ export function tagHomeBoards(boards, boxes = null) {
 }
 export const FALLBACK_ART = '<div class="sheet"></div><div class="sheet second"><b>Room for an idea.</b></div>';
 export const legacyCounts = (b) => [
-  Number(b.conceptCount) ? plural(b.conceptCount, "experiment") : "No experiments yet",
+  Number(b.conceptCount) ? plural(b.conceptCount, "item") : "No items yet",
   ...(b.buildingCount ? [`<span class="building">${Number(b.buildingCount)} taking shape</span>`] : []),
 ];
 /** Title, New pill, description, the kinds line and what the board holds. Counts are trusted

@@ -207,8 +207,8 @@ function updateMetadata() {
   $('board-number').hidden = !boardNumber;
   setTip($('board-title'), title);
   if (active) renderReaderChrome();
-  $('board-description').textContent = board.description || 'Working experiments and the questions they invite.';
-  $('experiment-count').textContent = `${all.length} ${all.length === 1 ? 'experiment' : 'experiments'}`;
+  $('board-description').textContent = board.description || 'Working pages and the questions they invite.';
+  $('experiment-count').textContent = `${all.length} ${all.length === 1 ? 'item' : 'items'}`;
   $('round-count').textContent = `${rounds.length} ${rounds.length === 1 ? 'exploration' : 'explorations'}`;
 }
 
@@ -964,6 +964,14 @@ function readerFillable() {
   return !!active && descriptor(active, currentVariant()).kind === 'html';
 }
 
+// A row of a % popover that comes and goes: hidden, and out of its toolbar's arrow order (followVisibility can't serve a
+// toolbar inside a closed popover: nothing in it is rendered until it opens, after the SDK has chosen where focus starts).
+function setRowOff(row, off) {
+  row.hidden = off;
+  const part = row.closest('ui-toolbar-button');
+  part.disabled = off;
+  if (off) part.setAttribute('focusable-when-disabled', 'false'); else part.removeAttribute('focusable-when-disabled');
+}
 // Window size and Version live in the % menu; Fill sits beside Fit in the pill.
 function renderSizeControls() {
   const viewer = $('reader-window');
@@ -978,6 +986,7 @@ function renderSizeControls() {
     fill.hidden = !fillable;
     setPressed(fill, size === 'fill');
   }
+  setRowOff($('reader-fill-item'), !fillable);
   renderFitControls();
   $('custom-size').textContent = customText;
   setTip($('reader-zoom-toggle'), `Zoom and view · Window: ${SIZE_NAMES[size]}${size === 'custom' ? ` ${customText}` : ''}${variant ? ` · Version: ${variant.name}` : ''}`);
@@ -1087,11 +1096,11 @@ function syncReaderNotes() {
   if (!active) return;
   const note = notes[active.key]?.note || '';
   const field = $('reader-note');
-  // Always follow a change of experiment, even mid-typing; otherwise keep the caret where the user is typing.
+  // Always follow a change of item, even mid-typing; otherwise keep the caret where the user is typing.
   if (noteFieldKey !== active.key || (field.value !== note && document.activeElement !== field)) { field.value = note; noteFieldKey = active.key; }
   const hasNote = Boolean(note.trim());
   document.querySelector('.note-dot').hidden = !hasNote;
-  $('notes-toggle').setAttribute('aria-label', hasNote ? 'Notes (this experiment has a note)' : 'Notes');
+  $('notes-toggle').setAttribute('aria-label', hasNote ? 'Notes (this item has a note)' : 'Notes');
   const starred = Boolean(notes[active.key]?.star);
   setTip($('reader-star'), starred ? 'Favorite · remove from favorites' : 'Favorite');
 }
@@ -1132,13 +1141,13 @@ function loadRevision({ focus = false } = {}) {
   readerCanvas.setResourceSize(...(['html', 'image'].includes(kind)
     ? [viewport?.width || 1000, viewport?.height || 720] : [null, null]));
   if (dialog.open) readerCanvas.rest();
-  $('active-reader').title = `${descriptor(active, variant).name} experiment`;
+  $('active-reader').title = `Item: ${descriptor(active, variant).name}`;
   const standalone = standaloneHref(active, variant);
   $('reader-standalone').hidden = !standalone;
   if (standalone) $('reader-standalone').href = standalone;
   const auto = fileVersion(active.graphItem, activeVariantId);
   activeRevision = active.graphItem ? versionStamp(auto, liveSnapshot?.items?.[active.graphItem.id]) : liveSnapshot?.concepts?.[activeSourceKey()]?.revision || null;
-  $('reader-update').textContent = auto ? `Files changed · Reload ${auto.name}` : 'New version available · Reload experiment';
+  $('reader-update').textContent = auto ? `Files changed · Reload ${auto.name}` : 'New version available · Reload item';
   $('reader-update').hidden = true;
   const href = previewHref(active, variant, readerView.theme, readerView.type, activeRevision || auto?.modifiedAt || 'initial', true);
   readerResource.reset(href);
@@ -1159,7 +1168,7 @@ function readerSequence() {
 const READER_KINDS = { html: 'Prototype', image: 'Image', markdown: 'Document', pdf: 'PDF', video: 'Video', audio: 'Audio', note: 'Note', text: 'Text', url: 'Link', file: 'File' };
 function readerKind(concept) {
   const item = concept?.graphItem;
-  if (!item) return { html: 'Prototype', image: 'Image', markdown: 'Document', pdf: 'PDF', video: 'Video' }[concept?.kind || 'html'] || 'Experiment';
+  if (!item) return { html: 'Prototype', image: 'Image', markdown: 'Document', pdf: 'PDF', video: 'Video' }[concept?.kind || 'html'] || 'Item';
   return item.category || READER_KINDS[item.content?.kind] || (item.childBoardId ? 'Board' : 'Idea');
 }
 function readerBoardTitle() { return board?.title || 'Untitled board'; }
@@ -2010,7 +2019,7 @@ function openLegacyMenu(key,anchor,event){
   content.setAttribute('aria-label',`Actions for ${concept.name}`);
   // The items keep the board's data-* names (tests and markers read them); the board's own click handlers skip SDK parts
   // ([data-slot]), so each runs once, through the action event.
-  content.innerHTML=menuItem('open','Open experiment',{disabled:unavailable,attrs:`data-open="${esc(key)}"`})
+  content.innerHTML=menuItem('open','Open item',{disabled:unavailable,attrs:`data-open="${esc(key)}"`})
     +(revisions[key]||[]).map(variant=>menuItem(`revision:${variant.id}`,`Try ${variant.name}`,{disabled:unavailable,attrs:`data-open="${esc(key)}" data-revision="${esc(variant.id)}"`})).join('')
     +(handoff?menuLink(handoff,'Handoff'):'')
     +menuItem('notes','Notes',{attrs:`data-tile-notes="${esc(key)}"`})+menuSeparator+menuItem('remove','Remove from board…',{destructive:true,className:'tk-danger',attrs:`data-remove-experiment="${esc(key)}"`});
@@ -2187,7 +2196,7 @@ function applyBoardSnapshotNow(snapshot) {
     const badge = card.querySelector('.build-badge'); badge.textContent = labels[state]; setTip(badge, entry.message || labels[state]);
     const overlay = card.querySelector('.build-overlay'); overlay.hidden = !['building', 'reserved'].includes(state);
     overlay.querySelector('strong').textContent = state === 'building' ? 'Taking shape.' : 'A place for a new idea.';
-    overlay.querySelector('span').textContent = entry.message || (state === 'building' ? 'This experiment is being built. Its preview will appear when it is ready to review.' : 'This slot is reserved for a future experiment.');
+    overlay.querySelector('span').textContent = entry.message || (state === 'building' ? 'This item is being built. Its preview will appear when it is ready to review.' : 'This slot is reserved for a future item.');
     card.querySelectorAll('[data-open]').forEach(button => button.disabled = state === 'reserved' || state === 'building');
     const frame = card.querySelector('iframe');
     if (state === 'ready' || state === 'review') {
@@ -2211,7 +2220,7 @@ function applyBoardSnapshotNow(snapshot) {
   const review = entries.filter(entry => entry.state === 'review').length;
   const ready = entries.filter(entry => entry.state === 'ready').length;
   const parts = [building ? `${building} building` : null, review ? `${review} to review` : null, ready ? `${ready} ready` : null].filter(Boolean);
-  $('live-status').textContent = `Live · ${parts.join(' · ') || 'Waiting for experiments'}`;
+  $('live-status').textContent = `Live · ${parts.join(' · ') || 'Waiting for items'}`;
   if (active) updateReaderNavigation();
 }
 
@@ -2443,14 +2452,8 @@ const zoomPopover = $('zoom-popover');
 zoomPopover.addEventListener('openchange', event => {
   if (!event.detail.value) return;
   readSelection();
-  // The preset rows are a vertical toolbar (board.html). Fit selection comes and goes with the selection: hidden, and
-  // out of the toolbar's arrow order (followVisibility can't serve a toolbar inside a closed popover: nothing in it is
-  // rendered until it opens, after the SDK has chosen where focus starts).
-  const fitSelection = $('zoom-menu').querySelector('[data-zoom-to="selection"]'), off = !graph || graph.mode !== 'canvas' || !selectionInfo.count;
-  fitSelection.hidden = off;
-  const part = fitSelection.closest('ui-toolbar-button');
-  part.disabled = off;
-  if (off) part.setAttribute('focusable-when-disabled', 'false'); else part.removeAttribute('focusable-when-disabled');
+  // The preset rows are a vertical toolbar (board.html). Fit selection comes and goes with the selection.
+  setRowOff($('zoom-menu').querySelector('[data-zoom-to="selection"]'), !graph || graph.mode !== 'canvas' || !selectionInfo.count);
   // A preset below the board's floor (Zoom to 50% on a board that fits at 80%) is unavailable, still reachable.
   const floor = measureBoardFloor();
   for (const row of $('zoom-menu').querySelectorAll('[data-zoom-to]:not([data-zoom-to="fit"]):not([data-zoom-to="selection"])')) {
@@ -2687,7 +2690,26 @@ document.addEventListener('tinka:selection', () => { readSelection(); syncFitCon
 // Selection actions use the available canvas width above the footer. Wrapping changes their height, so the drawing
 // tools are placed only after that final layout, above the bar wherever it went: an open Navigator or Inspector moves
 // the bar and resizes the footer, which brings us back here. The bar never runs into the zoom controls or the map.
+// Between two open panels the foot can be narrower than its bars. Then it gives up, one at a time and only as many as it
+// must, what can be had elsewhere (calm.css draws each): the tools key (the Tools handle, A), Fit's printed cap, the
+// legend, the words beside Fit's and Back's pictures, − and + (their keys, the % menu), Fit's count (the selection bar
+// says it), and last the map key (M).
+const FOOT_GIVES = ['tools', 'cap', 'legend', 'word', 'steps', 'count', 'map'];
+function fitFooter() {
+  const footer = document.querySelector('.canvas-footer');
+  if (!footer) return;
+  delete footer.dataset.give;
+  if (innerWidth <= 720) return;
+  const bars = footer.querySelectorAll('.kind-legend, .zoom-pill'), style = getComputedStyle(footer);
+  const room = footer.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), gap = parseFloat(style.columnGap) || 0;
+  const over = () => {
+    const widths = [...bars].map(bar => bar.offsetWidth).filter(Boolean);
+    return widths.reduce((sum, width) => sum + width + gap, -gap) > room;
+  };
+  for (let n = 1; n <= FOOT_GIVES.length && over(); n++) footer.dataset.give = FOOT_GIVES.slice(0, n).join(' ');
+}
 function placeSelectionBar() {
+  fitFooter();
   const bar = $('workspace-selection'), pill = document.querySelector('.canvas-footer .zoom-pill'), root = document.documentElement;
   const footer = document.querySelector('.canvas-footer'), tools = $('edit-tools');
   if (footer) root.style.setProperty('--update-footer-height', `${Math.ceil(footer.getBoundingClientRect().height)}px`);
@@ -2699,14 +2721,15 @@ function placeSelectionBar() {
     const p = pill.getBoundingClientRect(), f = footer.getBoundingClientRect();
     // Panels can leave very little room: keep the actions inside the window
     // rather than inheriting a negative or unusably narrow panel remainder.
-    const left = Math.min(Math.max(12, f.left + 12), Math.max(12, innerWidth - 332));
-    let right = Math.max(left + 320, Math.min(innerWidth - 12, f.right - 12));
+    const pad = f.width < 344 ? 0 : 12, left = Math.min(Math.max(12, f.left + pad), Math.max(12, innerWidth - 332));
+    let right = Math.max(left + 200, Math.min(innerWidth - 12, f.right - pad));
     let bottom = Math.max(72, innerHeight - p.top + 12);
     const map = boardMap?.visible ? boardMapElement().getBoundingClientRect() : null;
     if (map) {
       if (map.left - left - 12 >= 380) right = Math.min(right, map.left - 12);
       else bottom = Math.max(bottom, innerHeight - map.top + 12);
     }
+    bar.toggleAttribute('data-tight', right - left < 240);
     bar.style.left = `${Math.round((left + right) / 2)}px`;
     bar.style.maxWidth = `${Math.round(right - left)}px`;
     bar.style.bottom = `${Math.round(bottom)}px`;
@@ -2717,7 +2740,7 @@ function placeSelectionBar() {
   graph?.positionArrangeMenu();
 }
 let barObserved = false;
-const footerObserver = new ResizeObserver(() => placeSelectionBar());
+const footerObserver = new ResizeObserver(() => { boardMap?.resize(); placeSelectionBar(); });
 for (const element of document.querySelectorAll('.canvas-footer, .canvas-footer .zoom-pill, .canvas-footer .status-line')) footerObserver.observe(element);
 addEventListener('resize', () => { placeSelectionBar(); boardMap?.resize(); if (graph) { graph.ageZoom = null; graph.syncAges(); } });
 onPress($('board-map-toggle'), () => setMapOpen(!boardMap?.visible, { remember: true }));
@@ -3073,7 +3096,8 @@ for(const type of ['pointerdown','wheel','keydown'])viewport.addEventListener(ty
 // The stage follows window, notes and comment panel changes; a fitted Tinka stays fitted.
 new ResizeObserver(() => { if (dialog.open) readerCanvas.resize(); }).observe(readerStage);
 // The hosted left panel and the path sit just below the reader's header, however tall it wraps.
-new ResizeObserver(() => dialog.style.setProperty('--reader-header-h', `${$('reader-header').offsetHeight}px`)).observe($('reader-header'));
+// On the page, not the dialog: a toast hangs from this header too (workspace.css).
+new ResizeObserver(() => document.documentElement.style.setProperty('--reader-header-h', `${$('reader-header').offsetHeight}px`)).observe($('reader-header'));
 // The browser scrolls the canvas to reveal keyboard focus or a find-in-page match; carry that over as a pan.
 // A press on a card control never moves the board.
 viewport.style.setProperty('--cushion', `${CUSHION}px`);

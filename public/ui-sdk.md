@@ -379,7 +379,7 @@ const id = toast('Removed 2 cards.', {action: {label: 'Undo', onAction: undo}});
 - `toast(message, options)` is the only call-site API. It is synchronous and returns the toast's id; options are the
   SDK's (`type`, `action {label, onAction}`, `duration`, `id`, `priority`, `onDismiss`). Duration defaults to 6 s.
   `dismissToast(id)` closes one (all, with no id).
-- `toasts.js` builds one `ui-toast-region.workspace-toasts` per page on first use (bottom centre, labelled
+- `toasts.js` builds one `ui-toast-region.workspace-toasts` per page on first use (in the free middle of the top bar, labelled
   "Notifications") with a template holding the title, an action button and a close button, and gives it the SDK's
   default toaster through `toaster()` in `ui-sdk.js`.
 - The SDK supplies stacking (three visible), timers that pause while the pointer or focus is in the stack or the
@@ -1109,7 +1109,9 @@ the same `fr-board-list`, so one Tab stop, selection, typeahead and focus are Ho
 - Layout: a segmented control, Grid or Canvas, before the toolbar in `.home-organize`, not in it (a segmented control's
   arrows change the choice, a toolbar's move along it). The choice is remembered per workspace in this browser; the
   positions are the workspace's (`homeLayout`). A board without a position takes the grid's, or, once some have one, a
-  place below them.
+  place below them. A layout chosen while a move is held or being saved shows at once and is applied when that is done.
+- A board that was moved, by drag or by keys, lies on top of the ones it overlaps, also after a reload: `homeLayout` keeps
+  its boards in stacking order, the last on top (`raise`). Undo gives back the former order; Arrange keeps the order.
 - Undo and Redo show at the end of the toolbar on the canvas only, off through `setButtonOff` with nothing to undo.
   ⌘Z and ⇧⌘Z (Ctrl off a Mac) do the same, and wait for a move still being saved. An arrangement changed elsewhere since
   is not undone over: a toast says so.
@@ -1157,7 +1159,7 @@ capture's forced appearance (`?overview&appearance=…`) is not saved, and the m
   pin with the pointer leaves a peek, with the keyboard or with words in the field a held panel. From page to page a
   docked panel keeps its view, words and scroll.
 - Focus goes to the field on open (`initial-focus`; `none` for a peek and for a docked panel as the page loads), and
-  back to the opener on close (`final-focus="#id"`, else the SDK's rule). Tab can leave, and it stays open. A press on a
+  back to the opener on close (`final-focus="#id"`, else the SDK's rule; to the toggle when nothing had it before). Tab can leave, and it stays open. A press on a
   toggle or Find button is not a click-away (its `outside-press` is cancelled; its own click acts). The slide-in
   animation is finished on close.
 - Inside an opened item the panel moves into the reader's dialog (`host()`), with the reader's own toggle, and floats
@@ -1240,8 +1242,9 @@ to 50 / 100 / 125 % or 200 %; Fit board and Fit selection, or Fit width and Fit 
 Fill the window) look like menu rows, so they are one vertical `ui-toolbar.zoom-presets` ("Zoom presets"), as the item
 Inspector's actions are: one Tab stop, ↑/↓ with wrap, Home/End, Enter or a click chooses. The slider follows the rows as
 its own Tab stop (on the board after Fit board, in the reader after the last fit), so ↓ never walks onto it; its arrows
-change the zoom. Fit selection is hidden and out of the toolbar's order with nothing selected (`disabled` +
-`focusable-when-disabled="false"` on its part, written as the popover opens: `followVisibility` can't serve a toolbar
+change the zoom. Fit selection with nothing selected, and Fill the window on an item that is not a page, are hidden and
+out of the toolbar's order (`setRowOff` in `canvas.js`: `disabled` + `focusable-when-disabled="false"` on the part,
+written as the popover opens: `followVisibility` can't serve a toolbar
 inside a closed popover, whose items aren't rendered when the SDK picks the first focus). Focus opens on the rows' stop;
 the other controls keep their own arrows, Tab walks through and out to the next pill control; Escape and a choice return
 to %; an outside press closes them and reaches its target. A click into the experiment frame closes the reader's;
@@ -1561,8 +1564,10 @@ a bar where the rail was (`section.pointing-bar`, `data-height="float"`) and a `
   is in the grid (the tile drops `data-pointer-focus`). Show on board closes the gallery, moves the board only when the
   mark is not wholly in the free part of it (below the top bar, above the composer, beside an open map), and then into
   that part's middle, and leaves it lit until the next typing or reference.
-- In the opened item the composer covers the stage's foot: `ReaderCanvas` takes it as a bottom inset (`coverBottom`),
-  so fit, the floor and panning keep the item above it, refitted as the field grows. On the board, a press on the
+- In the opened item the composer covers the stage's foot (`ReaderCanvas` `coverBottom`). Neither starting to point nor
+  a growing message changes the item's size, its fit, zoom or place. What lies under the composer is reached by moving:
+  the wheel and Point's drag scroll the page to its end, then bring its foot up to the composer, and back down first
+  (`ReaderPlace.move`). Zooming out ends with the whole item above the composer. On the board, a press on the
   composer's own ground over a card says the spot is under the composer.
 - Keys stay in the composer (a contenteditable `role=textbox`, `data-height="sunken"`, with the comment card's @
   picker, `attachPicker`). Plain letters type, so the tools take ⌥/Alt + a letter, matched by `event.code` (⌥M types

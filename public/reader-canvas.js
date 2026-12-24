@@ -148,8 +148,9 @@ export class ReaderCanvas {
   // reader's slab, its side drawn below its box (depth.css), so the stage keeps a strip under it for the side, but
   // only when the strip costs no scale: content that fits at a zoom in the whole stage fits at that zoom here, and a
   // document fitted to the stage owns all of it, as upstream. Otherwise the side runs off the stage's bottom edge.
-  // fribblr: `coverBottom()` is the stage's foot under something that floats over it (pointing's composer): fit, the
-  // floor and panning keep the window above it, so nothing to point at sits under the composer.
+  // fribblr: `coverBottom()` is the stage's foot under something that floats over it (pointing's composer). It changes
+  // neither the fits nor a filled page's size, so nothing moves as it comes or grows; the view can go up by it, so nothing
+  // to point at stays under it, and the floor shows the whole window above it.
   insets() {
     const base = this.ownInsets(), cover = this.cover();
     return cover > base.bottom ? { ...base, bottom: cover } : base;
@@ -185,16 +186,17 @@ export class ReaderCanvas {
   get locked() { return !!this.locked_; }
   set locked(on) {
     if (this.locked === !!on) return;
-    if (on) { this.unlocked = this.saveView(); if (this.fill) this.layoutZoom = clampFillZoom(this.view.zoom); }
+    if (on) { this.unlocked = this.saveView(); if (this.floored && !this.expanded && !this.fill) this.fitted = this.floored = false; if (this.fill) this.layoutZoom = clampFillZoom(this.view.zoom); }
     this.locked_ = !!on;
     if (!on) { const before = this.unlocked; this.unlocked = null; if (before?.expanded === this.expanded) this.restoreView(before); }
   }
-  // A filled page is pinned to the stage's top left and scrolls itself, except magnified while locked.
-  pinned(zoom = this.view.zoom) { return this.fill && !(this.locked && zoom > (this.layoutZoom || 1) * (1 + 1e-3)); }
+  // A filled page is pinned to the stage's top left and scrolls itself. While locked it can be magnified, and its foot
+  // brought up from under what covers the stage's.
+  pinned(zoom = this.view.zoom) { return this.fill && !(this.locked && (zoom > (this.layoutZoom || 1) * (1 + 1e-3) || this.cover() > 0)); }
   // The stage room a filled window covers on screen, whatever its zoom.
   fillArea() {
     const { width, height } = this.area(), right = Math.max(0, Math.round(this.reserveRight?.() || 0));
-    return { width: Math.max(240, Math.floor(width - right)), height: Math.max(200, Math.floor(height - this.cover())) };
+    return { width: Math.max(240, Math.floor(width - right)), height: Math.max(200, height) };
   }
   // Its layout size: that room divided by the zoom, as ⌘+ / ⌘− give a page a smaller or larger viewport.
   fillSize() {
@@ -207,7 +209,7 @@ export class ReaderCanvas {
   fitSize() {
     if (this.fill) return this.fillSize();
     if (this.resourceSize) return this.resourceSize;
-    const { width, height } = this.area(), i = this.insets();
+    const { width, height } = this.area(), i = this.ownInsets();
     return { width: Math.max(240, Math.floor(width - i.left - i.right)), height: Math.max(200, Math.floor(height - i.top - i.bottom)) };
   }
   syncFitSize() {
@@ -215,9 +217,9 @@ export class ReaderCanvas {
     this.stage.style.setProperty('--reader-fit-w', `${width}px`);
     this.stage.style.setProperty('--reader-fit-h', `${height}px`);
   }
-  // The stage room a fitted window has.
-  fitRoom() {
-    const { width, height } = this.area(), i = this.insets();
+  // The stage room a fitted window has; `i`: the insets it keeps to (the fits take no account of a cover).
+  fitRoom(i = this.ownInsets()) {
+    const { width, height } = this.area();
     return { width: width - i.left - i.right, height: height - i.top - i.bottom };
   }
   // The fixed size the fits frame: the window, or while filled the saved size Fit returns to.
@@ -234,8 +236,10 @@ export class ReaderCanvas {
     const key = `${width} ${height} ${this.cover()} ${own} ${this.expanded} ${this.fill} ${this.fitMode} ${dataset?.size} ${this.resourceSize?.width} ${this.resourceSize?.height}`;
     if (this.measured?.key === key) return this.measured;
     const room = this.fitRoom(), { width: w, height: h } = this.fixedSize(), byWidth = room.width / w;
-    const zooms = { width: clampZoom(byWidth), page: clampZoom(Math.min(byWidth, room.height / h)) };
-    return this.measured = { key, zooms, opens: this.fitMode === 'width' ? 'width' : shapeFit(room, w, h) };
+    const page = height => clampZoom(Math.min(byWidth, height / h)), zooms = { width: clampZoom(byWidth), page: page(room.height) };
+    // The whole window in sight, above a cover too.
+    const whole = this.cover() ? page(this.fitRoom(this.insets()).height) : zooms.page;
+    return this.measured = { key, zooms, whole, opens: this.fitMode === 'width' ? 'width' : shapeFit(room, w, h) };
   }
   // The fit a Tinka opens at: the kind's rule, and for media its shape.
   defaultFit() { return this.measure().opens; }
@@ -276,8 +280,7 @@ export class ReaderCanvas {
   //   opening fit is already that.
   floorRule() {
     if (this.fill) return this.locked ? this.layoutZoom : 1;
-    const whole = this.fitZooms().page;
-    return this.expanded ? whole : Math.min(READER_FIT_MAX_ZOOM, whole);
+    return this.expanded ? this.fitZooms().page : Math.min(READER_FIT_MAX_ZOOM, this.measure().whole);
   }
   // The lowest zoom the % menu (its slider and rows) offers: the floor, but a filled page can be chosen smaller, laid
   // out wider than the stage. From there zooming in goes back up, and a zoom-out goes to the board like any from the floor.
@@ -286,16 +289,16 @@ export class ReaderCanvas {
   atFloor() { return this.view.zoom <= this.floorRule() * (1 + 1e-3); }
   // The same, from the floor measured at the last apply(): no reads, for code that runs after the view was written.
   atLastFloor() { return this.view.zoom <= (this.floor ?? this.floorRule()) * (1 + 1e-3); }
-  // Centred at the floor; it stays there as the stage changes.
+  // Centred at the floor; it stays there as the stage changes (while locked it keeps the zoom instead: resize()).
   toFloor() {
-    this.stopGlide(); this.fitted = true; this.floored = true;
+    this.stopGlide(); this.fitted = this.floored = !this.keeps();
     const zoom = this.floorRule();
     if (this.fill) { this.view = { zoom, x: 0, y: 0 }; this.syncFitSize(); }
     else { this.syncFitSize(); this.view = this.centred(this.floorRule()); }
     this.apply();
   }
   centred(zoom) {
-    const i = this.insets(), room = this.fitRoom(), { width: w, height: h } = this.fixedSize();
+    const i = this.expanded ? this.ownInsets() : this.insets(), room = this.fitRoom(i), { width: w, height: h } = this.fixedSize();
     return { zoom, x: Math.round(i.left + (room.width - w * zoom) / 2), y: Math.round(i.top + (room.height - h * zoom) / 2) };
   }
   setExpanded(on) {
@@ -317,7 +320,7 @@ export class ReaderCanvas {
   }
   fittedView({ maxZoom = Infinity } = {}) {
     if (this.fill) return { zoom: this.floorRule(), x: 0, y: 0 };
-    const i = this.insets(), room = this.fitRoom();
+    const i = this.ownInsets(), room = this.fitRoom(i);
     const { width: w, height: h } = this.fixedSize();
     const byWidth = this.currentFit() === 'width';
     const zoom = clampZoom(Math.min(maxZoom, room.width / w, byWidth ? Infinity : room.height / h));
@@ -328,10 +331,13 @@ export class ReaderCanvas {
   clamp({ zoom, x, y }) {
     // A filled window is pinned to the stage's top left at any zoom; the page scrolls itself.
     if (this.fill && this.pinned(zoom)) return { zoom: clampFillZoom(zoom), x: 0, y: 0 };
-    // Centred and bounded above the strip the slab's side stands in.
-    const { width } = this.area(), height = this.area().height - (this.fill ? this.cover() : this.insets?.().bottom ?? 0);
+    // Centred and bounded above the strip the slab's side stands in. Under a cover it may also stand higher: centred
+    // above it, or its foot brought up to it. Nothing moves it there but the person (and the floor).
+    const { width, height: stage } = this.area(), own = this.fill ? 0 : this.ownInsets?.().bottom ?? 0, cover = this.cover();
     const w = this.sheet.offsetWidth * zoom, h = this.sheet.offsetHeight * zoom;
-    return { zoom, x: w <= width ? (width - w) / 2 : Math.min(0, Math.max(width - w, x)), y: h <= height ? (height - h) / 2 : Math.min(0, Math.max(height - h, y)) };
+    const lowest = room => h <= room ? (room - h) / 2 : room - h, room = stage - own;
+    const top = h <= room ? lowest(room) : 0, low = cover > own ? Math.min(lowest(room), lowest(stage - cover)) : lowest(room);
+    return { zoom, x: w <= width ? this.fill ? 0 : (width - w) / 2 : Math.min(0, Math.max(width - w, x)), y: Math.min(top, Math.max(low, y)) };
   }
   apply({ measured = false } = {}) {
     // Measured before anything is written, so onChange can read it without forcing style and layout mid-frame.
@@ -498,10 +504,14 @@ export class ReaderCanvas {
     const to = this.clamp({ ...this.view, x: this.view.x + dx, y: this.view.y + dy }), now = this.clamp(this.view);
     return Math.abs(to.x - now.x) >= .5 || Math.abs(to.y - now.y) >= .5;
   }
+  // While locked, a view at the floor keeps its zoom as the cover grows and shrinks: the message must not resize what it
+  // is about. (Expanded, the floor takes no account of the cover, and a filled page's never does.)
+  keeps() { return this.locked && !this.expanded && !this.fill; }
   // A filled page keeps its zoom while the stage changes; a fitted view fits again, and one at the floor stays there (as
   // does one the floor has risen past).
   resize() {
-    if (this.fill) { this.syncFitSize(); this.apply(); }
+    if (this.keeps() && !this.fitted) { this.syncFitSize(); this.apply(); }
+    else if (this.fill) { this.syncFitSize(); this.apply(); }
     else if (this.fitted && !this.floored) this.rest({ maxZoom: this.fitMaxZoom ?? READER_FIT_MAX_ZOOM });
     else { this.syncFitSize(); if ((this.fitted && this.floored) || this.atFloor()) this.toFloor(); else this.apply(); }
   }

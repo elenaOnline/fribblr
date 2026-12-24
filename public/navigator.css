@@ -18,12 +18,13 @@
 .project-navigator svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 
 .project-navigator .navigator-head{display:flex;align-items:center;gap:6px;padding:12px 10px 8px 12px;flex:none}
-.project-navigator .navigator-search{position:relative;display:block;flex:1;min-width:0}
+.project-navigator .navigator-search{position:relative;display:block;flex:1;min-width:0;margin:0}
 .project-navigator .navigator-search>svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--ink-2);pointer-events:none}
-.project-navigator .navigator-search input{width:100%;height:36px;padding-left:34px;padding-right:44px;font-size:var(--type-ui)}
+/* by id, or Home's dialog fields (home.css) set the padding and the first letter lies under the glass */
+.project-navigator .navigator-search #navigator-query{width:100%;height:36px;padding:0 44px 0 34px;font-size:var(--type-ui)}
 .project-navigator .navigator-search .tk-kbd{position:absolute;right:8px;top:50%;transform:translateY(-50%);pointer-events:none}
 .project-navigator .navigator-search:has(input:not(:placeholder-shown)) .tk-kbd{display:none}
-.project-navigator .navigator-search input:not(:placeholder-shown){padding-right:10px}
+.project-navigator .navigator-search #navigator-query:not(:placeholder-shown){padding-right:10px}
 .project-navigator .navigator-views{margin:0 12px 6px;flex:none}
 .project-navigator .navigator-views .tk-seg{display:flex}
 .project-navigator .navigator-views .tk-seg>ui-segmented-control-item{flex:1 1 auto;padding:0 7px;white-space:nowrap}
@@ -38,6 +39,8 @@
 .project-navigator .navigator-row:hover{background:color-mix(in srgb, var(--ink) 5%, transparent)}
 .project-navigator .navigator-row:is(.is-here,.is-selected){background:var(--surface-chosen)}
 .project-navigator .navigator-row:is(.is-here,.is-selected) .navigator-go{color:var(--mark-blue)}
+/* Among search results only the row ↵ opens has a plate; the board you are on keeps its blue name. */
+.project-navigator [data-nav-list=find] .navigator-row.is-here:not(:hover){background:none}
 .project-navigator .navigator-text{min-width:0;padding-top:1px}
 .project-navigator .navigator-go{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:inherit;text-decoration:none;font:500 var(--type-ui)/1.3 var(--type-sans);overflow-wrap:anywhere;scroll-margin:40px 0 44px}
 .project-navigator .navigator-go.is-place{font:400 15px/1.22 var(--type-serif)}
@@ -50,7 +53,7 @@
 .project-navigator mark{background:var(--surface-chosen);color:inherit;border-radius:3px;padding:0 1px}
 
 /* The command the field points at: a tint and a ring, while the field has the focus. */
-.project-navigator:has(#navigator-query:focus) :is(.navigator-row:has(.navigator-go[data-highlighted]),.navigator-open-run[data-highlighted],.navigator-run-row[data-highlighted],.navigator-fold[data-highlighted]){background:var(--navigator-hl);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--mark-blue) 45%,transparent)}
+.project-navigator:has(#navigator-query:focus) :is(.navigator-row:has(.navigator-go[data-highlighted]),.navigator-run-row[data-highlighted],.navigator-fold[data-highlighted]),.project-navigator:has(#navigator-query:focus) .navigator-open-run[data-highlighted]::before{background:var(--navigator-hl);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--mark-blue) 45%,transparent)}
 .project-navigator:has(#navigator-query:focus) .navigator-none [data-highlighted]{outline:2px solid var(--mark-blue);outline-offset:1px}
 
 /* Pictures: an image, a few words, or a sandboxed page behind its icon until it is ready. A small flat print of the
@@ -64,9 +67,12 @@
 .project-navigator .navigator-pic>iframe[data-cover-ready]{opacity:1}
 .project-navigator .navigator-pic-text{padding:6px 7px;overflow:hidden;color:var(--ink-2);font:9px/1.35 var(--type-sans);text-align:left;overflow-wrap:anywhere}
 
-/* A run opens in place. Its control is a full-height target of its own under the row's name. */
+/* A run opens in place. Its control is a full-height target of its own under the row's name; its plate is less tall than
+   the target, which reaches over the line below. */
 .project-navigator .navigator-open-run{position:relative;z-index:2;display:inline-flex;align-items:center;gap:3px;max-width:100%;min-height:32px;margin:0 0 -4px -8px;padding:0 8px;border-radius:var(--shape-cell);color:var(--ink-2);font:var(--type-meta)/1.3 var(--type-sans);cursor:pointer;scroll-margin:40px 0 44px}
-.project-navigator .navigator-open-run:hover{background:color-mix(in srgb, var(--ink) 9%, transparent);color:var(--ink)}
+.project-navigator .navigator-open-run::before{content:'';position:absolute;inset:3px 0 5px;z-index:-1;border-radius:inherit}
+.project-navigator .navigator-open-run:hover{color:var(--ink)}
+.project-navigator .navigator-open-run:hover::before{background:color-mix(in srgb, var(--ink) 9%, transparent)}
 .project-navigator .navigator-open-run svg{width:13px;height:13px}
 .project-navigator .navigator-run{--pic-w:42px;--pic-h:28px;--pic-scale:.04375;grid-column:2/-1;position:relative;z-index:1;margin:6px 0 0;display:grid;gap:1px}
 .project-navigator .navigator-run-row{display:grid;grid-template-columns:42px minmax(0,1fr) auto;gap:8px;align-items:center;min-height:36px;margin-left:-4px;padding:4px 8px 4px 4px;border-radius:var(--shape-cell);color:var(--ink);text-decoration:none;font:var(--type-meta)/1.25 var(--type-sans);scroll-margin:40px 0 12px}

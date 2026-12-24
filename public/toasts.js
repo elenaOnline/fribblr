@@ -1,4 +1,4 @@
-// Toasts: one UI SDK toast region per page, where the old status node sat (bottom centre).
+// Toasts: one UI SDK toast region per page, in the free middle of the top bar (workspace.css).
 // toast(message, options) is the whole API; it is synchronous to callers and returns the toast's id.
 // Stacking (three visible), timers that pause while the pointer or focus is in the stack or the window is inactive,
 // F6 to reach the newest toast, Escape to dismiss it, swipe, a close button and announcements come from the SDK.
@@ -24,7 +24,7 @@ function ensure() {
     if (!region) {
       region = document.createElement('ui-toast-region');
       region.className = 'workspace-toasts';
-      region.setAttribute('side', 'bottom');
+      region.setAttribute('side', 'top');
       region.setAttribute('align', 'center');
       region.setAttribute('aria-label', 'Notifications');
       const template = document.createElement('template');

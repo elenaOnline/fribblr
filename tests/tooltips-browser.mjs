@@ -213,6 +213,8 @@ try {
   await page.keyboard.press('Escape');await sleep(120);await page.keyboard.press('Escape');await sleep(150);
 
   // Home: an exact date and a cut-off title on the same tooltip, without native titles.
+  // Boards that would all read the same carry no tags (Home says it once, under its heading), so one changed long ago.
+  await page.route(/\/api\/workspace\?view=home/,async route=>{const response=await route.fetch(),json=await response.json();json.boards.find(b=>b.id==='long').changed={at:'2025-03-04T09:00:00.000Z',what:[],basis:'recorded'};await route.fulfill({response,json});});
   await page.goto(base+'/');await page.locator('.board-card [data-age]:not([hidden])').first().waitFor();await sleep(300);
   await page.mouse.move(5,5);await sleep(900);p=await at('.board-card [data-age]:not([hidden])');await page.mouse.move(p.x,p.y);await sleep(800);
   t=await tip();check(t.n===1&&/\d{4}/.test(t.text),'Home: a relative date shows its exact time',t);

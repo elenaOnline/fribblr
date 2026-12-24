@@ -88,8 +88,8 @@ export class ReaderPlace {
     this.sheet.addEventListener('pointerleave', () => { if (mode.gesture) return; mode.pointer = null; mode.hover = null; mode.hoverSnap = null; mode.schedule(); });
     this.resize = new ResizeObserver(() => { if (mode.active && mode.reader === this) { mode.sizeSheet(); this.syncLayer(); } });
     this.resize.observe(info.stage); this.resize.observe(info.window);
-    // The composer growing (its field wraps) covers more of the stage: the item is fitted again above it, or (zoomed
-    // or moved by the user) kept clear of it as far as it can be.
+    // The composer growing (its field wraps) covers more of the stage: the item keeps its size and place, and can be
+    // moved up by that much more (reader-canvas.js coverBottom).
     this.barWatch = new ResizeObserver(() => { if (mode.active && mode.reader === this && !mode.bar.hidden) { this.info.canvas.resize?.(); this.syncLayer(); mode.schedule(); } });
     this.barWatch.observe(mode.bar);
     // The reader's zoom (--canvas-zoom on the stage): glitter is drawn again at the new zoom once it settles.
@@ -272,9 +272,16 @@ export class ReaderPlace {
     const cv = this.info.canvas;
     if (e.ctrlKey || e.metaKey) { cv.zoomAtClient(wheelZoomFactor(e), e.clientX, e.clientY, {source: wheelSource(e)}); this.mode.hoverList = null; this.mode.schedule(); return; }
     const {dx, dy} = cv.wheelDelta(e);
-    const left = this.scrollBy(e.clientX, e.clientY, dx, dy);
-    if (left.dx || left.dy) cv.panBy(-left.dx, -left.dy);
+    this.move(e.clientX, e.clientY, dx, dy);
     this.mode.schedule();
+  }
+  // By (dx, dy) client px: the content scrolls, then the window moves by what is left. A filled page brought up from
+  // under the composer goes back down first.
+  move(x, y, dx, dy) {
+    const cv = this.info.canvas, up = cv.fill && cv.view.zoom <= (cv.layoutZoom || 1) * (1 + 1e-3) ? -cv.view.y : 0;
+    if (dy < 0 && up > 0) { const back = Math.min(up, -dy); cv.panBy(0, back); dy += back; }
+    const left = this.scrollBy(x, y, dx, dy);
+    if (left.dx || left.dy) cv.panBy(-left.dx, -left.dy);
   }
   // The content's own scroll put back (leaving the mode).
   scrollTo({x, y}) {

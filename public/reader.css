@@ -205,7 +205,7 @@ button.reader-file-version-detail > span { display: flex; flex-wrap: wrap; align
   #reader-header .identity { display: contents; }
   #reader-header .reader-title-row { order: 9; flex: 1 1 100%; flex-wrap: nowrap; }
   #reader-header .reader-path { flex: 1 1 120px; margin-left: 0; }
-  #reader-header .reader-up { max-width: none; flex: 1 1 auto; }
+  #reader-header .reader-up { max-width: none; flex: 0 1 auto; }  /* as wide as its words: the empty bar beside it is not a link */
   #reader-header .reader-up::after { content: none; }  /* its divider stood between it and the title, which is on the next row */
   #reader-header .chrome-actions { margin-left: auto; }
 }

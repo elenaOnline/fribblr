@@ -74,12 +74,18 @@ try{
     assert.equal(await page.evaluate(()=>document.activeElement?.classList.contains('pointing-field')),true,'keys go to the composer');
   });
   let signIn;
-  await check('at 1000 x 610 the item at fit sits above the composer while pointing, also as the field grows to several lines',async()=>{
+  await check('at 1000 x 610 neither pointing nor a growing message changes the page; the wheel brings its foot up from under the composer',async()=>{
     await page.setViewportSize({width:1000,height:610});await page.waitForTimeout(500);
-    const fits=async()=>{const w=await page.locator('#reader-window').boundingBox(),b=await page.locator('#reader-dialog .pointing-bar').boundingBox();return {gap:Math.round(b.y-(w.y+w.height)),h:Math.round(b.height)};};
-    let f=await fits();assert.ok(f.gap>=0,`the item above the composer: ${JSON.stringify(f)}`);
+    const box=()=>page.locator('#reader-window').boundingBox(),bar=()=>page.locator('#reader-dialog .pointing-bar').boundingBox();
+    const w=await box(),stage=await page.locator('#reader-stage').boundingBox();
+    assert.ok(Math.abs(w.y-stage.y)<1.5&&w.y+w.height>(await bar()).y,`the page keeps the room under the composer: ${JSON.stringify(w)}`);
     await page.keyboard.type('a longer message that wraps '.repeat(8));await page.waitForTimeout(500);
-    f=await fits();assert.ok(f.h>60,`the field grew: ${f.h}`);assert.ok(f.gap>=0,`still above it: ${JSON.stringify(f)}`);
+    assert.ok((await bar()).height>60,'the field grew');assert.deepEqual(await box(),w,'same size and place');
+    await page.mouse.move(500,250);for(let i=0;i<30;i++){await page.mouse.wheel(0,400);await page.waitForTimeout(20);}
+    const end=await box(),b=await bar();assert.ok(end.height===w.height&&Math.abs(end.y+end.height-b.y)<20&&end.y+end.height<=b.y+1,`its foot is above the composer: ${JSON.stringify({end,b})}`);
+    await page.mouse.wheel(0,-60);await page.waitForTimeout(80);assert.ok(Math.abs((await box()).y-end.y-60)<2,'and goes back down first');
+    for(let i=0;i<30;i++){await page.mouse.wheel(0,-400);await page.waitForTimeout(20);}
+    assert.deepEqual(await box(),w,'back where it was');assert.equal(await innerScroll(),0);
     await page.keyboard.press(process.platform==='darwin'?'Meta+a':'Control+a');await page.keyboard.press('Backspace');
     await page.setViewportSize({width:1280,height:860});await page.waitForTimeout(500);
   });

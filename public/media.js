@@ -7,7 +7,7 @@ const boardId = query.get('board') || '';
 const path = query.get('path') || '';
 const remote = query.get('url') || '';
 const resourceRoot = query.get('root') || '';
-const name = query.get('name') || 'Experiment';
+const name = query.get('name') || 'Item';
 const content = $('media-content');
 const openOriginal = $('open-original');
 
@@ -120,7 +120,7 @@ if (documentTile) {
   window.addEventListener('message', event => { if (event.origin === location.origin && event.source === parent && ['tinka-annotations-refresh', 'tinka-feedback-refresh'].includes(event.data?.type)) loadMarks(); });
   try { if (parent !== window) parent.addEventListener('focus', () => loadMarks()); } catch {}
 }
-// Inside Tinka's experiment view the surrounding header already names the item and links to it.
+// Inside fribblr's opened item the surrounding header already names the item and links to it.
 if (query.get('chrome') === 'none' && parent !== window) $('media-header').hidden = true;
 window.addEventListener('message', event => {
   if (event.origin !== location.origin || event.source !== parent) return;

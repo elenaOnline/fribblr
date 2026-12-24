@@ -1398,7 +1398,7 @@ export class Whiteboard {
         if(this.readyDraft(id,draft))save.push([id,draft]);else changed++;
       }
       this.persistDrafts();this.syncLayout();
-      if(save.length)await this.host.history.group('Bring back typed words',async()=>{for(const [id] of save)await this.saveDraft(id);});
+      if(save.length)await this.host.history.group('Typed words',async()=>{for(const [id] of save)await this.saveDraft(id);});
       const back=save.filter(([id,draft])=>this.drafts.get(id)!==draft).length,entry=this.host.history.state.undo.at(-1);
       if(back)toast(back===1?'The words you were typing are back.':`The words you were typing are back in ${back} places.`,{action:'Undo',run:()=>{
         if(this.host.history.state.undo.at(-1)===entry)return this.host.replayMovement('undo',{explicit:true});

@@ -187,7 +187,7 @@ export class ProjectNavigator {
     const typing = focus && !peek;
     if (!this.isOpen) {
       this.zoneNow = 'in'; this.setState(peek ? 'peek' : 'held');
-      this.panel.removeAttribute('final-focus'); this.returnTo(opener);
+      this.panel.removeAttribute('final-focus'); this.returnTo(opener); this.before = document.activeElement;
       this.panel.setAttribute('initial-focus', typing ? '#navigator-query' : 'none');
       this.dialog.api?.open?.(); if (!this.dialog.open) this.dialog.open = true;
       this.applyDock(); this.pictures.start();
@@ -200,6 +200,9 @@ export class ProjectNavigator {
   // Focus that was never in the panel stays where it is.
   hide({restoreFocus = true} = {}) {
     if (!this.isOpen) return;
+    // Nothing had focus before (it was open with the page, or opened under the pointer): its toggle takes it, not the page.
+    if (restoreFocus && this.panel.contains(document.activeElement) && !this.panel.hasAttribute('final-focus') && (!this.before?.isConnected || this.before === document.body))
+      (this.hostButton || this.button).focus({preventScroll:true});
     if (!restoreFocus || !this.panel.contains(document.activeElement)) this.panel.setAttribute('final-focus', 'none');
     this.dialog.api?.close?.();
     if (this.isOpen) { this.dialog.open = false; this.closed(); }

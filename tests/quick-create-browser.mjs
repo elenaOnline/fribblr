@@ -111,7 +111,11 @@ try{
     assert.equal(await palette.isVisible(),false,'the rail starts tucked away');
     assert.equal(await toggle.getAttribute('aria-pressed'),'false');
     await hoverHandle();await palette.waitFor({state:'visible',timeout:2000});
-    assert.equal(await handle.isVisible(),false,'the open rail replaces the handle');
+    // In the footer's row the handle stays under the rail, so the press that follows the hover lands on it, not on the board.
+    assert.equal(await handle.getAttribute('aria-expanded'),'true');
+    await page.mouse.down();await page.mouse.up();
+    await until(()=>palette.locator('button').first().evaluate(button=>document.activeElement===button));
+    assert.equal(await palette.isVisible(),true,'pressing the handle keeps the rail and focuses its first key');
     await page.mouse.move(200,200);await palette.waitFor({state:'hidden',timeout:3000});await handle.waitFor({state:'visible'});
     // Using a drawing tool tucks it right away.
     {const before=(await decos(id)).length;await hoverHandle();await palette.waitFor({state:'visible',timeout:2000});
