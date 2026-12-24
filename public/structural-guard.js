@@ -148,3 +148,21 @@ export function structuralBaseline(op,context,{trusted=false}={}){
   }
   return {version:2,facts:facts.sort((a,b)=>`${a.kind}/${a.boardId||a.itemId||''}`.localeCompare(`${b.kind}/${b.boardId||b.itemId||''}`))};
 }
+// What an action itself is aimed at, without the rest of the board it is guarded on:
+// the named cards and drawings, where an arrow end goes, the container left or entered,
+// and the groups they are in. Their stacking is left out; a drop decides its own again.
+// An action that names nothing (a whole list) never counts as unchanged.
+export function targetsUnchanged(op,before,after){
+  const patch=op.patch||op.decoration,member=op.member||{};
+  const p=new Set([...op.placementIds||[],op.placementId,member.placementId,...(op.placements||[]).map(entry=>entry.id)].filter(Boolean));
+  const d=new Set([...op.decorationIds||[],op.decorationId,member.decorationId,op.containerId,...(op.decorations||[]).map(entry=>entry.id)].filter(Boolean));
+  for(const end of [patch?.from,patch?.to]){if(end?.placementId)p.add(end.placementId);if(end?.decorationId)d.add(end.decorationId);}
+  if(!before||!after||!p.size&&!d.size)return false;
+  const holds=entry=>(entry.container?.children||[]).some(child=>typeof child==='string'?child===member.decorationId:child.placementId===member.placementId);
+  const read=board=>JSON.stringify([
+    (board.placements||[]).filter(entry=>p.has(entry.id)).map(({id,itemId,x,y,width,height,removedAt=null,deletedAt=null,archivedAt=null})=>[id,itemId,x,y,width,height,removedAt,deletedAt,archivedAt]),
+    (board.decorations||[]).filter(entry=>d.has(entry.id)||op.member&&holds(entry)).map(({z,...entry})=>entry),
+    (board.groups||[]).filter(group=>group.placementIds.some(id=>p.has(id))||group.decorationIds.some(id=>d.has(id))),
+  ]);
+  return read(before)===read(after);
+}

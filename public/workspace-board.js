@@ -24,6 +24,7 @@ import {eventFiles,hasFileDrag,validateImportFiles,importLayout,pdfSupported,pdf
 import {CutIntent} from "./cut-intent.js";
 import {MovementHistory} from "./movement-history.js";
 import {applyOwnWrite} from "./own-writes.js";
+import {targetsUnchanged} from "./structural-guard.js";
 import {navigationGraph} from "./navigator-graph.js";
 import {sameDayWords,lastChanged,planAges,layoutAges,applyAges,drawnObstacles,ageTip,ageName,ageTagHTML,holds} from "./age-tags.js";
 import {timeHTML,everyMinute,installDateTooltip} from "./relative-dates.js";
@@ -147,6 +148,10 @@ export class WorkspaceBoard {
     this.history = new MovementHistory(this.client,config.workspaceId,() => this.updateHistoryControls());
     this.client.onState = () => { this.updateHistoryControls(); this.hooks.liveReady?.(); };
     this.arranging = 0;
+    this.arranged = Promise.resolve();
+    this.unsent = 0;
+    // A drop that still waits its turn exists only here: leaving asks first.
+    window.addEventListener("beforeunload", event => { if (this.unsent) event.preventDefault(); });
     this.dropped = new WeakMap(); // A record shown where it was dropped -> the saved record.
     this.client.onWritten = receipt => { this.snapshot = applyOwnWrite(this.snapshot,receipt,record => this.dropped.get(record) || record); };
     this.selection = new Set();
@@ -331,7 +336,7 @@ export class WorkspaceBoard {
       // Browser text editing keeps its own undo; movement replay is available
       // only when no pointer gesture or operation is still being committed.
       e.preventDefault(); e.stopImmediatePropagation();
-      if (this.pointerGesture || this.decorationGesture || this.movePending || this.historyBusy || this.pasteBusy || this.history?.busy || this.client.pendingWrites || this.saving) return;
+      if (this.pointerGesture || this.decorationGesture || this.movePending || this.historyBusy || this.pasteBusy || this.history?.busy || this.arranging || this.client.pendingWrites || this.saving) return;
       if (!e.shiftKey && this.cutIntent.active()) { this.cancelCut(); return; }
       this.replayMovement(e.shiftKey ? "redo" : "undo");
     }, true);
@@ -759,22 +764,42 @@ export class WorkspaceBoard {
   async writeArrangement(type, data, unchanged, {boardId = this.snapshot.id, source, ...options} = {}) {
     // A drop made while an earlier save is under way waits for it, so its baseline
     // holds what this tab just wrote. No board is read meanwhile: somebody else's
-    // change is still refused, never overwritten. Whole lists keep their baseline.
+    // change to the same thing is still refused, never overwritten. Whole lists keep
+    // their baseline.
     const waits = ["updatePlacement","translatePlacements","updateDecoration","move","moveContainerMember"].includes(type);
+    const earlier = this.arranged;
+    let undrop, finish;
+    this.arranged = Promise.all([earlier,new Promise(resolve => finish = resolve)]);
     this.arranging++;
-    let undrop;
+    this.unsent++;
     try {
+      if (waits && this.arranging > 1) await earlier;
       while (waits && this.client.pendingWrites) await this.client.queue.catch(() => {});
       // Explicit source is used by lifted children; the normal board defers live
       // reconciliation throughout its gesture. Legacy snapshots fail closed at
       // their original revision instead of consulting the mutable client watermark.
-      const saving = this.writeStructural(type,data,options,source || this.structuralSource());
-      undrop = this.showDropped(type,data);
-      return await saving;
+      let facts = source || this.structuralSource();
+      for (let attempt = 0;;attempt++) {
+        const saving = this.writeStructural(type,data,options,facts);
+        undrop ||= this.showDropped(type,data);
+        this.unsent--;
+        try { return await saving; }
+        catch (error) {
+          this.unsent++;
+          // A drop can restack the board, so it is guarded on all of it. When what was
+          // dropped still stands as it did, something unrelated changed: save it on the
+          // facts as they are now. A few tries, for a board others are filling.
+          if (attempt === 3 || !["GUARDED_PRECONDITION_CHANGED","WORKSPACE_REVISION_CHANGED"].includes(error.code)) throw error;
+          const latest = await this.client.get(`/api/boards/${encodeURIComponent(boardId)}`).catch(() => null);
+          if (!latest || !targetsUnchanged({type,...data},facts.boards?.find(board => board.id === boardId),latest)) throw error;
+          facts = this.structuralSource(latest);
+        }
+      }
     } catch (error) {
+      this.unsent--;
       undrop?.();
       throw error;
-    } finally { this.arranging--; }
+    } finally { this.arranging--; finish(); this.updateHistoryControls(); }
   }
   // Until its save answers, the displayed board holds a drop where it was released:
   // the next gesture starts there, and arrows stay with what they are attached to.
@@ -1204,7 +1229,7 @@ export class WorkspaceBoard {
   }
   // Work in progress blocks every board command, clicked or typed.
   commandBusy() {
-    return this.hooks.viewOnly || this.pointerGesture || this.decorationGesture || this.movePending || this.historyBusy || this.pasteBusy ||
+    return this.hooks.viewOnly || this.pointerGesture || this.decorationGesture || this.movePending || this.historyBusy || this.pasteBusy || this.arranging ||
       this.client.pendingWrites || this.saving || document.querySelector("dialog[open]");
   }
   // Keyboard and native clipboard events also yield to focused fields and panels.
@@ -1615,7 +1640,7 @@ export class WorkspaceBoard {
     }
   }
   updateHistoryControls() {
-    const busy = this.pointerGesture || this.decorationGesture || this.movePending || this.historyBusy || this.pasteBusy || this.client.pendingWrites || this.saving || this.history?.busy;
+    const busy = this.pointerGesture || this.decorationGesture || this.movePending || this.historyBusy || this.pasteBusy || this.arranging || this.client.pendingWrites || this.saving || this.history?.busy;
     for (const direction of ["undo","redo"]) {
       const button = $("workspace-" + direction);
       if (!button) continue;
@@ -1632,7 +1657,7 @@ export class WorkspaceBoard {
     if (paste) paste.disabled = !!busy;
   }
   async replayMovement(direction, {explicit = false} = {}) {
-    if (this.pointerGesture || this.decorationGesture || this.movePending || this.historyBusy || this.pasteBusy || this.history?.busy || this.client.pendingWrites || this.saving ||
+    if (this.pointerGesture || this.decorationGesture || this.movePending || this.historyBusy || this.pasteBusy || this.history?.busy || this.arranging || this.client.pendingWrites || this.saving ||
         (!explicit && document.activeElement?.closest("input,textarea,select,[contenteditable],[role=dialog]")) || document.querySelector("dialog[open]") ||
         !this.history.available(direction)) return;
     this.historyBusy = true;
@@ -2044,7 +2069,7 @@ export class WorkspaceBoard {
   async removePlacements(ids) {
     // This shared write guard deliberately permits the confirmed toolbar dialog.
     if (!ids.length || this.pointerGesture || this.decorationGesture || this.movePending ||
-        this.historyBusy || this.history?.busy || this.pasteBusy || this.client.pendingWrites || this.saving) return;
+        this.historyBusy || this.history?.busy || this.pasteBusy || this.arranging || this.client.pendingWrites || this.saving) return;
     const eligible = new Set(this.clipboardCandidates().map(p => p.id));
     if (new Set(ids).size !== ids.length || ids.some(id => !eligible.has(id))) return;
     this.movePending = true;
@@ -3420,7 +3445,7 @@ export class WorkspaceBoard {
     this.keyQueueTimer = setTimeout(tick, 16);
   }
   keysBusy() {
-    return !!(this.movePending || this.historyBusy || this.history?.busy || this.pasteBusy || this.client.pendingWrites || this.saving || this.decorationCommitting);
+    return !!(this.movePending || this.historyBusy || this.history?.busy || this.pasteBusy || this.arranging || this.client.pendingWrites || this.saving || this.decorationCommitting);
   }
   // Board commands only: plain keys, arrows, Delete/Backspace/Enter, and ⌘/Ctrl-Z, -D, -A, -G. Native
   // clipboard and browser shortcuts, fields, editors, dialogs and IME composition pass through.

@@ -1824,7 +1824,7 @@ async function reloadCanvas() {
 window.__tinkaAutoReload = async () => {
   await waitForWritesIdle(5000);
   const deadline = Date.now() + 5000;
-  while (Date.now() < deadline && (graph?.client?.pendingWrites || graph?.saving || graph?.moveCommitting || graph?.decorationCommitting || graph?.documentEditing?.state === 'saving')) {
+  while (Date.now() < deadline && (graph?.client?.pendingWrites || graph?.saving || graph?.arranging || graph?.moveCommitting || graph?.decorationCommitting || graph?.documentEditing?.state === 'saving')) {
     await new Promise(resolve => setTimeout(resolve, 30));
   }
   let readerEditing = false;
