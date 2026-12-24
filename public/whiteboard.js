@@ -550,8 +550,9 @@ export class Whiteboard {
   renderToolbar() {
     const list=this.selectedDecorations(),d=list[0],multi=list.length>1,ref=this.selectedRef(),draft=!multi&&d&&this.drafts.get(d.id);
     // The bar steps aside while a drag is under way, as in FigJam or Miro.
-    this.toolbar.hidden=this.host.hooks.viewOnly||this.host.mode!=='canvas'||!d||!!this.drag?.active||
-      (!multi&&d.sticker&&!this.objectMenuActions(list).length);
+    // (written only when it changes: this runs on every step of a drag, and any write to `hidden` restyles)
+    const off=this.host.hooks.viewOnly||this.host.mode!=='canvas'||!d||!!this.drag?.active||
+      (!multi&&d.sticker&&!this.objectMenuActions(list).length);if(this.toolbar.hidden!==!!off)this.toolbar.hidden=!!off;
     if(this.toolbar.hidden){this.closeMenu();this.positionStickerRotation();return;}
     const line=!multi&&d.type==='line',style=list.map(d=>[d.id,d.color,d.route,d.thickness,d.dashed,d.startArrow,d.endArrow,d.shape,d.textSize,d.textAlign,
       this.containerLayoutDrafts?.get(d.id)?.pending.layout??d.container?.layout]);
@@ -1007,7 +1008,7 @@ export class Whiteboard {
       this.menu.replaceChildren();
     }
     const wasOpen=!this.menu.hidden;
-    this.menu.hidden=true;this.toolbar?.querySelector('[data-whiteboard-action=more]')?.setAttribute('aria-expanded','false');
+    if(wasOpen)this.menu.hidden=true;this.toolbar?.querySelector('[data-whiteboard-action=more]')?.setAttribute('aria-expanded','false');
     if(wasOpen)reportPanel(this.menu,false);
     const opener=this.toolbar?.querySelector(`[data-whiteboard-action=${trigger}]`);
     opener?.setAttribute('aria-expanded','false');
