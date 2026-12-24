@@ -23,6 +23,7 @@ import {coverMarkup, observeCovers} from "./board-covers.js";
 import {eventFiles,hasFileDrag,validateImportFiles,importLayout,pdfSupported,pdfPreviewURL} from "./file-import.js";
 import {CutIntent} from "./cut-intent.js";
 import {MovementHistory} from "./movement-history.js";
+import {applyOwnWrite} from "./own-writes.js";
 import {navigationGraph} from "./navigator-graph.js";
 import {sameDayWords,lastChanged,planAges,layoutAges,applyAges,drawnObstacles,ageTip,ageName,ageTagHTML,holds} from "./age-tags.js";
 import {timeHTML,everyMinute,installDateTooltip} from "./relative-dates.js";
@@ -145,6 +146,9 @@ export class WorkspaceBoard {
     this.client = new WorkspaceClient(config, snapshot.revision,{readOnly:!!hooks.viewOnly});
     this.history = new MovementHistory(this.client,config.workspaceId,() => this.updateHistoryControls());
     this.client.onState = () => { this.updateHistoryControls(); this.hooks.liveReady?.(); };
+    this.arranging = 0;
+    this.dropped = new WeakMap(); // A record shown where it was dropped -> the saved record.
+    this.client.onWritten = receipt => { this.snapshot = applyOwnWrite(this.snapshot,receipt,record => this.dropped.get(record) || record); };
     this.selection = new Set();
     this.selectedFileVersions = new Map();
     // Drawn elements selected with cards (a mixed group) share Whiteboard's decorationSelection.
@@ -715,12 +719,12 @@ export class WorkspaceBoard {
   }
   async refresh({ saveReview = true, afterRender } = {}) {
     // A live refresh must not reset an in-progress pointer gesture.
-    if (this.pointerGesture || this.decorationGesture || this.moveCommitting || this.whiteboard?.editing || this.documentEditing) { this.pointerRefreshPending = true; return; }
+    if (this.pointerGesture || this.decorationGesture || this.moveCommitting || this.arranging || this.whiteboard?.editing || this.documentEditing) { this.pointerRefreshPending = true; return; }
     if (saveReview && this.pendingReview.size && !this.saving) await this.saveReview([], {});
     const snapshot = await this.client.get(
       `/api/boards/${encodeURIComponent(this.snapshot.id)}`,
     );
-    if (this.pointerGesture || this.decorationGesture || this.moveCommitting || this.whiteboard?.editing || this.documentEditing) { this.pointerRefreshPending = true; return; }
+    if (this.pointerGesture || this.decorationGesture || this.moveCommitting || this.arranging || this.whiteboard?.editing || this.documentEditing) { this.pointerRefreshPending = true; return; }
     // A read started before a completed operation must not roll its UI back.
     if (snapshot.revision < Math.max(this.snapshot.revision, this.client.revision)) return;
     this.pointerRefreshPending = false;
@@ -733,7 +737,7 @@ export class WorkspaceBoard {
   // Typing in the open comment card holds nothing: it is outside the board and updates itself in place.
   liveBlocked() {
     const focused = document.activeElement;
-    return !!(this.documentEditing || this.pointerGesture || this.decorationGesture || this.decorationCommitting || this.moveCommitting || this.movePending ||
+    return !!(this.documentEditing || this.pointerGesture || this.decorationGesture || this.decorationCommitting || this.moveCommitting || this.movePending || this.arranging ||
       this.whiteboard?.editing || this.whiteboard?.finishing || this.client.pendingWrites || this.historyBusy || this.history?.busy || this.pasteBusy || this.saving ||
       focused?.closest("input,textarea,select,[contenteditable]") && !focused.closest(".ct-card") || document.querySelector("dialog.workspace-dialog[open]"));
   }
@@ -752,11 +756,51 @@ export class WorkspaceBoard {
   writeStructural(type, data, options = {}, source = this.structuralSource()) {
     return this.client.structural(type,data,source,options);
   }
-  writeArrangement(type, data, unchanged, {boardId = this.snapshot.id, source, ...options} = {}) {
-    // Explicit source is used by lifted children; the normal board defers live
-    // reconciliation throughout its gesture. Legacy snapshots fail closed at
-    // their original revision instead of consulting the mutable client watermark.
-    return this.writeStructural(type,data,options,source || this.structuralSource());
+  async writeArrangement(type, data, unchanged, {boardId = this.snapshot.id, source, ...options} = {}) {
+    // A drop made while an earlier save is under way waits for it, so its baseline
+    // holds what this tab just wrote. No board is read meanwhile: somebody else's
+    // change is still refused, never overwritten. Whole lists keep their baseline.
+    const waits = ["updatePlacement","translatePlacements","updateDecoration","move","moveContainerMember"].includes(type);
+    this.arranging++;
+    let undrop;
+    try {
+      while (waits && this.client.pendingWrites) await this.client.queue.catch(() => {});
+      // Explicit source is used by lifted children; the normal board defers live
+      // reconciliation throughout its gesture. Legacy snapshots fail closed at
+      // their original revision instead of consulting the mutable client watermark.
+      const saving = this.writeStructural(type,data,options,source || this.structuralSource());
+      undrop = this.showDropped(type,data);
+      return await saving;
+    } catch (error) {
+      undrop?.();
+      throw error;
+    } finally { this.arranging--; }
+  }
+  // Until its save answers, the displayed board holds a drop where it was released:
+  // the next gesture starts there, and arrows stay with what they are attached to.
+  showDropped(type, data) {
+    const placed = new Map(), drawn = new Map(), {dx,dy} = data;
+    if (type === "updatePlacement") placed.set(data.placementId,() => data.patch);
+    if (type === "updateDecoration") drawn.set(data.decorationId,() => data.patch);
+    if (type === "translatePlacements") {
+      for (const id of data.placementIds) placed.set(id,p => ({x:p.x + dx,y:p.y + dy}));
+      for (const id of data.decorationIds || []) drawn.set(id,d => this.shiftedDecoration(d,dx,dy));
+    }
+    const saved = new Map();
+    const show = (list, moved) => list?.map(record => {
+      if (!moved.has(record.id)) return record;
+      const shown = {...record,...moved.get(record.id)(record)};
+      saved.set(shown,record); this.dropped.set(shown,record);
+      return shown;
+    });
+    this.snapshot = {...this.snapshot,
+      ...(placed.size ? {placements:show(this.snapshot.placements,placed)} : {}),
+      ...(drawn.size ? {decorations:show(this.snapshot.decorations,drawn)} : {})};
+    return () => {
+      const back = list => list?.map(record => saved.get(record) || record);
+      this.snapshot = {...this.snapshot,placements:back(this.snapshot.placements),
+        ...(drawn.size ? {decorations:back(this.snapshot.decorations)} : {})};
+    };
   }
   syncGeometry(overrides) {
     this.whiteboard?.sync(overrides);
@@ -2166,7 +2210,9 @@ export class WorkspaceBoard {
     popover.querySelector("[data-context-board]")?.addEventListener("click", () => { this.closeContext(); this.navigate(item.childBoardId); });
     let presentationSource=this.structuralSource();
     let presentationRecord=structuredClone(this.snapshot.placements.find(p=>p.id===id));
-    popover.querySelectorAll("[data-presentation]").forEach(button => button.onclick = async () => {
+    // A second choice waits for the first to be saved: it is guarded on what that one wrote.
+    let choosing = Promise.resolve();
+    popover.querySelectorAll("[data-presentation]").forEach(button => button.onclick = () => choosing = choosing.then(async () => {
       const placement = presentationRecord;
       const presentation = { mode: "card", ...(placement.presentation || {}), mode:button.dataset.presentation };
       const patch = { presentation };
@@ -2182,7 +2228,7 @@ export class WorkspaceBoard {
         presentationSource=this.structuralSource();
         presentationRecord=structuredClone(this.snapshot.placements.find(p=>p.id===id));
       } catch (error) { showFailure(error); }
-    });
+    }));
     const latestPlacement=()=>this.snapshot.placements.find(entry=>entry.id===id);
     this.contextPaperSync=bindInspectorColor(popover.querySelector(".inspector-paper"),{
       label:"Paper color palette",options:[...tilePaperChoices,...drawingPalette],role:"paper",
@@ -2794,7 +2840,7 @@ export class WorkspaceBoard {
     }, true);
     window.addEventListener("pointerdown", e => {
       if (this.panTool || this.mode !== "canvas" || e.button !== 0 || e.isPrimary === false || e.pointerType === "touch" ||
-          e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || this.movePending || drag || marquee || pointers.size) return;
+          e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || this.movePending || this.arranging > 1 || drag || marquee || pointers.size) return;
       const element = e.target.closest?.("#world [data-decoration]");
       if (!element ||
           e.target.closest("button,input,textarea,select,[contenteditable],[data-endpoint],[data-decoration-resize],[data-port]")) return;
@@ -2875,7 +2921,7 @@ export class WorkspaceBoard {
     viewport.addEventListener(
       "pointerdown",
       (e) => {
-        if (this.panTool || this.mode !== "canvas" || e.button !== 0 || this.movePending || pointers.size > 1) return;
+        if (this.panTool || this.mode !== "canvas" || e.button !== 0 || this.movePending || this.arranging > 1 || pointers.size > 1) return;
         if (drag && drag.pointerId !== e.pointerId) {
           cancel();
           return;
@@ -3134,8 +3180,8 @@ export class WorkspaceBoard {
           }
           return;
         }
+        // The next drag may start while a drop is being saved; its own drop then waits.
         if (!done.resize && (done.entries.length > 1 || done.decorations?.length)) {
-          this.movePending = true;
           this.moveCommitting = true;
           let saved = false;
           try {
@@ -3159,13 +3205,11 @@ export class WorkspaceBoard {
               : `Could not confirm the positions. Check the latest board before trying again. ${error.message}`);
           } finally {
             this.moveCommitting = false;
-            this.movePending = false;
             this.updateHistoryControls();
             drainRefresh();
           }
           return;
         }
-        this.movePending = true;
         this.moveCommitting = true;
         try {
           await this.writeArrangement("updatePlacement", {
@@ -3182,7 +3226,6 @@ export class WorkspaceBoard {
           this.rebuild();
         } finally {
           this.moveCommitting = false;
-          this.movePending = false;
           this.updateHistoryControls();
           drainRefresh();
         }

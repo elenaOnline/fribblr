@@ -1481,7 +1481,7 @@ export class Whiteboard {
       if(e.target.closest('#viewport')&&!e.target.closest('.whiteboard-ports'))this.clearSelection({finishEdit:true,focus:false});
       return;
     }
-    if(this.host.mode!=='canvas'||e.button!==0||e.isPrimary===false||document.querySelector('dialog[open]')||this.host.pointerGesture||this.host.movePending)return;
+    if(this.host.mode!=='canvas'||e.button!==0||e.isPrimary===false||document.querySelector('dialog[open]')||this.host.pointerGesture||this.host.movePending||this.host.arranging>1)return;
     const task=e.target.closest('[data-deco-task]');
     if(task){this.captureTask(task);return;}
     if(e.target.closest('input,textarea,[contenteditable]'))return;
@@ -1628,7 +1628,9 @@ export class Whiteboard {
             ...(done.next.textSizing!==done.d.textSizing?{textSizing:done.next.textSizing}:{})};
           if(patch.x===startBox.x&&patch.y===startBox.y&&patch.width===startBox.width&&patch.height===startBox.height&&!('textSizing' in patch))patch=null;
         }else if(done.d.type==='line'){
-          const {id,...rest}=done.next;patch=rest;
+          // Only what the drag changed: a color or caption may have been saved meanwhile.
+          const changed=Object.entries(done.next).filter(([key,value])=>JSON.stringify(value)!==JSON.stringify(done.d[key]));
+          patch=changed.length?Object.fromEntries(changed):null;
         }else{
           patch={x:done.next.x,y:done.next.y};
           if(patch.x===startBox.x&&patch.y===startBox.y)patch=null;
