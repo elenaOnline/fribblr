@@ -36,12 +36,15 @@ export class HomeCanvas {
     this.undo=[];this.redo=[];
     this.historyKey=`tinka/${host.config.workspaceId}/home-layout-history`;
     try{const history=JSON.parse(sessionStorage.getItem(this.historyKey));if(history?.version===1&&Array.isArray(history.undo)&&Array.isArray(history.redo)){this.undo=history.undo.slice(-50);this.redo=history.redo.slice(-50);}}catch{}
-    this.positions={};this.queued=[];
+    this.positions={};this.queued=[];this.waiting=0;this.run=0;
     this.arrangeMenu=new ArrangeMenu({run:kind=>this.arrange(kind)});
     this.gestures();
   }
-  /** The displayed positions belong to the user right now: an open Arrange menu, a drag, or keys still moving a board. */
-  get holding(){return this.arrangeMenu.isOpen||!!this.drag||!!this.moving;}
+  /** The displayed positions belong to the user right now: an open Arrange menu, a drag, keys still moving a board, or a
+      move waiting for the one before it to be saved. */
+  get holding(){return this.arrangeMenu.isOpen||!!this.drag||!!this.moving||!!this.waiting;}
+  /** Another write of Home's is under way (not a move's own): its result has to be read before a board can move. */
+  get blocked(){return !!this.host.client.pendingWrites&&!this.busy&&!this.waiting;}
   rememberHistory(){try{sessionStorage.setItem(this.historyKey,JSON.stringify({version:1,undo:this.undo,redo:this.redo}));}catch{}}
   cards(){return [...this.grid.querySelectorAll('[data-home-board]')];}
   editableCards(){return this.cards().filter(card=>card.dataset.homeItem);}
@@ -78,7 +81,7 @@ export class HomeCanvas {
     this.wanted=null;this.mode=mode;
     this.render();this.host.syncSelection();
   }
-  applyWanted(){if(this.wanted&&!this.busy)this.setMode(this.wanted);}
+  applyWanted(){if(this.wanted&&!this.busy&&!this.waiting)this.setMode(this.wanted);}
   /** The same positions with these boards last, in their own order: the last one lies on top (paint). The saved layout keeps
       the order of its boards, so what was moved stays on top. */
   raise(ids){
@@ -114,7 +117,7 @@ export class HomeCanvas {
   closeMenu(){this.arrangeMenu.close();}
   openMenu(anchor,event){
     if(this.arrangeMenu.isOpen){this.closeMenu();return;}
-    const count=this.objects().length;if(count<2 || this.busy)return;
+    const count=this.objects().length;if(count<2)return;
     this.arrangeMenu.open(anchor,{event,count,side:'top',returnTo:'.home-selection-bar [data-home-action="arrange"]'});
     if(this.menuWatched)return;
     this.menuWatched=true;
@@ -122,7 +125,7 @@ export class HomeCanvas {
     this.arrangeMenu.ui.root.addEventListener('openchange',event=>{if(!event.detail.value)queueMicrotask(()=>this.host.drainLive());});
   }
   async arrange(kind){
-    const objects=this.objects();if(this.busy || objects.length<(kind.startsWith('distribute')?3:2))return;
+    const objects=this.objects();if(objects.length<(kind.startsWith('distribute')?3:2))return;
     // Tidy leaves the grid's own gaps (home.css), so a tidied Home is no wider than the grid was.
     const across=arrangePositions(kind,objects,24),down=arrangePositions(kind,objects,46);
     const next=across.map(({x},index)=>({x,y:down[index].y})),layout=copy(this.positions);
@@ -130,20 +133,31 @@ export class HomeCanvas {
     this.mode='canvas';this.wanted=null;try{localStorage.setItem(this.key,'canvas');}catch{}
     await this.save(layout);
   }
+  /** Shows a layout at once and saves it, after the moves before it: one made while another is being saved is not lost. If
+      that one fails, what was built on it is dropped with it. */
   async save(layout,{history=true}={}){
-    if(this.busy)return false;
+    const others=Object.entries(this.positions).filter(([id])=>!Object.hasOwn(layout || {},id));
+    this.positions={...copy(layout),...Object.fromEntries(others)};
+    if(this.busy){
+      const run=this.run;
+      this.waiting++;this.paint();
+      while(this.busy&&run===this.run)await this.saving;
+      if(run!==this.run)return false;
+      this.waiting--;
+    }
     const source=copy(this.host.workspace),before=copy(source.homeLayout);
     if(same(before,layout)){this.paint();this.applyWanted();return false;}
     let done;this.saving=new Promise(resolve=>{done=resolve;});
-    const others=Object.entries(this.positions).filter(([id])=>!Object.hasOwn(layout || {},id));
-    this.busy=true;this.positions={...copy(layout),...Object.fromEntries(others)};this.paint();
+    this.busy=true;this.paint();
     try{
       // updateWorkspace deliberately uses the strict revision captured from the
       // displayed Home, never a later client watermark or a weaker retry.
       await this.host.client.structural('updateWorkspace',{patch:{homeLayout:layout}},source);
+      // What is displayed is now that revision with this layout, also when a next move keeps the refresh waiting.
+      this.host.workspace={...this.host.workspace,homeLayout:copy(layout),revision:this.host.client.revision};
       if(history){this.undo.push({before,after:copy(layout)});if(this.undo.length>50)this.undo.shift();this.redo=[];this.rememberHistory();}
       await this.host.refresh();return true;
-    }catch(error){this.queued=[];showFailure(error);await this.host.refresh().catch(()=>{});return false;}
+    }catch(error){this.queued=[];this.drop();showFailure(error);await this.host.refresh().catch(()=>{});return false;}
     finally{
       this.busy=false;this.paint();done();
       // Keys pressed while the move was being saved go on from where it left the board.
@@ -152,9 +166,11 @@ export class HomeCanvas {
       this.host.drainLive();
     }
   }
+  /** A move could not be saved: the ones made since go with it, and Home shows what is stored. */
+  drop(){this.run++;this.waiting=0;clearTimeout(this.moving?.timer);this.moving=null;if(this.drag){this.drag=null;this.lift(null);}}
   /** ⌥ + arrow. A run of presses moves the boards at once and is saved, and undone, as one move. */
   nudge(ids,dx,dy){
-    if(this.busy||this.host.client.pendingWrites){this.queued.push([ids,dx,dy]);return;}
+    if(this.blocked){this.queued.push([ids,dx,dy]);return;}
     if(!this.moving){this.moving={layout:copy(this.positions)};this.positions=this.raise(ids);}
     clearTimeout(this.moving.timer);
     dx=Math.max(dx,-Math.min(...ids.map(id=>this.positions[id].x)));dy=Math.max(dy,-Math.min(...ids.map(id=>this.positions[id].y)));
@@ -165,8 +181,8 @@ export class HomeCanvas {
   settle(){const moving=this.moving;if(!moving)return;clearTimeout(moving.timer);this.moving=null;return this.save(copy(this.positions));}
   async replay(redo){
     // ⌘Z right after a move waits for that move to be saved.
-    this.settle();await this.saving;
-    if(this.busy || this.drag || this.host.client.pendingWrites)return;
+    await this.settle();while(this.busy || this.waiting)await this.saving;
+    if(this.drag || this.host.client.pendingWrites)return;
     const from=redo?this.redo:this.undo,to=redo?this.undo:this.redo,entry=from.at(-1);if(!entry)return;
     await this.host.refresh();
     if(!same(this.host.workspace.homeLayout,redo?entry.before:entry.after)){toast('Home’s arrangement changed elsewhere. Review it before undoing.');return;}
@@ -180,12 +196,13 @@ export class HomeCanvas {
       swallow=false;
       if(this.drag){finish(true);return;}
       const card=e.target.closest('[data-home-item]');
-      if(this.mode!=='canvas'||this.busy||this.moving||this.host.client.pendingWrites||!card||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||e.target.closest('button,input,textarea,select')||modalOpen())return;
+      if(this.mode!=='canvas'||this.blocked||!card||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||e.target.closest('button,input,textarea,select')||modalOpen())return;
+      this.settle();
       const selected=this.host.selected.has(card.dataset.homeItem);
       const ids=selected?this.objects().map(object=>object.id):[card.dataset.homeBoard];
       this.drag={id:e.pointerId,x:e.clientX,y:e.clientY,layout:copy(this.positions),ids,active:false};
     });
-    const lift=ids=>{this.grid.classList.toggle('home-dragging',!!ids);for(const card of this.cards())card.classList.toggle('home-lifted',!!ids?.includes(card.dataset.homeBoard));};
+    const lift=this.lift=ids=>{this.grid.classList.toggle('home-dragging',!!ids);for(const card of this.cards())card.classList.toggle('home-lifted',!!ids?.includes(card.dataset.homeBoard));};
     const finish=async(cancel=false)=>{const drag=this.drag;if(!drag)return;this.drag=null;lift(null);if(!drag.active){this.applyWanted();this.host.drainLive();return;}swallow=true;if(cancel){this.positions=drag.layout;this.paint();this.applyWanted();this.host.drainLive();return;}await this.save(this.positions);};
     document.addEventListener('pointermove',e=>{
       const drag=this.drag;if(!drag||drag.id!==e.pointerId)return;

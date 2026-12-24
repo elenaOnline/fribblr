@@ -34,7 +34,7 @@
    board (workspace-board.js sayAge) where the foot is wide enough for it. The parts
    are named: `> :not(…)` or `> *` after a :has() makes every step of a drag restyle the whole page. */
 .canvas-footer:has(> .kind-legend:not([hidden])) .status-line:not(:has(#save-status:is([data-state="error"], [data-state="local"]), #live-refresh:not([hidden]), #live-status[data-connection="offline"], .update-chip, .update-refresh)) :is(#save-status, #live-status, #live-refresh, #round-status) { display: none; }
-.canvas-footer:has(> .kind-legend:not([hidden])) .status-line { flex: 1 1 auto; justify-content: flex-start; padding-left: 14px; }
+.canvas-footer:has(> .kind-legend:not([hidden])) .status-line { justify-content: flex-start; }
 @media (max-width: 1280px) { .canvas-footer:has(> .kind-legend:not([hidden])) .status-line:not(:has(#save-status:is([data-state="error"], [data-state="local"]), #live-refresh:not([hidden]), #live-status[data-connection="offline"], .update-chip, .update-refresh)) { display: none; } }
 
 /* Narrower, or beside an open Inspector: the names stay (they are what say which colour is which kind) and the counts

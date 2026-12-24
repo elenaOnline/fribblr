@@ -32,6 +32,7 @@ import {eventFiles,hasFileDrag,validateImportFiles,importLayout,pdfSupported,pdf
 import {CutIntent} from "./cut-intent.js";
 import {MovementHistory} from "./movement-history.js";
 import {applyOwnWrite} from "./own-writes.js";
+import {targetsUnchanged} from "./structural-guard.js";
 import {navigationGraph} from "./navigator-graph.js";
 import {sameDayWords,lastChanged,planAges,layoutAges,applyAges,drawnObstacles,ageTip,ageName,ageTagHTML,holds} from "./age-tags.js";
 import {exactTimeHTML,everyMinute} from "./relative-dates.js";
@@ -188,6 +189,10 @@ export class WorkspaceBoard {
     this.history = new MovementHistory(this.client,config.workspaceId,() => this.updateHistoryControls());
     this.client.onState = () => { this.updateHistoryControls(); this.hooks.liveReady?.(); };
     this.arranging = 0;
+    this.arranged = Promise.resolve();
+    this.unsent = 0;
+    // A drop that still waits its turn exists only here: leaving asks first.
+    window.addEventListener("beforeunload", event => { if (this.unsent) event.preventDefault(); });
     this.dropped = new WeakMap(); // A record shown where it was dropped -> the saved record.
     this.client.onWritten = receipt => { this.snapshot = applyOwnWrite(this.snapshot,receipt,record => this.dropped.get(record) || record); };
     this.selection = new Set();
@@ -382,7 +387,7 @@ export class WorkspaceBoard {
       // Browser text editing keeps its own undo; movement replay is available
       // only when no pointer gesture or operation is still being committed.
       e.preventDefault(); e.stopImmediatePropagation();
-      if (this.pointerGesture || this.decorationGesture || this.movePending || this.historyBusy || this.pasteBusy || this.history?.busy || this.client.pendingWrites || this.saving) return;
+      if (this.pointerGesture || this.decorationGesture || this.movePending || this.historyBusy || this.pasteBusy || this.history?.busy || this.arranging || this.client.pendingWrites || this.saving) return;
       if (!e.shiftKey && this.cutIntent.active()) { this.cancelCut(); return; }
       this.replayMovement(e.shiftKey ? "redo" : "undo");
     }, true);
@@ -874,22 +879,42 @@ export class WorkspaceBoard {
   async writeArrangement(type, data, unchanged, {boardId = this.snapshot.id, source, ...options} = {}) {
     // A drop made while an earlier save is under way waits for it, so its baseline
     // holds what this tab just wrote. No board is read meanwhile: somebody else's
-    // change is still refused, never overwritten. Whole lists keep their baseline.
+    // change to the same thing is still refused, never overwritten. Whole lists keep
+    // their baseline.
     const waits = ["updatePlacement","translatePlacements","updateDecoration","move","moveContainerMember"].includes(type);
+    const earlier = this.arranged;
+    let undrop, finish;
+    this.arranged = Promise.all([earlier,new Promise(resolve => finish = resolve)]);
     this.arranging++;
-    let undrop;
+    this.unsent++;
     try {
+      if (waits && this.arranging > 1) await earlier;
       while (waits && this.client.pendingWrites) await this.client.queue.catch(() => {});
       // Explicit source is used by lifted children; the normal board defers live
       // reconciliation throughout its gesture. Legacy snapshots fail closed at
       // their original revision instead of consulting the mutable client watermark.
-      const saving = this.writeStructural(type,data,options,source || this.structuralSource());
-      undrop = this.showDropped(type,data);
-      return await saving;
+      let facts = source || this.structuralSource();
+      for (let attempt = 0;;attempt++) {
+        const saving = this.writeStructural(type,data,options,facts);
+        undrop ||= this.showDropped(type,data);
+        this.unsent--;
+        try { return await saving; }
+        catch (error) {
+          this.unsent++;
+          // A drop can restack the board, so it is guarded on all of it. When what was
+          // dropped still stands as it did, something unrelated changed: save it on the
+          // facts as they are now. A few tries, for a board others are filling.
+          if (attempt === 3 || !["GUARDED_PRECONDITION_CHANGED","WORKSPACE_REVISION_CHANGED"].includes(error.code)) throw error;
+          const latest = await this.client.get(`/api/boards/${encodeURIComponent(boardId)}`).catch(() => null);
+          if (!latest || !targetsUnchanged({type,...data},facts.boards?.find(board => board.id === boardId),latest)) throw error;
+          facts = this.structuralSource(latest);
+        }
+      }
     } catch (error) {
+      this.unsent--;
       undrop?.();
       throw error;
-    } finally { this.arranging--; }
+    } finally { this.arranging--; finish(); this.updateHistoryControls(); }
   }
   // Until its save answers, the displayed board holds a drop where it was released:
   // the next gesture starts there, and arrows stay with what they are attached to.
@@ -976,10 +1001,9 @@ export class WorkspaceBoard {
     }
     const el = $("age-status"), bar = el?.closest(".status-line"); // (its parent is its tooltip trigger)
     if (!line || !el) return !!line;
-    // Measured only when the words or the window changed, never on each step of a zoom.
-    const key = `${innerWidth} ${bar.textContent}`;
-    if (this.ageRoom?.key !== key) this.ageRoom = { key, seen:el.getClientRects().length > 0 && bar.scrollWidth <= bar.clientWidth + 1 };
-    if (!this.ageRoom.seen) el.hidden = true;
+    // Measured only when the words, the window or what the foot gave up changed, never on each step of a zoom.
+    const key = () => `${innerWidth} ${bar.closest(".canvas-footer")?.dataset.give || ""} ${bar.textContent}`;
+    if (this.ageRoom?.key !== key()) { this.hooks.fitFoot?.(); this.ageRoom = { key:key(), seen:el.getClientRects().length > 0 }; }
     return this.ageRoom.seen;
   }
   // A saved file changes dates without changing the board. Read them once and put them on the cards in
@@ -1359,7 +1383,7 @@ export class WorkspaceBoard {
   }
   // Work in progress blocks every board command, clicked or typed.
   commandBusy() {
-    return this.hooks.viewOnly || this.pointerGesture || this.decorationGesture || this.movePending || this.historyBusy || this.pasteBusy ||
+    return this.hooks.viewOnly || this.pointerGesture || this.decorationGesture || this.movePending || this.historyBusy || this.pasteBusy || this.arranging ||
       this.client.pendingWrites || this.saving || document.querySelector("dialog[open],ui-dialog-content[data-open][aria-modal=true],ui-alert-dialog-content[data-open]");
   }
   // Keyboard and native clipboard events also yield to focused fields and panels.
@@ -1779,7 +1803,7 @@ export class WorkspaceBoard {
     this.updateHistoryControls();
   }
   updateHistoryControls() {
-    const busy = this.pointerGesture || this.decorationGesture || this.decorationCommitting || this.movePending || this.historyBusy || this.pasteBusy || this.client?.pendingWrites || this.saving || this.history?.busy;
+    const busy = this.pointerGesture || this.decorationGesture || this.decorationCommitting || this.movePending || this.historyBusy || this.pasteBusy || this.arranging || this.client?.pendingWrites || this.saving || this.history?.busy;
     for (const direction of ["undo","redo"]) {
       const button = $("workspace-" + direction);
       if (!button) continue;
@@ -1798,7 +1822,7 @@ export class WorkspaceBoard {
     if (paste) setButtonOff(paste, !!busy);
   }
   async replayMovement(direction, {explicit = false} = {}) {
-    if (this.pointerGesture || this.decorationGesture || this.movePending || this.historyBusy || this.pasteBusy || this.history?.busy || this.client.pendingWrites || this.saving ||
+    if (this.pointerGesture || this.decorationGesture || this.movePending || this.historyBusy || this.pasteBusy || this.history?.busy || this.arranging || this.client.pendingWrites || this.saving ||
         (!explicit && document.activeElement?.closest("input,textarea,select,[contenteditable],[role=dialog]")) || document.querySelector("dialog[open],ui-dialog-content[data-open][aria-modal=true],ui-alert-dialog-content[data-open]") ||
         !this.history.available(direction)) return;
     this.historyBusy = true;
@@ -2244,7 +2268,7 @@ export class WorkspaceBoard {
   async removePlacements(ids) {
     // This shared write guard deliberately permits the confirmed toolbar dialog.
     if (!ids.length || this.pointerGesture || this.decorationGesture || this.movePending ||
-        this.historyBusy || this.history?.busy || this.pasteBusy || this.client.pendingWrites || this.saving) return;
+        this.historyBusy || this.history?.busy || this.pasteBusy || this.arranging || this.client.pendingWrites || this.saving) return;
     const eligible = new Set(this.clipboardCandidates().map(p => p.id));
     if (new Set(ids).size !== ids.length || ids.some(id => !eligible.has(id))) return;
     this.movePending = true;
@@ -2480,9 +2504,11 @@ export class WorkspaceBoard {
     let presentationSource=this.structuralSource();
     let presentationRecord=structuredClone(this.snapshot.placements.find(p=>p.id===id));
     // A second choice waits for the first to be saved: it is guarded on what that one wrote.
-    let choosing = Promise.resolve();
-    const applyAppearance = choice => choosing = choosing.then(() => saveAppearance(choice));
-    const saveAppearance = async ({ mode: chosen }) => {
+    let choosing = Promise.resolve(), lastChoice = null;
+    const applyAppearance = choice => { lastChoice = choice; return choosing = choosing.then(() => saveAppearance(choice)); };
+    // The control shows the last choice, so a save says nothing to it; one that fails puts it back, unless another follows.
+    const saveAppearance = async choice => {
+      const { mode: chosen } = choice;
       const placement = presentationRecord;
       const presentation = { mode: "card", ...(placement.presentation || {}), mode:chosen };
       const patch = { presentation };
@@ -2493,11 +2519,13 @@ export class WorkspaceBoard {
       try {
         await this.writeStructural("updatePlacement", { boardId: this.snapshot.id, placementId: id, patch },{},presentationSource);
         Object.assign(placement, patch);
-        setSegmented(popover.querySelector(".workspace-appearance-buttons"), presentation.mode || "card");
         await this.refresh();
         presentationSource=this.structuralSource();
         presentationRecord=structuredClone(this.snapshot.placements.find(p=>p.id===id));
-      } catch (error) { showFailure(error); }
+      } catch (error) {
+        if (choice === lastChoice) setSegmented(popover.querySelector(".workspace-appearance-buttons"), presentationRecord?.presentation?.mode || "card");
+        showFailure(error);
+      }
     };
     onSegmented(popover.querySelector(".workspace-appearance-buttons"), value => applyAppearance({ mode: value }));
     const latestPlacement=()=>this.snapshot.placements.find(entry=>entry.id===id);
@@ -3767,7 +3795,7 @@ export class WorkspaceBoard {
     this.keyQueueTimer = setTimeout(tick, 16);
   }
   keysBusy() {
-    return !!(this.movePending || this.historyBusy || this.history?.busy || this.pasteBusy || this.client.pendingWrites || this.saving || this.decorationCommitting);
+    return !!(this.movePending || this.historyBusy || this.history?.busy || this.pasteBusy || this.arranging || this.client.pendingWrites || this.saving || this.decorationCommitting);
   }
   // Board commands only: plain keys, arrows, Delete/Backspace/Enter, and ⌘/Ctrl-Z, -D, -A, -G. Native
   // clipboard and browser shortcuts, fields, editors, dialogs and IME composition pass through.
@@ -3963,6 +3991,14 @@ export class WorkspaceBoard {
       // Carry focus into the rail, onto its Tab stop (a pointer's focus lets the rail tuck again, pointer-focus.js).
       requestAnimationFrame(() => (palette.querySelector('button[tabindex="0"]') || palette.querySelector("button"))?.focus());
     });
+    // A rail that appeared under a still pointer is not what a press in the next moment was aimed at.
+    let astray = false;
+    for (const type of ["pointerdown","pointerup","mousedown","mouseup","click"]) palette.addEventListener(type, event => {
+      const at = this.railUnderPointer;
+      if (type === "pointerdown") astray = !!at && performance.now() - at.time < 500 && Math.hypot(event.clientX - at.x, event.clientY - at.y) < 6;
+      if (!astray || type === "click" && !event.detail) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+    }, true);
     palette.addEventListener("pointerenter", () => clearTimeout(this.editToolsTuckTimer));
     palette.addEventListener("pointerleave", () => this.scheduleTuckEditTools());
     palette.addEventListener("focusout", event => { if (!palette.contains(event.relatedTarget)) this.scheduleTuckEditTools(); });
@@ -4054,26 +4090,27 @@ export class WorkspaceBoard {
     const map = narrow ? $("board-map") : null;
     const mapTop = map && !map.hidden ? map.getBoundingClientRect().top : innerHeight;
     palette.style.bottom = `${Math.max(footerSpace,innerHeight-selectedTop+8,innerHeight-mapTop+8)}px`;
-    if (handle && !handle.hidden) this.positionToolsHandle(handle, footer, palette.style.bottom);
+    if (handle && !handle.hidden && !this.positionToolsHandle(handle, footer, palette.style.bottom))
+      palette.style.bottom = `${parseFloat(palette.style.bottom) + handle.offsetHeight + 10}px`;
   }
   // The handle rests in the footer's own row, between the legend (or the status words) and the view pill, where it covers
-  // none of the board that the footer does not already; without room there it sits above the row, where the rail opens.
+  // none of the board that the footer does not already; without room there it sits above the row. Its rail opens over it
+  // either way, never in its place, so the press that follows the hover lands on the handle and not on a tool.
   positionToolsHandle(handle, footer, above) {
-    this.handleInRow = false;
     handle.style.left = $("edit-tools").style.left;
     handle.style.bottom = above;
     const pill = footer?.querySelector(".zoom-pill")?.getBoundingClientRect(), h = handle.getBoundingClientRect();
-    if (!pill?.width || !h.width) return;
+    if (!pill?.width || !h.width) return false;
     // The row's own parts say when they change size (a count, the Back key, a status message).
     this.footerParts ||= {seen:new WeakSet(), observer:new ResizeObserver(() => this.positionEditTools())};
-    const parts = [...footer.querySelectorAll(".kind-legend, .status-line :is(span, button, a)")];
+    const parts = [...footer.querySelectorAll(".kind-legend, .status-line")];
     for (const el of [...parts, footer.querySelector(".zoom-pill")]) if (!this.footerParts.seen.has(el)) { this.footerParts.seen.add(el); this.footerParts.observer.observe(el); }
     const space = 12, left = Math.max(footer.getBoundingClientRect().left, ...parts.map(el => el.getBoundingClientRect()).filter(r => r.width && r.left < pill.left).map(r => r.right)) + space;
-    if (pill.left - space - left < h.width) return;
+    if (pill.left - space - left < h.width) return false;
     const middle = Math.min(Math.max(h.left + h.width / 2, left + h.width / 2), pill.left - space - h.width / 2);
     handle.style.left = `${middle}px`;
     handle.style.bottom = `${innerHeight - (pill.top + pill.height / 2) - h.height / 2}px`;
-    this.handleInRow = true;
+    return true;
   }
   syncEditTools() {
     const palette = $("edit-tools"), toggle = $("edit-tools-toggle");
@@ -4083,16 +4120,21 @@ export class WorkspaceBoard {
     $("viewport").classList.toggle("canvas-pan-tool",!!this.panTool);
     if (!canvas) this.editToolsExpanded = false;
     const open = canvas && (this.editToolsOpen || this.editToolsExpanded);
+    const appears = open && palette.hidden;
     palette.hidden = !open;
     palette.classList.toggle("edit-tools-pinned", !!this.editToolsOpen);
     const handle = $("edit-tools-handle");
-    // In the footer's row the handle stays while its rail stands above, so the press that follows the hover lands on it;
-    // above the row the rail opens in its place.
-    if (handle) { handle.hidden = !canvas || this.editToolsOpen || (open && !this.handleInRow); handle.setAttribute("aria-expanded", String(open)); }
+    const rests = handle && !handle.hidden;
+    if (handle) { handle.hidden = !canvas || this.editToolsOpen; handle.setAttribute("aria-expanded", String(open)); }
     const current = this.panTool ? "pan" : this.commentPins?.armed ? "comment" : "pointer";
     for (const group of palette.querySelectorAll("[data-edit-choice]")) setChoice(group, [...group.querySelectorAll("[data-edit-tool]")].some(b => b.dataset.editTool === current) ? current : null);
     if (toggle) { toggle.hidden = !canvas; setPressed(toggle, !!this.editToolsOpen); }
+    if (handle && rests === handle.hidden) this.hooks.fitFoot?.();
     this.positionEditTools();
+    if (appears) {
+      const r = palette.getBoundingClientRect(), p = this.toolsPointer;
+      this.railUnderPointer = p && p.x >= r.left && p.x <= r.right && p.y >= r.top - 8 && p.y <= r.bottom + 8 ? { ...p, time:performance.now() } : null;
+    }
   }
   // A mixed group: cards (this.selection) with drawn elements (this.decorationSelection),
   // made by the selection box or ⌘A. It moves, deletes and duplicates together.

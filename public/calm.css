@@ -104,12 +104,15 @@ body .canvas-footer {
 }
 body .canvas-footer > * { pointer-events: auto; }
 body .canvas-footer .status-line {
-  align-self: center; flex: 0 1 auto; min-width: 0; height: 28px; padding: 0 10px; gap: 12px;
-  border-radius: var(--shape-bar); background: transparent;
-  box-shadow: none; color: var(--ink-2); font: 400 var(--type-meta)/1.3 var(--type-sans);  /* words, not numbers: sans */
+  align-self: center; flex: 0 1 auto; min-width: 0; height: 44px; box-sizing: border-box; padding: 0 14px; gap: 12px;
+  border-radius: var(--shape-bar); background: var(--surface-frame);
+  box-shadow: 0 0 0 1px var(--line-edge), var(--cast-float); color: var(--ink-2); font: 400 var(--type-meta)/1.3 var(--type-sans);  /* words, not numbers: sans */
   container-type: normal; overflow: hidden; white-space: nowrap;
 }
 body .canvas-footer .status-line > * { flex: none; }
+body .canvas-footer .status-line > :is(#save-status, #live-status) { flex: 0 1 auto; }
+body .canvas-footer .status-line[data-bare] { display: none; }
+@media (min-width: 721px) { body .canvas-footer .status-line { --float-rim: transparent; --float-cast: 0 0 transparent; } }  /* a chip on this ground has none of its own */
 body .canvas-footer #live-status { color: var(--ink-2); font-weight: 400; }  /* live is a state, not a choice: no blue */
 body .canvas-footer #live-status::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--ink-2); vertical-align: 1px; }
 body .canvas-footer #live-status:empty { display: none; }
@@ -686,7 +689,10 @@ body :is(.canvas-footer, .reader-footer) .zoom-pill .board-map-toggle[aria-press
 /* A quiet status line steps aside while the selection bar needs its place. */
 /* The Inspector takes the right edge; the map moves aside with the zoom controls. */
 @media (min-width: 721px) { body:has(#workspace-item-controls, #board-info:not([hidden])) .board-map { right: 388px; } }
-/* What the foot gives up between two open panels (canvas.js fitFooter), in its order. */
+/* What the foot gives up between two open panels (canvas.js fitFooter), in its order: first the status words that ask
+   for nothing, each whole or not at all. */
+.canvas-footer[data-give~="live"] #live-status[data-connection="live"], .canvas-footer[data-give~="saved"] #save-status:not([data-state="error"], [data-state="local"]),
+.canvas-footer[data-give~="age"] #age-status { display: none !important; }
 .canvas-footer[data-give~="tools"] #edit-tools-toggle, .canvas-footer[data-give~="cap"] .zoom-pill .tk-kbd,
 .canvas-footer[data-give~="legend"] .kind-legend, .canvas-footer[data-give~="steps"] :is(#zoom-minus, #zoom-plus),
 .canvas-footer[data-give~="count"] .fit-count, .canvas-footer[data-give~="map"] :is(.board-map-toggle, .zoom-pill .tk-divider) { display: none !important; }

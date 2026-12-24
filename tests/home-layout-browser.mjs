@@ -50,6 +50,15 @@ try{
   const first=cards.first(),id=await first.getAttribute('data-home-board'),beforeDrag=await saved(),box=await first.boundingBox();
   await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2+50,box.y+box.height/2+35,{steps:8});await page.mouse.up();await wait(async()=>(await saved())[id].x===beforeDrag[id].x+50);
   assert(page.url().replace(/\/$/,'')===base,'drag does not open the board');
+  // Moves that follow each other faster than they are saved are all kept, each with its own undo.
+  {
+    await page.route('**/api/operations',async route=>{await new Promise(done=>setTimeout(done,400));await route.continue();});
+    const start=await saved(),drag=async(dx,dy)=>{const at=await first.boundingBox();await page.mouse.move(at.x+80,at.y+80);await page.mouse.down();await page.mouse.move(at.x+80+dx,at.y+80+dy,{steps:4});await page.mouse.up();};
+    await drag(20,10);await drag(30,0);await first.locator('[role=option]').focus();await page.keyboard.press('Alt+ArrowRight');await drag(0,15);
+    await wait(async()=>{const now=(await saved())[id];return now.x===start[id].x+51&&now.y===start[id].y+25;});
+    await page.unroute('**/api/operations');
+    for(const [x,y] of [[51,10],[50,10],[20,10],[0,0]]){await page.keyboard.press('ControlOrMeta+z');await wait(async()=>{const now=(await saved())[id];return now.x===start[id].x+x&&now.y===start[id].y+y;});}
+  }
   // The board moved last lies on top, also after a reload: the saved layout keeps the order.
   const top=()=>cards.evaluateAll(all=>all.sort((a,b)=>b.style.zIndex-a.style.zIndex)[0].dataset.homeBoard);
   assert.equal(await top(),id);assert.equal(Object.keys(await saved()).at(-1),id);

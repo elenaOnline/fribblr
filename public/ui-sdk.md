@@ -379,7 +379,7 @@ const id = toast('Removed 2 cards.', {action: {label: 'Undo', onAction: undo}});
 - `toast(message, options)` is the only call-site API. It is synchronous and returns the toast's id; options are the
   SDK's (`type`, `action {label, onAction}`, `duration`, `id`, `priority`, `onDismiss`). Duration defaults to 6 s.
   `dismissToast(id)` closes one (all, with no id).
-- `toasts.js` builds one `ui-toast-region.workspace-toasts` per page on first use (just under the top bar, labelled
+- `toasts.js` builds one `ui-toast-region.workspace-toasts` per page on first use (just under the top bar, in the middle of the room a side panel leaves, labelled
   "Notifications") with a template holding the title, an action button and a close button, and gives it the SDK's
   default toaster through `toaster()` in `ui-sdk.js`.
 - The SDK supplies stacking (three visible), timers that pause while the pointer or focus is in the stack or the
@@ -1115,10 +1115,11 @@ the same `fr-board-list`, so one Tab stop, selection, typeahead and focus are Ho
 - Undo and Redo show at the end of the toolbar on the canvas only, off through `setButtonOff` with nothing to undo.
   ⌘Z and ⇧⌘Z (Ctrl off a Mac) do the same, and wait for a move still being saved. An arrangement changed elsewhere since
   is not undone over: a toast says so.
+- A drag, a run of keys or an Arrange made while the one before it is being saved shows at once and is saved after it
+  (`save`); if a save fails, what was built on it goes back with it.
 - Keys: plain arrows move focus; ⌥ + arrow moves the focused board, with the selection when it is part of it, 1 px, 10
   with Shift; with no board focused, the selection. A run of presses shows at once and is one save and one undo step
-  (`nudge`, `settle`: when ⌥ comes up, or 400 ms after the last press); presses during a save go on from where it left
-  the board.
+  (`nudge`, `settle`: when ⌥ comes up, or 400 ms after the last press).
 - Pointer: a drag starts after 6 px and carries the selection when the board is in it; a click still opens the board.
   Escape, a lost pointer or leaving the window puts the boards back.
 - Arrange is the shared menu (§ Arrange menu), opened above the bar. Tidy keeps the grid's own gaps, 24 px across and 46

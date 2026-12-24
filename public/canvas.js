@@ -159,7 +159,7 @@ async function fetchBoard() {
   if (!response.ok) throw new Error(`Board metadata unavailable (${response.status})`);
   const data = await response.json();
   if (data.schemaVersion === 2) {
-    if (!graph) graph = new WorkspaceBoard(appConfig, data, { concepts:()=>all, active:()=>active, zoom:()=>zoom, shiftOrigin:(dx,dy)=>{if(dx||dy){view.x-=dx*zoom;view.y-=dy*zoom;resting=false;shiftSavedViews(dx,dy);}}, shiftViewport:(dx,dy)=>{if(dx||dy)moveView(view.x+dx,view.y+dy);}, holdView:()=>{resting=false;}, revealPlacements:revealPlacements, frame:placements=>{const to=fitSelectionView(placements,fitArea(),1);if(to){zoom=to.zoom;moveView(to.x,to.y);}}, revealTarget:placement=>{const fit=Math.min((viewport.clientWidth-80)/placement.width,(viewport.clientHeight-80)/placement.height,1);changeZoom(fit);const rect=world.getBoundingClientRect(),region=viewport.getBoundingClientRect();moveView(view.x+region.left+viewport.clientWidth/2-(rect.left+(placement.x+graph.origin.x+placement.width/2)*zoom),view.y+region.top+viewport.clientHeight/2-(rect.top+(placement.y+graph.origin.y+placement.height/2)*zoom));}, preview:(c,version)=>previewHref(c,version,'paper',100,versionStamp(version,liveSnapshot?.items?.[c.graphItem.id])), layout:()=>{ if(resting)rest();else applyView(); contentChanged(); }, mode:mode=>{ if(mode==='canvas'){zoom=1;settleCushion();}else{viewport.scrollLeft=0;viewport.scrollTop=0;} requestAnimationFrame(syncMapAvailability); }, fit:(kind,area)=>runFit(kind==='smart'?smartFitTarget():kind,area), toggleMap:()=>setMapOpen(!boardMap.visible,{remember:true}), reloadReader:()=>loadRevision(), saveStatus:setSaveStatus, openOwner:()=>{const c=graph.ownerConcept();if(c)openReader(c.key);}, closeReader:()=>closeReader(), flushNotes:flushNoteEdits, liveReady:()=>{void drainLiveUpdates().catch(()=>{});}, data:acceptGraphData, editNote:(key,anchor)=>openTileNote(key,anchor), readerChanged:()=>{if(active&&dialog.open)renderReaderChrome();}, currentView:()=>({zoom,x:view.x,y:view.y,resting,round:rounds[currentRound]?.id}), zoomOutChanged:()=>{boardMinusState=null;applyView();}, viewOnly:overview });
+    if (!graph) graph = new WorkspaceBoard(appConfig, data, { concepts:()=>all, active:()=>active, zoom:()=>zoom, shiftOrigin:(dx,dy)=>{if(dx||dy){view.x-=dx*zoom;view.y-=dy*zoom;resting=false;shiftSavedViews(dx,dy);}}, shiftViewport:(dx,dy)=>{if(dx||dy)moveView(view.x+dx,view.y+dy);}, holdView:()=>{resting=false;}, revealPlacements:revealPlacements, frame:placements=>{const to=fitSelectionView(placements,fitArea(),1);if(to){zoom=to.zoom;moveView(to.x,to.y);}}, revealTarget:placement=>{const fit=Math.min((viewport.clientWidth-80)/placement.width,(viewport.clientHeight-80)/placement.height,1);changeZoom(fit);const rect=world.getBoundingClientRect(),region=viewport.getBoundingClientRect();moveView(view.x+region.left+viewport.clientWidth/2-(rect.left+(placement.x+graph.origin.x+placement.width/2)*zoom),view.y+region.top+viewport.clientHeight/2-(rect.top+(placement.y+graph.origin.y+placement.height/2)*zoom));}, preview:(c,version)=>previewHref(c,version,'paper',100,versionStamp(version,liveSnapshot?.items?.[c.graphItem.id])), layout:()=>{ if(resting)rest();else applyView(); contentChanged(); }, mode:mode=>{ if(mode==='canvas'){zoom=1;settleCushion();}else{viewport.scrollLeft=0;viewport.scrollTop=0;} requestAnimationFrame(syncMapAvailability); }, fit:(kind,area)=>runFit(kind==='smart'?smartFitTarget():kind,area), toggleMap:()=>setMapOpen(!boardMap.visible,{remember:true}), reloadReader:()=>loadRevision(), saveStatus:setSaveStatus, fitFoot:() => fitFooter(), openOwner:()=>{const c=graph.ownerConcept();if(c)openReader(c.key);}, closeReader:()=>closeReader(), flushNotes:flushNoteEdits, liveReady:()=>{void drainLiveUpdates().catch(()=>{});}, data:acceptGraphData, editNote:(key,anchor)=>openTileNote(key,anchor), readerChanged:()=>{if(active&&dialog.open)renderReaderChrome();}, currentView:()=>({zoom,x:view.x,y:view.y,resting,round:rounds[currentRound]?.id}), zoomOutChanged:()=>{boardMinusState=null;applyView();}, viewOnly:overview });
     graph.hooks.revealBox = revealBox;
     graph.hooks.restoreView = restoreBoardView;
     // Pointing mode's zoom chords (⌥= ⌥− ⌥0 ⌥1, pointing-mode.js): the board's own steps, 100% and fit, announced.
@@ -2259,7 +2259,9 @@ async function drainLiveUpdates(){
 }
 function applyBoardSnapshot(snapshot){pendingLiveSnapshot=snapshot;return drainLiveUpdates();}
 function refreshManifest(){liveManifestPending=true;return drainLiveUpdates();}
-document.addEventListener('focusout',()=>queueMicrotask(()=>{void drainLiveUpdates().catch(()=>{});}));
+// Once the focus has arrived where it was going: between a field's blur and the next control's focus nothing has it, and an
+// update applied then gives it to the canvas, which closes the menu under a press and loses its click.
+document.addEventListener('focusout',()=>setTimeout(()=>{void drainLiveUpdates().catch(()=>{});},0));
 document.addEventListener('close',()=>queueMicrotask(()=>{void drainLiveUpdates().catch(()=>{});}),true);
 async function refreshManifestNow() {
   if(graph){await graph.refresh({saveReview:false});return;}
@@ -2305,7 +2307,7 @@ async function reloadCanvas() {
 window.__tinkaAutoReload = async () => {
   await waitForWritesIdle(5000);
   const deadline = Date.now() + 5000;
-  while (Date.now() < deadline && (graph?.client?.pendingWrites || graph?.saving || graph?.moveCommitting || graph?.decorationCommitting || graph?.documentEditing?.state === 'saving')) {
+  while (Date.now() < deadline && (graph?.client?.pendingWrites || graph?.saving || graph?.arranging || graph?.moveCommitting || graph?.decorationCommitting || graph?.documentEditing?.state === 'saving')) {
     await new Promise(resolve => setTimeout(resolve, 30));
   }
   let readerEditing = false;
@@ -2691,22 +2693,37 @@ document.addEventListener('tinka:selection', () => { readSelection(); syncFitCon
 // tools are placed only after that final layout, above the bar wherever it went: an open Navigator or Inspector moves
 // the bar and resizes the footer, which brings us back here. The bar never runs into the zoom controls or the map.
 // Between two open panels the foot can be narrower than its bars. Then it gives up, one at a time and only as many as it
-// must, what can be had elsewhere (calm.css draws each): the tools key (the Tools handle, A), Fit's printed cap, the
+// must, what can be had elsewhere (calm.css draws each): the status words that ask for nothing (Live, Saved, last the
+// date), the tools key (the Tools handle, A), Fit's printed cap, the
 // legend, the words beside Fit's and Back's pictures, − and + (their keys, the % menu), Fit's count (the selection bar
 // says it), and last the map key (M).
-const FOOT_GIVES = ['tools', 'cap', 'legend', 'word', 'steps', 'count', 'map'];
+const FOOT_GIVES = ['live', 'saved', 'age', 'tools', 'cap', 'legend', 'word', 'steps', 'count', 'map'];
 function fitFooter() {
   const footer = document.querySelector('.canvas-footer');
   if (!footer) return;
+  const status = footer.querySelector('.status-line');
   delete footer.dataset.give;
+  status.removeAttribute('data-bare');
   if (innerWidth <= 720) return;
-  const bars = footer.querySelectorAll('.kind-legend, .zoom-pill'), style = getComputedStyle(footer);
+  const bars = footer.querySelectorAll('.kind-legend, .status-line, .zoom-pill'), style = getComputedStyle(footer);
   const room = footer.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), gap = parseFloat(style.columnGap) || 0;
-  const over = () => {
+  // The status words also make room for the Tools handle, which otherwise stands on the board above the row.
+  const handle = $('edit-tools-handle'), tools = handle?.offsetWidth ? handle.offsetWidth + gap : 0;
+  const over = (extra = 0) => {
     const widths = [...bars].map(bar => bar.offsetWidth).filter(Boolean);
-    return widths.reduce((sum, width) => sum + width + gap, -gap) > room;
+    return widths.reduce((sum, width) => sum + width + gap, extra - gap) > room;
   };
-  for (let n = 1; n <= FOOT_GIVES.length && over(); n++) footer.dataset.give = FOOT_GIVES.slice(0, n).join(' ');
+  const says = () => [...status.querySelectorAll('span, button, a')].some(el => el.offsetWidth);
+  // The status words at their whole width; a line with nothing left to say takes its ground with it.
+  status.style.flex = 'none';
+  if (!says()) status.setAttribute('data-bare', '');
+  for (let n = 1; n <= FOOT_GIVES.length && over(n <= 3 ? tools : 0); n++) {
+    footer.dataset.give = FOOT_GIVES.slice(0, n).join(' ');
+    if (!says()) status.setAttribute('data-bare', '');
+    // What is left of them needs the reader: it shortens with an ellipsis before the view controls lose a key.
+    if (FOOT_GIVES[n - 1] === 'age' && status.querySelector('#save-status, #live-status:not([data-connection="live"])')?.offsetWidth) status.style.flex = '';
+  }
+  status.style.flex = '';
 }
 function placeSelectionBar() {
   fitFooter();
@@ -2742,6 +2759,8 @@ function placeSelectionBar() {
 let barObserved = false;
 const footerObserver = new ResizeObserver(() => { boardMap?.resize(); placeSelectionBar(); });
 for (const element of document.querySelectorAll('.canvas-footer, .canvas-footer .zoom-pill, .canvas-footer .status-line')) footerObserver.observe(element);
+// Words that come back to a line with no ground change no size: what the line says is watched itself.
+new MutationObserver(fitFooter).observe(document.querySelector('.canvas-footer .status-line'), {subtree:true, childList:true, characterData:true, attributes:true, attributeFilter:['hidden', 'data-state', 'data-connection']});
 addEventListener('resize', () => { placeSelectionBar(); boardMap?.resize(); if (graph) { graph.ageZoom = null; graph.syncAges(); } });
 onPress($('board-map-toggle'), () => setMapOpen(!boardMap?.visible, { remember: true }));
 // Dots, Grid or Plain: a per-board view preference kept in this browser.

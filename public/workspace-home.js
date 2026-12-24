@@ -142,7 +142,8 @@ export class WorkspaceHome {
     this.landFromZoomOut();
     this.liveDirty=false;
     this.stopLive=watchChanges(this.config,{onChange:()=>{this.liveDirty=true;return this.drainLive();},onConnection:connected=>{if(!connected&&document.body.classList.contains("tinka-updating"))return;document.getElementById("connection").textContent=connected?"Live on this Mac":"Reconnecting";document.querySelector(".live")?.classList.toggle("offline",!connected);}});
-    document.addEventListener("focusout",()=>queueMicrotask(()=>this.drainLive()));
+    // Once the focus has arrived where it was going (as on a board, canvas.js).
+    document.addEventListener("focusout",()=>setTimeout(()=>this.drainLive(),0));
     document.addEventListener("close",()=>this.drainLive(),true);
     return true;
   }

@@ -403,13 +403,16 @@
 .workspace-kept button { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-decoration: underline; cursor: pointer; }
 /* Toasts: a UI SDK toast region; each toast is an ink float. It stands just under the top bar, in the middle,
    the one place no control stands in: the foot has the zoom keys, the Tools handle, the selection bar and Quick jot, the
-   sides have the panels, and the bar has the board's name. So a toast keeps its place whatever opens or is selected. */
+   sides have the panels, and the bar has the board's name. With a side panel open it stands in the middle of the room
+   beside it, or between the two (--panel-left, --panel-right: what they take, with a gap). */
 .workspace-toasts {
+  --panel-left: 0px;
+  --panel-right: 0px;
   position: fixed;
   top: 60px;
-  left: 50%;
+  left: calc((100vw + var(--panel-left) - var(--panel-right)) / 2);
   translate: -50% 0;
-  width: clamp(220px, calc(100vw - 600px), 420px);
+  width: min(clamp(220px, calc(100vw - 600px), 420px), calc(100vw - var(--panel-left) - var(--panel-right)));
   height: var(--toast-front-height, 0px);
   z-index: 100;
   pointer-events: none;
@@ -449,6 +452,12 @@
 .workspace-toast:is([data-starting-style], [data-ending-style]) { opacity: 0; }
 .workspace-toast[data-swiping] { transition: none; }
 @media (prefers-reduced-motion: reduce) { .workspace-toast { transition-property: opacity; } }
+@media (min-width: 721px) {
+  body:has(#workspace-item-controls, :is(#board-info, #reader-info):not([hidden])) .workspace-toasts { --panel-right: 376px; }
+}
+@media (min-width: 900px) {
+  body:is(.navigator-docked, :has(#project-navigator:not([hidden], [data-state="peek"]))) .workspace-toasts { --panel-left: 412px; }
+}
 @media (max-width: 720px) { .workspace-toasts { top: 64px; width: min(420px, calc(100vw - 24px)); } }
 /* An opened item's bar can take a second row (reader.css, 1023px). */
 body:has(#reader-dialog[open]) .workspace-toasts { top: calc(var(--reader-header-h, 52px) + 8px); }

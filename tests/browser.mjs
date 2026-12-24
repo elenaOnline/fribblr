@@ -937,6 +937,8 @@ try{
   await h.locator('#reader-type').focus();
   await h.keyboard.press('ArrowRight');
   assert.equal(await h.locator('#reader-type').getAttribute('aria-valuetext'),'115%');
+  // A live update waits while the slider has the focus; the press that takes it away still counts.
+  await main(['status','--config',a.config,'--board','sweep-short','r0/c1','review','Arrives while the slider is in use']);await h.waitForTimeout(1500);
   await h.locator('#reader-theme').click();
   assert.equal(await h.locator('#reader-theme').getAttribute('aria-checked'),'true');
   await h.locator('#size-menu [data-size="compact"]').click();
