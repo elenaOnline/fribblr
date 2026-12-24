@@ -20,6 +20,9 @@ async function fixture(t){
   await writeFile(path.join(root,'work/page.html'),'<!doctype html><h1>Example</h1>');
   await writeFile(path.join(root,'work/picture.png'),PNG);
   const config=await loadConfig(configPath);
+  const server=await listen(config,{port:0,persist:true});
+  const url=`http://127.0.0.1:${server.address().port}/`;
+  t.after(async()=>{await new Promise(resolve=>server.close(resolve));await rm(root,{recursive:true,force:true});});
   await callTool(config,'workspace.update',{patch:{resourceRoots:{work:{path:'../../work'}}}});
   await callTool(config,'board.create',{id:'looks',title:'Looks'});
   await callTool(config,'board.create',{id:'shortlist',title:'Shortlist'});
@@ -29,9 +32,6 @@ async function fixture(t){
   const missing=await add({title:'Gone',content:{kind:'html',resource:{rootId:'work',path:'gone.html'}}});
   const remote=await add({title:'Remote',content:{kind:'html',url:'https://example.org/'}});
   const board=await callTool(config,'board.create',{id:'child',title:'Child',parentBoardId:'looks'});
-  const server=await listen(config,{port:0});
-  const url=`http://127.0.0.1:${server.address().port}/`;
-  t.after(async()=>{await new Promise(resolve=>server.close(resolve));await rm(root,{recursive:true,force:true});});
   return {root,config,url,running:async()=>({url}),page,picture,missing,remote,board};
 }
 
@@ -111,7 +111,7 @@ test('item shot renders the page at the chosen width, at twice the pixels, and p
   const f=await fixture(t),browser=await fakeBrowser(f.root,{height:1500});
   const out=path.join(f.root,'page.png'),placement=f.page.result.placementIds[0];
   const message=await itemShot(f.config,f.page.result.itemId,{out,appearance:'dark'},{running:f.running,find:async()=>browser.file});
-  assert.equal(message,`Saved a shot of "Example page" (page, 2560 × 3000 pixels) to ${out}.\nfribblr link: ${f.url}boards/looks/#items/${placement}`);
+  assert.equal(message,`Give the user: [Example page](${f.url}boards/looks/#items/${placement})\nPicture to show in the chat: ${out} (page, 2560 × 3000 pixels).`);
   assert.deepEqual(await readFile(out),PNG);
   const calls=await browser.calls();
   assert.deepEqual(calls.find(c=>c.method==='Emulation.setDeviceMetricsOverride').params,{width:1280,height:800,deviceScaleFactor:2,mobile:false});
@@ -123,7 +123,7 @@ test('item shot renders the page at the chosen width, at twice the pixels, and p
   // Phone width, a placement ID, and a very long page shown to its first 4000 px.
   const tall=await fakeBrowser(f.root,{height:9000,ready:'partial'}),phone=path.join(f.root,'phone.png');
   const second=await itemShot(f.config,placement,{out:phone,width:'390'},{running:f.running,find:async()=>tall.file});
-  assert.match(second,/\(page, 780 × 8000 pixels\).*Some images had not finished loading.*9000 px tall; the picture shows its first 4000 \(use --height to choose\)\.\nfribblr link: .*#items\//s);
+  assert.match(second,/^Give the user: .*#items\/.*\n.*\(page, 780 × 8000 pixels\)\. Some images had not finished loading.*9000 px tall; the picture shows its first 4000 \(use --height to choose\)\.$/);
   assert.deepEqual((await tall.calls()).find(c=>c.method==='Emulation.setDeviceMetricsOverride').params,{width:390,height:844,deviceScaleFactor:2,mobile:false});
 });
 
@@ -133,7 +133,7 @@ test('an image keeps its own pixels, and an item on several boards names the pre
   const out=path.join(f.root,'picture.png');
   const message=await itemShot(f.config,f.picture.result.itemId,{out,board:'shortlist'},{running:f.running,find:async()=>browser.file});
   assert.match(message,/\(image, 1600 × 900 pixels\)/);
-  assert(message.endsWith(`fribblr link: ${f.url}boards/shortlist/#items/${shared.result.placementIds[0]} (also on 1 other board)`));
+  assert(message.startsWith(`Give the user: [Picture](${f.url}boards/shortlist/#items/${shared.result.placementIds[0]}) (also on 1 other board)\n`));
   const sizes=(await browser.calls()).filter(c=>c.method==='Emulation.setDeviceMetricsOverride').map(c=>c.params);
   assert.deepEqual(sizes.at(-1),{width:1600,height:900,deviceScaleFactor:1,mobile:false});
 });
@@ -161,7 +161,7 @@ test('changing tool calls return the direct fribblr link to what they changed',a
   assert.equal((await callTool(f.config,'decoration.create',{boardId:'looks',decoration:{type:'text',x:0,y:0,width:100,height:40,color:'#222222',text:'Hi'}})).link,`${base}boards/looks/`);
   assert.equal((await callTool(f.config,'placement.remove',{boardId:'looks',placementIds:[placement]})).link,`${base}boards/looks/`);
   assert.equal((await callTool(f.config,'item.delete',{itemIds:[f.missing.result.itemId]})).link,undefined);
-  assert.equal((await callTool(f.config,'board.get',{boardId:'looks'})).link,undefined,'reads are unchanged');
+  assert.equal((await callTool(f.config,'board.get',{boardId:'looks'})).link,`${base}boards/looks/`,'reads carry the link too');
   const viaApply=await callTool(f.config,'workspace.apply',{operation:{type:'updateItem',itemId:f.picture.result.itemId,patch:{title:'Picture 2'}}});
   assert.equal(viaApply.link,`${base}boards/looks/#items/${f.picture.result.placementIds[0]}`);
   const viaOp=JSON.parse(await main(['workspace','op','--config',f.config.configPath,'--json',JSON.stringify({type:'updateItem',itemId:f.picture.result.itemId,patch:{title:'Picture 3'}})]));

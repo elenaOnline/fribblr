@@ -120,7 +120,7 @@ try {
   for(const [name,markup] of [['input','<input id="qa-edit">'],['textarea','<textarea id="qa-edit"></textarea>'],['contenteditable','<div id="qa-edit" contenteditable="true">text</div>'],['textbox','<div id="qa-edit" role="textbox" tabindex="0">text</div>']]){
     await page.evaluate(html=>document.body.insertAdjacentHTML('beforeend',html),markup);await page.locator('#qa-edit').focus();await noWrite(name,()=>page.keyboard.press('Delete'));await page.locator('#qa-edit').evaluate(el=>el.remove());
   }
-  await page.locator('#board-info-toggle').click();await page.locator('#workspace-search').focus();await noWrite('search editing',()=>page.keyboard.press('Backspace'));await page.locator('#board-info-toggle').click();
+  await page.locator('#chrome-search').click();await page.locator('#navigator-query').focus();await noWrite('search editing',()=>page.keyboard.press('Backspace'));await page.keyboard.press('Escape');
   await openItemDetails(card(ids[0]).locator('[data-item-controls]'));await page.locator('#workspace-item-controls [data-note]').focus();await noWrite('notes editing',()=>page.locator('#workspace-item-controls [data-note]').evaluate(el=>el.dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',bubbles:true,cancelable:true}))));await page.keyboard.press('Escape');
   await card(ids[0]).locator('.workspace-panel-title').click();await page.locator('#reader-dialog[open]').waitFor();await noWrite('reader',()=>page.keyboard.press('Delete'));await page.locator('#close-reader').click();
   await page.evaluate(()=>{const d=document.createElement('dialog');d.id='qa-dialog';d.innerHTML='<button>Modal</button>';document.body.append(d);d.showModal();});await noWrite('dialog',()=>page.keyboard.press('Delete'));await page.locator('#qa-dialog').evaluate(d=>d.remove());
@@ -143,8 +143,8 @@ try {
   // Cancel the newer intent explicitly so Undo addresses this completed removal.
   await page.keyboard.press('Escape');await replay(false);
   // Toolbar confirmation calls the same undoable action, including cancellation.
-  await select([ids[0]]);await noWrite('toolbar opens confirmation only',()=>page.locator('[data-bulk="remove"]').click());await page.locator('.workspace-dialog:is([open],[data-open])').waitFor();await page.keyboard.press('Escape');
-  await page.locator('[data-bulk="remove"]').click();await commit(()=>page.getByRole('button',{name:'Remove from this board',exact:true}).click());await replay(false);
+  await select([ids[0]]);await noWrite('toolbar opens confirmation only',async()=>{await page.locator('[data-selection-more]').click();await page.locator('[data-bulk="remove"]').click();});await page.locator('.workspace-dialog:is([open],[data-open])').waitFor();await page.keyboard.press('Escape');
+  await page.locator('[data-selection-more]').click();await page.locator('[data-bulk="remove"]').click();await commit(()=>page.getByRole('button',{name:'Remove from this board',exact:true}).click());await replay(false);
   assert.equal(await readFile(path.join(boards,'resources/prototype.html'),'utf8'),resource);assert.equal(errors.length,0,errors.join('\n'));
   const receipt={passed:true,fixture,evidence,operations:receipts,guards,exactIdentityGeometryReviewOrder:true,canonicalEditsRetained:true,aliasesChildrenReferencesResourcesRetained:true,collectionCoversLive:true,survivingFrameMounted:true,failedAndStaleAtomic:true,pendingCutUndoAndNewerTabIntent:true,toolbarConfirmedUndo:true,syntheticClipboardOnly:true,errors};
   await writeFile(path.join(evidence,'remove-history-receipt.json'),JSON.stringify(receipt,null,2));console.log(JSON.stringify(receipt));

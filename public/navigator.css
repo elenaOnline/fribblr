@@ -1,12 +1,11 @@
-/* Navigator: left is where. A calm, non-modal panel beside the work; Keep open docks it.
-   Behaviour is UI SDK's (navigator.js): ui-dialog (the panel), ui-command (field + results), ui-tree (Boards, On this
-   board), ui-select (scope). The SDK's wrappers lay out as their children (display: contents); rows are styled on the
-   elements that carry the state: data-highlighted (a result the field points at), data-current / data-selected on a
-   tree label, data-expanded on a chevron. */
+/* The Navigator: what changed last, this board, every board, and search. It floats beside the work without blocking it;
+   the pin docks it. Behaviour is UI SDK's (navigator.js): ui-dialog (the panel), ui-command (the field and its rows),
+   ui-segmented-control (the views), ui-tree (All boards). The SDK's wrappers lay out as their children (display:
+   contents); a row is styled from the state on its command: data-highlighted (what the field points at, ↵ opens it). */
 .project-navigator-toggle{flex:none}
 .project-navigator-toggle svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
-#navigator-dialog,.project-navigator :is(ui-command,ui-command-input,ui-dialog-close,ui-select,ui-select-trigger,ui-command-item,ui-tree-item-label[as-child]){display:contents}
-.project-navigator{position:fixed;z-index:60;top:calc(var(--chrome-h) + 8px);left:8px;bottom:8px;width:340px;max-width:calc(100vw - 16px);box-sizing:border-box;display:flex;flex-direction:column;min-height:0;overflow:hidden;
+#navigator-dialog,.project-navigator :is(ui-command,ui-command-input,ui-command-item[as-child],ui-tree-item-label[as-child]){display:contents}
+.project-navigator{--navigator-hl:color-mix(in srgb,var(--surface-chosen) 70%,transparent);position:fixed;z-index:60;top:calc(var(--chrome-h) + 8px);left:8px;bottom:8px;width:400px;max-width:calc(100vw - 16px);box-sizing:border-box;display:flex;flex-direction:column;min-height:0;overflow:hidden;
   margin:0;padding:0;border:0;inset-inline-end:auto;
   background:var(--surface-frame);color:var(--ink);border-radius:var(--shape-float);--float-cast: var(--cast-dialog);font:var(--type-ui)/1.4 var(--type-sans);
   animation:navigator-in .18s var(--ease)}
@@ -14,144 +13,102 @@
 @keyframes navigator-in{from{opacity:0;transform:translateX(-12px)}}
 .project-navigator.is-docked{top:var(--chrome-h);left:0;bottom:0;max-width:none;border-radius:0;box-shadow:1px 0 0 var(--line-hair);animation:none}
 .project-navigator *{box-sizing:border-box}
+.project-navigator [hidden]{display:none}
 .project-navigator .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .project-navigator svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 
-.project-navigator .navigator-head{display:flex;align-items:center;gap:2px;padding:12px 10px 6px 18px;flex:none}
-.project-navigator .navigator-heading{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px}
-.project-navigator .navigator-heading ui-dialog-title{display:block;margin:0;flex:none}
-.project-navigator .navigator-project{margin:0;min-width:0;font-size:11px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-
-.project-navigator .navigator-find{padding:4px 14px 6px;display:grid;gap:6px;flex:none}
-.project-navigator .navigator-search{position:relative;display:block}
+.project-navigator .navigator-head{display:flex;align-items:center;gap:6px;padding:12px 10px 8px 12px;flex:none}
+.project-navigator .navigator-search{position:relative;display:block;flex:1;min-width:0}
 .project-navigator .navigator-search>svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--ink-2);pointer-events:none}
 .project-navigator .navigator-search input{width:100%;height:36px;padding-left:34px;padding-right:44px;font-size:var(--type-ui)}
 .project-navigator .navigator-search .tk-kbd{position:absolute;right:8px;top:50%;transform:translateY(-50%);pointer-events:none}
 .project-navigator .navigator-search:has(input:not(:placeholder-shown)) .tk-kbd{display:none}
 .project-navigator .navigator-search input:not(:placeholder-shown){padding-right:10px}
-/* Scope: a Select whose trigger reads like the line of text it was (press, drag to a choice, release). */
-.project-navigator .navigator-scope{display:flex;align-items:center;gap:6px;padding:0 2px;font-size:11px;color:var(--ink-2)}
-.project-navigator .navigator-scope[hidden]{display:none}
-.project-navigator .navigator-scope-label{flex:none;display:block}
-.project-navigator .navigator-scope-trigger{min-width:0;max-width:100%;height:24px;padding:0 22px 0 6px;border:0;border-radius:var(--shape-cell);background:transparent;color:var(--ink-2);font:500 11px/1 var(--type-sans);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-  background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);background-position:calc(100% - 11px) 50%,calc(100% - 7px) 50%;background-size:4px 4px;background-repeat:no-repeat}
-.project-navigator .navigator-scope-trigger:hover,.project-navigator .navigator-scope-trigger[data-open]{background-color:color-mix(in srgb, var(--ink) 5%, transparent);color:var(--ink)}
-.navigator-scope-list{margin:0;border:0;min-width:max(200px,var(--anchor-width,0px));max-height:var(--available-height,320px);overflow:auto}
-.navigator-scope-list .tk-mi{gap:8px;padding:0 10px 0 6px;font-size:var(--type-meta);outline:none}
-.navigator-scope-list .tk-mi[data-highlighted]{background:var(--surface-chosen)}
-.navigator-scope-list .tk-mi[data-disabled]{color:var(--ink-2);cursor:default}
-.navigator-scope-list .navigator-check{display:grid;place-items:center;width:16px;height:16px;flex:none;color:var(--mark-blue);visibility:hidden}
-.navigator-scope-list .tk-mi[data-selected] .navigator-check{visibility:visible}
-.navigator-scope-list svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.project-navigator .navigator-status{margin:0;padding:0 18px 4px;min-height:20px;font-size:11px;color:var(--ink-2);flex:none}
-
+.project-navigator .navigator-views{margin:0 12px 6px;flex:none}
+.project-navigator .navigator-views .tk-seg{display:flex}
+.project-navigator .navigator-views .tk-seg>ui-segmented-control-item{flex:1 1 auto;padding:0 7px;white-space:nowrap}
+.project-navigator .navigator-views .tk-seg span{margin-left:5px;color:var(--ink-2);font-weight:400;font-variant-numeric:tabular-nums}
+.project-navigator .navigator-views .tk-seg>[data-disabled]{color:var(--ink-2);cursor:default}
 .project-navigator .navigator-content{flex:1;min-height:0;min-width:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding:0 10px 14px;scrollbar-width:thin}
-.project-navigator .navigator-list{display:block}
-.project-navigator .navigator-list:empty{display:none}
-.project-navigator ui-command-group-label.tk-eyebrow{display:block;margin:0;padding:12px 8px 6px}
-.project-navigator .navigator-count{font-size:11px;color:var(--ink-2);font-variant-numeric:tabular-nums;padding-right:8px}
+.project-navigator :is(.navigator-list,.navigator-section,[data-nav-list]):not([hidden]){display:block}
+.project-navigator .navigator-heading-line{display:block;position:sticky;top:0;z-index:3;margin:0;padding:10px 8px 5px;background:var(--surface-frame);font:500 var(--type-meta)/1.2 var(--type-sans);color:var(--ink-2)}
 
-/* The command the field points at: shown while the field has focus (that is when ↵ opens it), and under the pointer. */
-.project-navigator{--navigator-hl:color-mix(in srgb,var(--surface-chosen) 70%,transparent)}
-.project-navigator:has(#navigator-query:focus) .navigator-list [data-highlighted],.project-navigator .navigator-list [data-highlighted]:hover{background-color:var(--navigator-hl)}
+/* A row: a picture, the name with what happened under it, and the date in its own column. */
+.project-navigator .navigator-row{--pic-w:96px;--pic-h:64px;--pic-scale:.1;position:relative;display:grid;grid-template-columns:var(--pic-w) minmax(0,1fr) auto;gap:0 12px;align-items:start;padding:8px;border-radius:var(--shape-key);color:var(--ink)}
+.project-navigator .navigator-row:hover{background:color-mix(in srgb, var(--ink) 5%, transparent)}
+.project-navigator .navigator-row:is(.is-here,.is-selected){background:var(--surface-chosen)}
+.project-navigator .navigator-row:is(.is-here,.is-selected) .navigator-go{color:var(--mark-blue)}
+.project-navigator .navigator-text{min-width:0;padding-top:1px}
+.project-navigator .navigator-go{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:inherit;text-decoration:none;font:500 var(--type-ui)/1.3 var(--type-sans);overflow-wrap:anywhere;scroll-margin:40px 0 44px}
+.project-navigator .navigator-go.is-place{font:400 15px/1.22 var(--type-serif)}
+.project-navigator .navigator-go::after{content:'';position:absolute;inset:0;border-radius:var(--shape-key)}
+.project-navigator .navigator-line{display:block;margin-top:3px;color:var(--ink-2);font:var(--type-meta)/1.35 var(--type-sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.project-navigator .navigator-line.is-dim{margin-top:1px}
+.project-navigator .navigator-line.is-wrap{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.project-navigator .navigator-when{position:relative;z-index:1;padding-top:2px;text-align:right;color:var(--ink);font:400 var(--type-meta)/1.3 var(--type-sans);font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer}
+.project-navigator .navigator-when small{display:block;color:var(--ink-2);font:11px/1.35 var(--type-sans)}
+.project-navigator mark{background:var(--surface-chosen);color:inherit;border-radius:3px;padding:0 1px}
 
-/* Recent: chips in a wrapping row; they are the field's suggestions while it is empty. */
-.project-navigator .navigator-recent{display:flex;flex-wrap:wrap;gap:6px;padding:0 4px 2px;min-width:0}
-.project-navigator .navigator-chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;height:28px;padding:0 10px 0 8px;border-radius:var(--shape-key);color:var(--ink);text-decoration:none;font:500 var(--type-ui)/1 var(--type-serif);white-space:nowrap}
-.project-navigator .navigator-chip>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.project-navigator .navigator-chip-window{flex:none;width:12px;height:12px;border-radius:3px;background-color:var(--surface-frame);background-image:radial-gradient(circle,var(--ground-pattern) .8px,transparent 1px);background-size:4px 4px;box-shadow:inset 0 0 0 1px var(--line-hair)}
-.project-navigator:has(#navigator-query:focus) .navigator-chip[data-highlighted]{--key-face:var(--surface-chosen);--key-face-hover:var(--surface-chosen)}
-.project-navigator:not(.is-searching) .navigator-list:not(:empty)~.navigator-browse{margin-top:10px;padding-top:4px;border-top:1px solid var(--line-hair)}
+/* The command the field points at: a tint and a ring, while the field has the focus. */
+.project-navigator:has(#navigator-query:focus) :is(.navigator-row:has(.navigator-go[data-highlighted]),.navigator-open-run[data-highlighted],.navigator-run-row[data-highlighted],.navigator-fold[data-highlighted]){background:var(--navigator-hl);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--mark-blue) 45%,transparent)}
+.project-navigator:has(#navigator-query:focus) .navigator-none [data-highlighted]{outline:2px solid var(--mark-blue);outline-offset:1px}
 
-/* Boards and On this board are two data sets: each tree opens with its section band (chevron, icon, label, count),
-   which stays in view while its rows scroll. */
-.project-navigator{--navigator-band:color-mix(in srgb,var(--surface-frame) 72%,var(--surface-frame))}
-.project-navigator ui-tree,.project-navigator ui-tree-item,.project-navigator ui-tree-group{display:block}
-.project-navigator ui-tree-group[hidden]{display:none}
+/* Pictures: an image, a few words, or a sandboxed page behind its icon until it is ready. A small flat print of the
+   card, so it has a card's paper and rim and no side of its own. */
+.project-navigator .navigator-pic{position:relative;display:grid;place-items:center;width:var(--pic-w);height:var(--pic-h);overflow:hidden;border-radius:var(--shape-preview);background:var(--surface-paper);box-shadow:0 0 0 1px var(--line-seam);color:var(--ink-2);pointer-events:none}
+.project-navigator .navigator-pic.is-board{background-color:var(--ground-well);background-image:radial-gradient(circle,var(--ground-pattern) .8px,transparent 1px);background-size:8px 8px}
+.project-navigator .navigator-pic>svg{width:20px;height:20px;stroke-width:1.3}
+.project-navigator .navigator-pic>:is(img,iframe,.navigator-pic-text){position:absolute;inset:0;border:0;background:var(--surface-paper)}
+.project-navigator .navigator-pic>img{width:100%;height:100%;object-fit:cover;object-position:top}
+.project-navigator .navigator-pic>iframe{inset:0 auto auto 0;width:960px;height:640px;transform:scale(var(--pic-scale));transform-origin:0 0;opacity:0;background:#fff;pointer-events:none}
+.project-navigator .navigator-pic>iframe[data-cover-ready]{opacity:1}
+.project-navigator .navigator-pic-text{padding:6px 7px;overflow:hidden;color:var(--ink-2);font:9px/1.35 var(--type-sans);text-align:left;overflow-wrap:anywhere}
+
+/* A run opens in place. Its control is a full-height target of its own under the row's name. */
+.project-navigator .navigator-open-run{position:relative;z-index:2;display:inline-flex;align-items:center;gap:3px;max-width:100%;min-height:32px;margin:0 0 -4px -8px;padding:0 8px;border-radius:var(--shape-cell);color:var(--ink-2);font:var(--type-meta)/1.3 var(--type-sans);cursor:pointer;scroll-margin:40px 0 44px}
+.project-navigator .navigator-open-run:hover{background:color-mix(in srgb, var(--ink) 9%, transparent);color:var(--ink)}
+.project-navigator .navigator-open-run svg{width:13px;height:13px}
+.project-navigator .navigator-run{--pic-w:42px;--pic-h:28px;--pic-scale:.04375;grid-column:2/-1;position:relative;z-index:1;margin:6px 0 0;display:grid;gap:1px}
+.project-navigator .navigator-run-row{display:grid;grid-template-columns:42px minmax(0,1fr) auto;gap:8px;align-items:center;min-height:36px;margin-left:-4px;padding:4px 8px 4px 4px;border-radius:var(--shape-cell);color:var(--ink);text-decoration:none;font:var(--type-meta)/1.25 var(--type-sans);scroll-margin:40px 0 12px}
+.project-navigator .navigator-run-row:hover{background:color-mix(in srgb, var(--ink) 5%, transparent)}
+.project-navigator .navigator-run .navigator-pic{border-radius:3px}
+.project-navigator .navigator-run .navigator-pic>svg{width:14px;height:14px}
+.project-navigator .navigator-run .navigator-pic-text{padding:2px 3px;font-size:5px}
+.project-navigator .navigator-run-name{overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.project-navigator .navigator-run time{color:var(--ink-2);font-size:11px;white-space:nowrap}
+.project-navigator .navigator-fold{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:0 8px;border-radius:var(--shape-key);color:var(--ink-2);font:500 var(--type-meta)/1 var(--type-sans);cursor:pointer;scroll-margin:40px 0 12px}
+.project-navigator .navigator-fold:hover{background:color-mix(in srgb, var(--ink) 5%, transparent);color:var(--ink)}
+.project-navigator .navigator-fold i{flex:1;font-style:normal;color:var(--ink-2);font-weight:400}
+.project-navigator .navigator-fold svg{width:14px;height:14px;color:var(--ink-2)}
+.project-navigator .navigator-none{padding:14px 8px 0;font:var(--type-ui)/1.5 var(--type-sans);color:var(--ink-2);overflow-wrap:anywhere}
+.project-navigator .navigator-none p{margin:0 0 10px}
+.project-navigator .navigator-none .tk-btn{margin:0 6px 6px 0}
+.project-navigator .navigator-note{margin:8px 8px 0;color:var(--ink-2);font:var(--type-meta)/1.45 var(--type-sans)}
+
+/* All boards: one link per row, indented by depth. */
+.project-navigator ui-tree,.project-navigator ui-tree-item,.project-navigator ui-tree-group:not([hidden]){display:block}
+.project-navigator .navigator-tree{margin-top:4px}
 .project-navigator ui-tree-item{outline:none}
-.project-navigator .navigator-group{padding-top:8px}
-.project-navigator .navigator-group+.navigator-group,.project-navigator .navigator-group+.navigator-empty+.navigator-group{margin-top:10px;padding-top:12px;border-top:1px solid var(--line-hair)}
-.project-navigator .navigator-section-toggle{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;width:100%;min-height:34px;margin-bottom:6px;padding:0 10px 0 6px;border-radius:var(--shape-key);background:var(--navigator-band);box-shadow:0 0 0 2px var(--surface-frame),inset 0 0 0 1px var(--line-hair);color:var(--ink-2);font:500 var(--type-meta)/1.3 var(--type-sans);text-align:left;cursor:pointer;user-select:none}
-.project-navigator .navigator-section-toggle:hover{background:color-mix(in srgb,var(--navigator-band),var(--ink) 6%);color:var(--ink)}
-.project-navigator .navigator-section-toggle>svg{width:14px;height:14px;color:var(--ink-2)}
-.project-navigator .navigator-section-label{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.project-navigator .navigator-section-toggle .navigator-count{padding:0;letter-spacing:0;font-weight:500;color:var(--ink-2)}
-.project-navigator .navigator-selected-count{flex:none;padding:2px 7px;border-radius:var(--shape-cap);background:var(--surface-chosen);color:var(--mark-blue);font:600 11px/1.2 var(--type-sans);letter-spacing:0;text-transform:none;white-space:nowrap}
-.project-navigator .navigator-selected-count[hidden]{display:none}
-.project-navigator .navigator-location{margin:0 8px 6px;font-size:11px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:rtl;text-align:left}
-.project-navigator ui-tree-item:not([data-expanded])>.navigator-location{display:none}
-.project-navigator .navigator-location>bdi{direction:ltr;unicode-bidi:isolate}
-
-/* Chevrons: a press opens or closes the branch without opening it; they turn with data-expanded. */
 .project-navigator .navigator-disc,.project-navigator .navigator-branch{flex:none;display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--shape-cap);background:transparent;color:var(--ink-2)}
 .project-navigator .navigator-disc{cursor:pointer}
 .project-navigator .navigator-disc:hover{background:color-mix(in srgb, var(--ink) 9%, transparent);color:var(--ink)}
 .project-navigator .navigator-disc svg,.project-navigator .navigator-branch svg{width:14px;height:14px}
 .project-navigator .navigator-disc>svg{transition:transform .12s var(--ease)}
 .project-navigator .navigator-disc[data-expanded]>svg{transform:rotate(90deg)}
-.project-navigator .navigator-section-toggle>.navigator-disc{width:14px;height:14px;background:none}
+.project-navigator .navigator-tree-row{position:relative;display:flex;align-items:center;gap:2px;min-height:32px;margin-top:1px;padding:0 8px 0 calc(2px + min(var(--tree-level, 1) - 1, 8) * 16px);border-radius:var(--shape-cell);color:var(--ink-2);text-decoration:none}
+.project-navigator .navigator-tree-row:hover{background:color-mix(in srgb, var(--ink) 5%, transparent);color:var(--ink)}
+.project-navigator .navigator-name{flex:1;min-width:0;padding:7px 4px;font:400 14.5px/1.2 var(--type-serif);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.project-navigator .navigator-tree time{flex:none;color:var(--ink-2);font:11px/1 var(--type-sans);font-variant-numeric:tabular-nums}
+.project-navigator .navigator-tree-row[data-current]{background:var(--surface-chosen)}
+.project-navigator .navigator-tree-row[data-current]::before{content:'';position:absolute;left:0;top:7px;bottom:7px;width:3px;border-radius:2px;background:var(--mark-blue)}
+.project-navigator .navigator-tree-row[data-current] .navigator-name{color:var(--mark-blue)}
 
-/* Board rows: one link per row, indented by depth (level 1 is the band). */
-.project-navigator .navigator-row{position:relative;display:flex;align-items:center;gap:2px;min-height:32px;margin-top:1px;padding:0 8px 0 calc(2px + min(var(--tree-level, 2) - 2, 8) * 16px);border-radius:var(--shape-cell);color:var(--ink-2);text-decoration:none}
-.project-navigator .navigator-row:hover{background:color-mix(in srgb, var(--ink) 5%, transparent);color:var(--ink)}
-.project-navigator .navigator-name{flex:1;min-width:0;padding:7px 4px;font:500 14.5px/1.2 var(--type-serif);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.project-navigator .navigator-row small{flex:none;font-size:11px;color:var(--ink-2)}
-.project-navigator .navigator-row[data-current]{background:var(--surface-chosen)}
-.project-navigator .navigator-row[data-current]::before{content:'';position:absolute;left:0;top:7px;bottom:7px;width:3px;border-radius:2px;background:var(--mark-blue)}
-.project-navigator .navigator-row[data-current] :is(.navigator-name,small){color:var(--mark-blue)}
-.project-navigator .navigator-row[data-current] .navigator-name{font-weight:600}
-
-/* On this board: regions are branches, items are rows. */
-.project-navigator .navigator-region{display:flex;align-items:center;gap:2px;min-height:30px;margin-top:4px;padding:0 0 0 2px;border-radius:var(--shape-cell);cursor:pointer;user-select:none}
-.project-navigator .navigator-region:hover{background:color-mix(in srgb, var(--ink) 5%, transparent)}
-.project-navigator .navigator-region-name{flex:1;min-width:0;padding:4px 4px;font-size:var(--type-meta);font-weight:600;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.project-navigator .navigator-region .navigator-count{padding:0 8px}
-.project-navigator ui-tree-item[data-nav-region]>ui-tree-group{padding-left:12px}
-.project-navigator .navigator-outline-row{position:relative;display:flex;align-items:center;gap:8px;width:100%;min-height:30px;margin-top:1px;padding:0 8px;border-radius:var(--shape-cell);background:transparent;color:var(--ink-2);font:var(--type-ui)/1.2 var(--type-sans);text-align:left;cursor:pointer;user-select:none}
-.project-navigator .navigator-outline-row:hover{background:color-mix(in srgb, var(--ink) 5%, transparent);color:var(--ink)}
-.project-navigator .navigator-outline-row svg{width:14px;height:14px;color:var(--ink-2)}
-.project-navigator .navigator-outline-row span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.project-navigator .navigator-outline-row.is-place span{font:500 14px/1.2 var(--type-serif);color:var(--ink)}
-/* Board selection lights its rows with the same treatment as the current board. */
-.project-navigator .navigator-outline-row[data-selected]{background:var(--surface-chosen);color:var(--mark-blue)}
-.project-navigator .navigator-outline-row[data-selected]::before{content:'';position:absolute;left:0;top:6px;bottom:6px;width:3px;border-radius:2px;background:var(--mark-blue)}
-.project-navigator .navigator-outline-row[data-selected] :is(span,svg){color:var(--mark-blue)}
-.project-navigator .navigator-outline-row[data-selected] span{font-weight:600}
-.project-navigator .navigator-outline-row[data-selected]:hover{background:var(--surface-chosen);box-shadow:inset 0 0 0 1px var(--surface-chosen)}
-
-/* Search results: each result is a group named by its title; each place it can be opened is a command. */
-.project-navigator .navigator-result{display:block;padding:8px 8px 10px;border-radius:var(--shape-key);overflow-wrap:anywhere}
-.project-navigator .navigator-result+.navigator-result{border-top:1px solid var(--line-hair);border-radius:0}
-.project-navigator .navigator-result-label{display:block}
-.project-navigator .navigator-result-head{display:flex;align-items:center;gap:8px;min-width:0}
-.project-navigator .navigator-result-head svg{width:14px;height:14px;color:var(--ink-2)}
-.project-navigator .navigator-result-title{flex:1;min-width:0;font:600 var(--type-ui)/1.3 var(--type-sans);color:var(--ink)}
-.project-navigator .navigator-result.is-place .navigator-result-title{font:500 15px/1.25 var(--type-serif)}
-.project-navigator .navigator-result-kind{flex:none;font-size:11px;color:var(--ink-2);text-transform:capitalize}
-.project-navigator .navigator-result-description{margin:3px 0 0 22px;font-size:var(--type-meta);line-height:1.45;color:var(--ink-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.project-navigator .navigator-result-locations{display:grid;gap:1px;margin:4px 0 0 14px}
-.project-navigator .navigator-result-locations a{display:flex;align-items:center;gap:6px;min-width:0;min-height:28px;padding:4px 8px;border-radius:var(--shape-cell);color:var(--mark-blue);font-size:var(--type-meta);line-height:1.35;text-decoration:none;cursor:pointer}
-.project-navigator .navigator-result-locations a:hover{text-decoration:underline;text-underline-offset:3px}
-.project-navigator .navigator-result-locations svg{width:13px;height:13px;color:var(--ink-2)}
-.project-navigator .navigator-result-locations a span{min-width:0}
-.project-navigator .navigator-result small{display:block;margin:4px 0 0 22px;font-size:11px;color:var(--ink-2)}
-/* A result with one place lights as a whole when the field points at it. */
-.project-navigator:has(#navigator-query:focus) .navigator-result.is-single:has([data-highlighted]),.project-navigator .navigator-result.is-single:has([data-highlighted]:hover){background:var(--navigator-hl);border-top-color:transparent}
-.project-navigator:has(#navigator-query:focus) .navigator-result.is-single:has([data-highlighted])+.navigator-result,.project-navigator .navigator-result.is-single:has([data-highlighted]:hover)+.navigator-result{border-top-color:transparent}
-.project-navigator .navigator-result.is-single [data-highlighted]{background:none!important}
-.project-navigator mark{background:var(--surface-chosen);color:inherit;border-radius:3px;padding:0 1px}
-.project-navigator .navigator-empty{margin:0;padding:10px 8px;font-size:var(--type-meta);line-height:1.5;color:var(--ink-2)}
-.project-navigator .navigator-more{display:flex;align-items:center;justify-content:center;width:calc(100% - 16px);margin:8px;cursor:pointer}
-.project-navigator .navigator-browse:empty,.project-navigator.is-searching .navigator-browse{display:none}
-
-.project-navigator .navigator-foot{flex:none;display:flex;align-items:center;gap:4px;padding:8px 18px;border-top:1px solid var(--line-hair);font-size:11px;color:var(--ink-2);white-space:nowrap}
-.project-navigator .navigator-foot span{padding:0 2px}
-.project-navigator :is(a,button,select,input):focus-visible{outline:2px solid var(--mark-blue);outline-offset:-2px}
+.project-navigator :is(a,button):focus-visible{outline:2px solid var(--mark-blue);outline-offset:-2px}
 /* Tree focus sits on the item (the tree's one Tab stop); its row shows the ring. */
-.project-navigator ui-tree-item:focus-visible>:is(ui-tree-item-label,a){outline:2px solid var(--mark-blue);outline-offset:-2px}
-.project-navigator ui-tree-item:focus-visible>ui-tree-item-label>a,.project-navigator ui-tree-item a:focus-visible{outline:2px solid var(--mark-blue);outline-offset:-2px}
+.project-navigator ui-tree-item:focus-visible>ui-tree-item-label>a{outline:2px solid var(--mark-blue);outline-offset:-2px}
 .project-navigator .navigator-search input:focus-visible{outline:none}
 
 .workspace-card.navigator-revealed{outline:3px solid var(--mark-blue)!important;outline-offset:5px}
-@media(max-width:719px){.project-navigator{left:8px;right:8px;width:auto;max-width:none}.project-navigator .navigator-pin{display:none}}
-@media(max-width:520px),(pointer:coarse){.project-navigator .navigator-foot{display:none}}
+@media(max-width:719px){.project-navigator{left:8px;right:8px;width:auto;max-width:none}.project-navigator .navigator-pin{display:none}.project-navigator .navigator-row{--pic-w:84px;--pic-h:56px;--pic-scale:.0875;gap:0 10px}}
+@media(prefers-reduced-motion:reduce){.project-navigator{animation:none}}
+@media(max-width:520px),(pointer:coarse){.project-navigator .navigator-search .tk-kbd{display:none}}

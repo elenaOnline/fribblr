@@ -101,6 +101,16 @@ test('a reused thread id is refused without touching the first thread\'s crops',
   assert.deepEqual((await readdir(path.join(pointingRoot(f.config),'pt1'))).sort(),['1.png','2.png']);
 });
 
+test('a send repeated with the same operation id gets its saved answer: one thread, no new render',async t=>{
+  const f=await fixture(t),log=[],send=body=>addPointingComment(f.config,operation(f,message(f),{id:undefined,operationId:'send-1',...(body?{body}:{})}),{url:'http://127.0.0.1:1/',cropper:fakeCropper(log)});
+  const first=await send(),again=await send();
+  assert.equal(again.replayed,true);assert.equal(again.result.threadId,first.result.threadId);
+  assert.equal(log.length,1);
+  assert.equal((await listFeedback(f.config,{})).threads.length,1);
+  assert.deepEqual((await readdir(path.join(pointingRoot(f.config),first.result.threadId))).sort(),['1.png','2.png']);
+  await assert.rejects(send('another message'),{status:409},'the same id with another message is refused');
+});
+
 test('pictures already on the server (a draft\'s) win over the render for that mark; the render covers the rest',async t=>{
   const f=await fixture(t),log=[];
   const crop=await saveDraftPicture(f.config,jpegBytes(40,30)),context=await saveDraftPicture(f.config,png);

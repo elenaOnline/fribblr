@@ -12,7 +12,7 @@
 // `list.value`; every change asks first through a cancelable `valuechange` event on the list.
 import {
   definePrimitive, createParts, createChange, createRovingFocus, createSelection, createTypeahead,
-  createFocusRecovery, isTypeaheadKey, matchesShortcut,
+  createFocusRecovery, isTypeaheadKey, matchesShortcut, nearestInDirection,
 } from './vendor/ui-sdk/web/core.js';
 
 const titleOf = el => (el.querySelector('h3')?.textContent || el.textContent || '').trim();
@@ -28,13 +28,16 @@ function columns(items) {
 // Arrow keys follow the grid as the window lays it out: Left/Right step through reading order (wrapping from a
 // row's end to the next row), Up/Down move one column straight up or down; Down from a column with nothing below
 // it lands on the last board, as Finder's icon view does. Home/End, with or without Ctrl/⌘, go to the first and
-// last board. No wrap past either end. Other Alt/Ctrl/⌘ combinations are left to other shortcuts.
+// last board. No wrap past either end. Alt+arrow moves the board on the canvas (home-canvas.js); other Alt/Ctrl/⌘ combinations are left to other shortcuts.
 function gridMove(event, { from, items, rtl }) {
   const index = items.findIndex(item => item.key === from.key);
   if (index < 0 || event.altKey) return undefined;
   if (event.key === 'Home') return items[0]?.key;
   if (event.key === 'End') return items.at(-1)?.key;
   if (event.ctrlKey || event.metaKey) return undefined;
+  // On Home's canvas the boards stand where the user put them: an arrow goes to the nearest board that way, as on a board.
+  const way = items[0].el.closest('[data-home-canvas="true"]') && { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+  if (way) return nearestInDirection(items[index].el.getBoundingClientRect(), items.filter((_, i) => i !== index).map(item => ({ key: item.key, rect: item.el.getBoundingClientRect() })), way) ?? undefined;
   const step = { ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1 }[event.key];
   if (step) return items[index + step]?.key;
   if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return undefined;
@@ -99,7 +102,7 @@ export const boardList = definePrimitive({
           else selection.setAnchor(moved.key);
           return;
         }
-        // "/" stays Home's shortcut to the find field.
+        // "/" stays Home's shortcut to find (the Navigator).
         if (event.key === '/' || !isTypeaheadKey(event)) return;
         if (event.key === ' ') event.preventDefault();
         const items = roving.items();

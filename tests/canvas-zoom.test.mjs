@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {MIN_ZOOM,MAX_ZOOM,FIT_MAX_ZOOM,clampZoom,sliderFromZoom,zoomFromSlider,stepSliderZoom,wheelZoomFactor,SLIDER_STEPS} from '../public/canvas-zoom.js';
+import {MIN_ZOOM,MAX_ZOOM,FIT_MAX_ZOOM,clampZoom,sliderFromZoom,zoomFromSlider,stepSliderZoom,wheelZoomFactor,SLIDER_STEPS,mapWantedByBoard,MAP_AUTO_ZOOM} from '../public/canvas-zoom.js';
 
 test('keyboard zoom skips duplicate logarithmic ticks and stops at the limits',()=>{
   for(const [base,previous,next] of [[1,.99,1.01],[2,1.95,2.05]]){
@@ -90,4 +90,11 @@ test('a board\'s floor is where all of it fits, never above 100%; an empty board
   assert.equal(boardZoomFloor(3), 1);
   assert.equal(boardZoomFloor(null), 1);
   assert.equal(boardZoomFloor(.001), MIN_ZOOM);
+});
+test('the board map opens by itself for two or more things that need under 75% to fit',()=>{
+  assert.equal(MAP_AUTO_ZOOM,.75);
+  assert.equal(mapWantedByBoard(2,.5),true);
+  assert.equal(mapWantedByBoard(1,.1),false,'one thing never needs a map');
+  assert.equal(mapWantedByBoard(11,.75),false,'fits at 75% or more: no map');
+  assert.equal(mapWantedByBoard(4,NaN),false);
 });

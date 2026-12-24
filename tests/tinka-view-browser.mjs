@@ -79,7 +79,7 @@ try{
  ok(await page.locator('#reader-view-back').isHidden(),'Back is hidden before any fit');
  eq(await page.evaluate(()=>document.activeElement?.id),'reader-stage','Opening leaves focus on fribblr, not inside the content');
  const fitted=await plane();
- eq(fitted.zoom,1,'A Fit-size window opens at 100%');
+ eq([fitted,await page.locator('#reader-window').getAttribute('data-size')],[{zoom:1,x:0,y:0},'fill'],'An HTML Tinka opens filling its window at 100%');
  const winBox=await page.locator('#reader-window').boundingBox(),pillBox=await page.locator('#reader-dialog .zoom-pill').boundingBox();
  ok(winBox.x>=0&&pillBox.y+pillBox.height<=900,'The resource fits the canvas and its floating pill remains reachable');
  eq(await page.locator('#reader-window').evaluate(e=>getComputedStyle(e).resize),'none','The resource surface has no outer resize corner in Fit');
@@ -110,17 +110,19 @@ try{
  eq([header1.height,header1.width],[header0.height,header0.width],'The header keeps its size: the page itself never zooms');
  eq(await page.evaluate(()=>visualViewport.scale),1,'No page zoom');
  eq(await page.locator('#reader-zoom-toggle').textContent(),`${Math.round(z2.zoom*100)}%`,'The % readout follows the canvas');
- // Fit returns to the fitted view; Back returns to the zoom before it, then goes away.
+ // Fit returns to the fitted view (uncapped Fit width); Back returns to the zoom before it, then goes away.
  await page.locator('#reader-fit').click();
- eq(await plane(),fitted,'Fit returns to the fitted view');
+ const savedFit={zoom:stage.width/1000,x:0,y:0};
+ const fitNow=await plane();ok(Math.abs(fitNow.zoom-savedFit.zoom)<1e-4&&fitNow.x===0&&fitNow.y===0,`Fit returns to the fitted saved-size view: ${JSON.stringify(fitNow)}`);
  ok(await page.locator('#reader-view-back').isVisible(),'Back appears after a fit');
  await page.locator('#reader-view-back').click();await page.waitForTimeout(40);
  const back=await plane();ok(Math.abs(back.zoom-z2.zoom)<1e-6&&Math.abs(back.x-z2.x)<1,'Back restores the view before the fit (instantly with reduced motion)');
  ok(await page.locator('#reader-view-back').isHidden(),'Back goes away once used');
+ eq(await page.locator('#reader-window').getAttribute('data-size'),'fill','Zooming kept the page filled (⌘+), and Back returns to it');
  await page.locator('#reader-stage').focus();await page.keyboard.press('f');
- eq((await plane()).zoom,1,'F fits too');
+ ok(Math.abs((await plane()).zoom-stage.width/1000)<1e-4,'F fits too');
  await page.keyboard.press('Shift+Digit0');eq((await plane()).zoom,1,'Shift-0 is 100%');
- await page.keyboard.press('=');ok((await plane()).zoom>1.2,'+ zooms in');await page.keyboard.press('Shift+Digit1');eq((await plane()).zoom,1,'Shift-1 fits');
+ await page.keyboard.press('=');ok((await plane()).zoom>1.15,'+ zooms in to Fit page stop');await page.keyboard.press('=');ok((await plane()).zoom>1.2,'+ continues past it');await page.keyboard.press('Shift+Digit1');ok(Math.abs((await plane()).zoom-stage.width/1000)<1e-4,'Shift-1 fits');
 
  // (3) The path (a UI SDK menu): a press shows where you are and the neighbours; Escape closes it; it stays open while the pointer leaves.
  await page.locator('#reader-path').click();
@@ -196,6 +198,7 @@ try{
  await page.screenshot({path:path.join(evidence,'tinka-view-1440-light-inspector.png')});
  eq(await info.getByRole('button',{name:'More…',exact:true}).count(),0,'Inspector does not nest its actions');
  const action=label=>info.getByRole('button',{name:label});
+ await action('Copy for an agent').waitFor(); // appears once the file is found
  for(const label of ['Add board…','Edit details…','Move to another board…','Also show on another board…','Feature on Product…','Vote…','Copy for an agent','Reload content','Keyboard shortcuts'])ok(await action(label).isVisible(),`Inspector offers ${label}`);
  await action('Move to another board…').click();
  await page.locator('.workspace-dialog:is([open],[data-open])').waitFor();ok(true,'Move to board… opens its dialog');
@@ -307,7 +310,8 @@ try{
  const popOpen=()=>page.locator('#reader-path-pop').isVisible();
  await page.locator('#reader-path').click();ok(await popOpen(),'The title opens the path');
  const wb=await page.locator('#reader-window').boundingBox();
- const outside={x:wb.x+wb.width-24,y:wb.y+wb.height-24};
+ // A filled page reaches under the pill at the lower right, so click its lower left.
+ const outside={x:wb.x+24,y:wb.y+wb.height-24};
  eq(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.id,outside),'active-reader','The click-away point hits content rather than a path row');
  await page.mouse.click(outside.x,outside.y);await page.waitForTimeout(250);
  ok(!(await popOpen()),'A click on the content closes the path');

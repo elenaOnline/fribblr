@@ -1,4 +1,4 @@
-import {escape as esc,toast} from './workspace.js';
+import {escape as esc,toast,commentFacts} from './workspace.js';
 import {pointAnchorAt,resolveCommentPoint} from './feedback-geometry.js';
 import {bindForm,restoreFocus,commitShortcutLabel,commitShortcutCap} from './interaction.js';
 import {setTip} from './tips.js';
@@ -11,14 +11,15 @@ export function hasVotes(votes){const t=voteTotals(votes);return t.yes+t.no+t.ab
 const capital=s=>s[0].toUpperCase()+s.slice(1);
 // Local identity is self-reported. Drafts, conversations and ballots are separate.
 export class FeedbackController {
-  constructor({client,getBoard,getOrigin=()=>({x:0,y:0}),screenToCanvas,refresh=async()=>{},getMode=()=> 'canvas',onPointMode=()=>{},onCommitted=()=>{}}){
-    Object.assign(this,{client,getBoard,getOrigin,screenToCanvas,refresh,getMode,onPointMode,onCommitted});
+  constructor({client,getBoard,getRenderedBoard=()=>getBoard(),getOverrides=()=>undefined,getOrigin=()=>({x:0,y:0}),screenToCanvas,refresh=async()=>{},getMode=()=> 'canvas',onPointMode=()=>{},onCommitted=()=>{}}){
+    Object.assign(this,{client,getBoard,getRenderedBoard,getOverrides,getOrigin,screenToCanvas,refresh,getMode,onPointMode,onCommitted});
     this.threads=[];this.visible=false;this.pinsVisible=true;this.onlyUnresolved=false;this.itemId=null;this.request=0;this.mode='board';this.voting=new Set();this.annotationActions=new Map();this.drafts=new Map();
     this.actorKey=`tinka/${client.config.workspaceId}/feedback-actor`;this.draftStore=`tinka/${client.config.workspaceId}/conversation-drafts`;
     try{this.actor=JSON.parse(localStorage.getItem(this.actorKey));}catch{}
     if(!this.actor||!/^human-[a-z0-9-]+$/i.test(this.actor.id)||typeof this.actor.label!=='string'||this.actor.label.length>120)this.actor={id:`human-${crypto.randomUUID()}`,label:'You',kind:'human'};
     this.actor.kind='human';this.saveActor();
     try{for(const d of JSON.parse(sessionStorage.getItem(this.draftStore)||'[]'))if(d&&typeof d.key==='string'&&typeof d.body==='string'&&d.body.length<=20000){d.pending=false;this.drafts.set(d.key,d);}}catch{}
+    this.keptTalk=new Set();
   }
   saveActor(){try{localStorage.setItem(this.actorKey,JSON.stringify(this.actor));}catch{}}
   mount({toolbar,world,viewport}){
@@ -49,7 +50,7 @@ export class FeedbackController {
       e.preventDefault();e.stopImmediatePropagation();
       const point=this.screenToCanvas({x:e.clientX,y:e.clientY}),placement=e.target.closest('[data-placement]')?.dataset.placement,decoration=e.target.closest('[data-decoration]')?.dataset.decoration;
       const itemId=placement?this.getBoard().placements.find(p=>p.id===placement)?.itemId:undefined;
-      const anchor=pointAnchorAt(point,this.getBoard(),placement?{placementId:placement}:decoration?{decorationId:decoration}:{});
+      const anchor=pointAnchorAt(point,this.getRenderedBoard(),placement?{placementId:placement}:decoration?{decorationId:decoration}:{});
       this.pointClick={until:Date.now()+700,x:e.clientX,y:e.clientY};this.endPoint();this.compose({itemId,anchor});
     };
     this.clickHandler=e=>{if(this.pointClick&&Date.now()<this.pointClick.until&&Math.hypot(e.clientX-this.pointClick.x,e.clientY-this.pointClick.y)<6&&this.viewport.contains(e.target)){e.preventDefault();e.stopImmediatePropagation();this.pointClick=null;}};
@@ -135,10 +136,21 @@ export class FeedbackController {
   }
   showSettings(show){if(!show){if(this.optionsUI?.root.api?.isOpen())this.optionsUI.root.api.close();if(this.nameUI?.root.api?.isOpen())this.nameUI.root.api.close();}else this.openOptions();}
   scopeKey(itemId=this.itemId){return `${this.getBoard().id}/${itemId||'board'}`;}
-  persistDrafts(){const saved=[...this.drafts.values()].filter(d=>d.body||d.anchor||d.replyTo).sort((a,b)=>a.updatedAt-b.updatedAt).slice(-20);try{sessionStorage.setItem(this.draftStore,JSON.stringify(saved.map(({pending,...d})=>d)));}catch{}}
+  persistDrafts(){const saved=[...this.drafts.values()].filter(d=>d.body||d.anchor||d.replyTo).sort((a,b)=>a.updatedAt-b.updatedAt).slice(-20);try{sessionStorage.setItem(this.draftStore,JSON.stringify(saved.map(({pending,...d})=>d)));}catch{}
+    // The same drafts of this board, for after this tab (typed-return.js).
+    const typed=this.typed?.();if(!typed)return;const here=new Map([...this.drafts.values()].filter(d=>d.boardId===this.getBoard().id&&d.body).map(({pending,...d})=>[d.key,d]));
+    for(const key of this.keptTalk)if(!here.has(key)){typed.drop(`talk:${key}`);this.keptTalk.delete(key);}
+    for(const [key,draft] of here){typed.put(`talk:${key}`,{draft});this.keptTalk.add(key);}}
+  adoptDraft(draft){
+    if(typeof draft?.key!=='string'||typeof draft.body!=='string'||draft.body.length>20000)return false;
+    if(this.visible&&this.draft?.key===draft.key)return false;
+    const mine=this.drafts.get(draft.key);if(mine?.body&&mine.body!==draft.body)return false;
+    if(!mine?.body)this.drafts.set(draft.key,draft);this.keptTalk.add(draft.key);this.persistDrafts();return true;
+  }
   saveDraft(){if(!this.draft)return;if(this.draft.body!==this.textarea.value)this.draft.attempt=null;this.draft.body=this.textarea.value;this.draft.updatedAt=Date.now();this.drafts.set(this.draft.key,this.draft);this.persistDrafts();}
   selectDraft({itemId=this.itemId,anchor,replyTo,fresh=false}={}){
     const scope=this.scopeKey(itemId),explicit=anchor||replyTo||fresh;
+    if(!fresh)this.typed?.()?.claimLeft((id,value)=>id.startsWith('talk:')&&value.draft?.scope===scope&&this.adoptDraft(value.draft));
     let d=!explicit?[...this.drafts.values()].filter(d=>d.scope===scope).sort((a,b)=>b.updatedAt-a.updatedAt)[0]:null;
     const key=`${scope}/${replyTo||'new'}/${anchor?JSON.stringify(anchor):''}`;
     d ||=this.drafts.get(key)||{key,scope,boardId:this.getBoard().id,itemId,anchor,replyTo,body:'',updatedAt:Date.now()};
@@ -192,7 +204,7 @@ export class FeedbackController {
       try{await this.refresh();await this.reload();await this.onCommitted({boardId:d.boardId,itemId:d.itemId,threadId:result.threadId||d.replyTo,kind:'comment'});}catch{this.postStatus('Posted. Refresh comments to see the latest conversation.');}
     }catch(error){if(this.draft===d)this.postStatus(error.message,true);throw error;}finally{d.pending=false;}
   }
-  async resolve(threadId,resolved){try{await this.client.write('resolveComment',{threadId,resolved});await this.refresh();await this.reload();await this.onCommitted({boardId:this.getBoard().id,itemId:this.itemId,threadId,kind:'comment'});}catch(error){this.failure(error);}}
+  async resolve(threadId,resolved){try{const thread=this.threads.find(t=>t.id===threadId);if(!thread)throw Error('Reload comments before changing this thread.');await this.client.guarded('resolveComment',{threadId,resolved},commentFacts(thread,thread,['status','to']));await this.refresh();await this.reload();await this.onCommitted({boardId:this.getBoard().id,itemId:this.itemId,threadId,kind:'comment'});}catch(error){this.failure(error);}}
   async reload({more=false}={}){
     const request=++this.request,boardId=this.getBoard().id,itemId=this.visible?this.itemId:null,params=new URLSearchParams({boardId,includeBodies:'true',limit:'50'});
     if(itemId)params.set('itemId',itemId);if(this.onlyUnresolved)params.set('resolved','false');if(more&&this.nextCursor)params.set('cursor',this.nextCursor);
@@ -284,7 +296,7 @@ export class FeedbackController {
   }
   highlightOnText(itemId,anchor,options={}){return this.annotationAction('addHighlight',itemId,{anchor},options);}
   removeHighlight(itemId,highlightId,options={}){return this.annotationAction('removeHighlight',itemId,{highlightId},options);}
-  syncPins(overrides){
+  syncPins(overrides = this.getOverrides()){
     if(!this.layer||!this.world)return;
     // The Comment tool's pin layer (.comment-pins, from the board) replaces these numbered pins.
     if(document.querySelector('.comment-pins')){this.layer.hidden=true;this.layer.replaceChildren();return;}

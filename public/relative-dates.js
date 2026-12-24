@@ -122,12 +122,13 @@ let live = null;
 export function startLiveDates(root = typeof document !== 'undefined' ? document : null) {
   if (!live) {
     const roots = new Set();
-    const refresh = () => { const now = new Date(); for (const r of roots) renderTimes(r, now); };
+    const listeners = new Set();
+    const refresh = () => { const now = new Date(); for (const r of roots) renderTimes(r, now); for (const listener of listeners) listener(now); };
     const schedule = () => {
       const n = new Date();
       live.timer = setTimeout(() => { refresh(); schedule(); }, MIN - (n.getSeconds() * 1e3 + n.getMilliseconds()) + 50);
     };
-    live = { roots, refresh, timer: null };
+    live = { roots, listeners, refresh, timer: null };
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
     schedule();
   }
@@ -135,3 +136,5 @@ export function startLiveDates(root = typeof document !== 'undefined' ? document
   return { refresh: live.refresh };
 }
 
+/** Run listener on the same shared minute, for dates that are not time[data-rel] elements. */
+export function everyMinute(listener) { startLiveDates(null); live.listeners.add(listener); return () => live.listeners.delete(listener); }

@@ -131,6 +131,8 @@ button.reader-file-version-detail > span { display: flex; flex-wrap: wrap; align
 #reader-dialog .reader-footer > * { pointer-events: auto; }
 #reader-dialog .reader-zoom-menu { width: 288px; max-height: calc(100dvh - var(--reader-header-h, 56px) - 84px); overflow: auto; overscroll-behavior: contain; }
 #reader-dialog .reader-zoom-menu .reader-sizes { display: flex; }
+/* "Saved size" is the longest Window choice: each keeps its words on one line and shares the rest. */
+#reader-dialog .reader-zoom-menu .reader-sizes > ui-segmented-control-item { flex: 1 1 auto; padding: 0 4px; white-space: nowrap; }
 #reader-dialog .reader-zoom-menu .reader-custom-size small { margin-left: auto; color: var(--ink-2); font: 400 11px/1 var(--type-mono); }
 #reader-dialog .reader-zoom-menu .reader-custom-size[aria-pressed="true"] { background: var(--surface-chosen); color: var(--ink); }
 #reader-dialog .reader-zoom-menu a.tk-mi { text-decoration: none; }
@@ -210,15 +212,22 @@ button.reader-file-version-detail > span { display: flex; flex-wrap: wrap; align
   .reader-path-pop, #reader-info.calm-side { animation: none; }
 }
 
-/* Explicit Window choices keep corner resizing; Fit is the borderless resource. */
-#reader-dialog #reader-window[data-size="fit"] { resize: none; }
-#reader-dialog #reader-window:not([data-size="fit"]) { min-width: 240px; min-height: 200px; }
+/* Explicit Window choices keep corner resizing; Fit and Fill are the borderless resource. */
+#reader-dialog #reader-window:is([data-size="fit"], [data-size="fill"]) { resize: none; }
+#reader-dialog #reader-window:not([data-size="fit"]):not([data-size="fill"]) { min-width: 240px; min-height: 200px; }
+/* Fill, beside Fit in the pill: on while the page fills the window (the theme's pressed key). */
+#reader-dialog .zoom-pill .reader-fill[hidden], #reader-dialog .reader-zoom-menu .reader-fill-item[hidden] { display: none; }
+/* The view in use (Fit width, Fit page, Fill) is marked in the % popover; each fit shows its zoom. */
+#reader-dialog .reader-zoom-menu :is([data-reader-fit], .reader-fill-item)[aria-pressed="true"] { background: var(--surface-chosen); color: var(--ink); }
+#reader-dialog .reader-zoom-menu .fit-zoom { margin-left: auto; margin-right: 10px; color: var(--ink-2); font: 400 11px/1 var(--type-mono); font-variant-numeric: tabular-nums; }
+#reader-dialog .reader-zoom-menu .fit-zoom:empty { display: none; }
+#reader-dialog .reader-zoom-menu .fit-zoom:not(:empty) + .tk-kbd { margin-left: 0; }
 
 /* Expand (the Tinka actions toolbar): icon and label; the label goes at narrow widths, as Find's does. Its pressed look
    is the theme's pressed key (aria-pressed). */
 #reader-header .reader-expand { display: inline-flex; align-items: center; gap: 6px; }
 #reader-header .reader-expand svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-@media (max-width: 1100px) { #reader-header .reader-expand { width: var(--control-h); padding: 0; justify-content: center; } #reader-header .reader-expand-label { display: none; } }
+@media (max-width: 1100px) { #reader-header .reader-expand { width: var(--control-h); padding: 0; justify-content: center; } #reader-header :is(.reader-expand-label, .reader-expand > .keycap-printed) { display: none; } }
 /* The pill's − while expanded at the floor: unavailable (aria-disabled from its toolbar part), still reachable. */
 #reader-dialog .reader-footer .zoom-pill .tk-btn[aria-disabled="true"] { color: color-mix(in srgb, var(--ink-2) 40%, transparent); cursor: default; }
 #reader-dialog .reader-footer .zoom-pill .tk-btn[aria-disabled="true"]:is(:hover, :active) { background-color: transparent; box-shadow: none; translate: none; }

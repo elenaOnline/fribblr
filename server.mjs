@@ -1,17 +1,17 @@
 import http from 'node:http';
 import {newestBoardsFirst} from './public/board-order.js';
-import {createReadStream} from 'node:fs';
-import {realpath,readFile} from 'node:fs/promises';
+import {open,realpath,readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {boardResponse,discoverBoards,loadBoard,readNotes,writeNotes} from './lib/boards.mjs';
-import {loadConfig,publicConfig,VERSION,PORT_STEP,PORT_ATTEMPTS,savePort} from './lib/config.mjs';
-import {createLiveState,createWorkspaceLiveState} from './lib/live.mjs';
+import {loadConfig,publicConfig,VERSION,PORT_STEP,PORT_ATTEMPTS,portCandidates,savePort} from './lib/config.mjs';
+import {buildWorkspaceLiveState,createLiveState,createWorkspaceLiveState} from './lib/live.mjs';
 import {createPushHub} from './lib/push.mjs';
 import {boardDirectory,existingInside,HttpError,safeRelative} from './lib/paths.mjs';
 import {readWorkspace,workspaceHeader,workspaceView,getBoardSnapshot,getItemSnapshot,boardExists,applyOperation,applyFileImport} from './lib/workspace.mjs';
 import {listTools,callTool,toolDefinition} from './lib/tools.mjs';
 import {discoveryCatalog,searchWorkspace} from './lib/discovery.mjs';
+import {boardChanges,listWorkspace} from './lib/recent.mjs';
 import {listFeedback} from './lib/feedback.mjs';
 import {addPointingComment,renderDraftPictures} from './lib/pointing-send.mjs';
 import {findCrop,pointingRoot,sweepCrops,draftsRoot,draftPicture,removeDraftPicture,saveDraftPicture,sweepDraftPictures,PICTURE_MAX_BYTES,DRAFT_ID} from './lib/pointing-files.mjs';
@@ -27,6 +27,8 @@ import {createUpdateService} from './lib/update-browser.mjs';
 import {createInboxWaiter} from './lib/inbox-wait.mjs';
 import {agentInboxCommand} from './lib/inbox.mjs';
 import {handleDrawxide} from './lib/drawxide.mjs';
+import {createPictureService,pictureFile,picturesRoot} from './lib/pictures.mjs';
+import {runtimeProof} from './lib/runtime.mjs';
 
 const appRoot=path.dirname(fileURLToPath(import.meta.url));
 const publicRoot=path.join(appRoot,'public');
@@ -40,13 +42,15 @@ async function settleRequests(server,timeout=10000){
 export function closeAppServer(server){
   // Resolve only after the sockets close and every accepted request handler has settled: a
   // client that disconnects mid-request (a closing browser, say) frees its socket while the
-  // handler may still be taking the metadata lock or writing derived indexes.
-  if(!closing.has(server)){server.pushHub?.close();server.inboxWaiter?.stop();closing.set(server,new Promise(resolve=>server.close(resolve)).then(()=>settleRequests(server)));}
+  // handler may still be taking the metadata lock or writing derived indexes. Live updates read
+  // outside any request, so their lock-taking reads are tracked too: exiting during one would
+  // leave a lock nobody owns.
+  if(!closing.has(server)){server.pushHub?.close();server.inboxWaiter?.stop();const pictures=server.pictures?.close();closing.set(server,new Promise(resolve=>server.close(resolve)).then(()=>settleRequests(server)).then(()=>pictures));}
   return closing.get(server);
 }
 function sendJson(res,status,value){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8',...noStore});res.end(JSON.stringify(value));}
 function decodeSegment(value){try{return decodeURIComponent(value);}catch{throw new HttpError(400,'Invalid URL encoding.');}}
-function sendError(res,error){if(res.headersSent){res.destroy();return;}const status=Number.isInteger(error.status)&&error.status>=400&&error.status<=599?error.status:500;sendJson(res,status,{error:status===500?'Request failed.':error.message,...(error.revision!==undefined?{revision:error.revision}:{}),...(typeof error.currentRevision==='string'?{currentRevision:error.currentRevision}:{}),...(error.code==='WORKSPACE_REVISION_CHANGED'?{code:error.code}:{}),...(error.code==='POINTING_PICTURE_MISSING'?{code:error.code,missing:error.missing}:{})});}
+function sendError(res,error){if(res.headersSent){res.destroy();return;}const status=Number.isInteger(error.status)&&error.status>=400&&error.status<=599?error.status:500;sendJson(res,status,{error:status===500?'Request failed.':error.message,...(error.revision!==undefined?{revision:error.revision}:{}),...(typeof error.currentRevision==='string'?{currentRevision:error.currentRevision}:{}),...(['WORKSPACE_REVISION_CHANGED','GUARDED_BASELINE_INVALID','GUARDED_PRECONDITION_CHANGED','WORKSPACE_BUSY'].includes(error.code)?{code:error.code}:{}),...(error.code==='POINTING_PICTURE_MISSING'?{code:error.code,missing:error.missing}:{}),...(error.conflict?{conflict:error.conflict}:{})});}
 // `large`: a body over 1 MB is allowed up to `limit` only when large(parsed) says so (a pointing message carrying crop pixels).
 async function requestJson(req,{limit=1_000_000,large=null}={}){
   if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']||''))throw new HttpError(415,'Content-Type must be application/json.');
@@ -102,16 +106,42 @@ async function boardCatalog(config){
   });
   return {...legacy,boards:newestBoardsFirst([...legacy.boards.filter(board=>!migrated.has(board.id)),...boards]),workspaceRevision:workspace.revision,revision:`${legacy.revision}:${workspace.revision}`};
 }
-async function sendFile(req,res,root,relative,{url=null}={}){
+// Agents write pages while people look at them. A file replaced in one step is read from the one file
+// that was opened, so it is the old or the new one. A file written in place is read again until it
+// has been still for a moment. (A writer that pauses longer than that cannot be told from one that
+// is done, and a file that never rests is sent as it is after two seconds. An empty file has probably
+// just been cleared to be written, so it gets a second.) Large files are streamed.
+const SETTLE=60,EMPTY=1000,WHOLE=8*1024*1024;
+async function openSettled(file){
+  for(const until=Date.now()+2000;;){
+    const handle=await open(file,'r');
+    try{
+      const before=await handle.stat(),age=Date.now()-before.mtimeMs,last=Date.now()>=until;
+      // Just written, a file can seem a moment younger than now; far in the future is only a wrong clock.
+      if(last||age<-1000||age>=(before.size?SETTLE:EMPTY)){
+        if(before.size>WHOLE)return {handle,size:before.size};
+        const body=await handle.readFile(),after=await handle.stat();
+        if(last||after.mtimeMs===before.mtimeMs&&after.size===before.size&&body.length===before.size){await handle.close();return {body,size:body.length};}
+      }
+      await handle.close();await new Promise(resolve=>setTimeout(resolve,Math.max(5,SETTLE-Math.max(0,age))));
+    }catch(error){await handle.close().catch(()=>{});throw error;}
+  }
+}
+async function sendFile(req,res,root,relative,{url=null,cache='no-cache'}={}){
   const file=await existingInside(root,relative);
-  const size=file.stat.size;
-  const headers={'Content-Type':types[path.extname(file.path).toLowerCase()]||'application/octet-stream','X-Content-Type-Options':'nosniff','Cache-Control':'no-cache','Accept-Ranges':'bytes'};
+  const {body:whole,handle,size}=req.method==='HEAD'?{size:file.stat.size}:await openSettled(file.path);
+  const send=(start,end)=>{
+    if(whole){res.end(whole.subarray(start,end+1));return;}
+    handle.createReadStream({start,end}).on('error',()=>res.destroy()).pipe(res).on('close',()=>handle.close().catch(()=>{}));
+  };
+  try{
+  const headers={'Content-Type':types[path.extname(file.path).toLowerCase()]||'application/octet-stream','X-Content-Type-Options':'nosniff','Cache-Control':cache,'Accept-Ranges':'bytes'};
   // Project HTML opened as the page itself gets the "Back to Tinka" mark (lib/return-mark.mjs);
   // frames, ranges, curl and agents get the file's exact bytes, so caches must key on the header.
   if(url&&/^text\/html\b/i.test(headers['Content-Type'])){
     headers.Vary='Sec-Fetch-Dest';
     if(wantsReturnMark(req,url,headers['Content-Type'],size)){
-      const original=await readFile(file.path);
+      const original=whole||await readFile(file.path);
       const body=injectReturnMark(original)||original;
       res.writeHead(200,{...headers,'Content-Length':body.length});
       res.end(req.method==='HEAD'?undefined:body);return;
@@ -128,20 +158,28 @@ async function sendFile(req,res,root,relative,{url=null}={}){
     if(!Number.isSafeInteger(start)||!Number.isSafeInteger(requestedEnd)||suffix===0||start>end||start>=size)throw new HttpError(416,'Invalid range.');
     res.writeHead(206,{...headers,'Content-Range':`bytes ${start}-${end}/${size}`,'Content-Length':end-start+1});
     if(req.method==='HEAD'){res.end();return;}
-    createReadStream(file.path,{start,end}).on('error',()=>res.destroy()).pipe(res);return;
+    send(start,end);return;
   }
   res.writeHead(200,{...headers,'Content-Length':size});
   if(req.method==='HEAD'){res.end();return;}
-  createReadStream(file.path).on('error',()=>res.destroy()).pipe(res);
+  send(0,size-1);
+  }catch(error){await handle?.close().catch(()=>{});throw error;}
 }
 
-export function createAppServer(config,{updates=createUpdateService(config)}={}){
+export function createAppServer(config,{updates=createUpdateService(config),runtimeToken}={}){
   const live=new Map();
-  const push=createPushHub(config,{snapshot:async id=>{
-    const graph=await loadGraphBoard(config,id,{versionStacks:false});
-    return (graph?createWorkspaceLiveState(config,id,{cacheMs:0}):createLiveState(config,id,{cacheMs:0}))();
+  // Board reads take the workspace lock. Boards build concurrently, but their
+  // reads queue here, so they never crowd the lock against each other or writes.
+  // Once the server is closing, a read still queued never starts.
+  let reading=Promise.resolve();
+  const track=task=>{const done=()=>server.activeRequests.delete(task);server.activeRequests.add(task);task.then(done,done);return task;};
+  const push=createPushHub(config,{track,snapshot:async(id,memo)=>{
+    const read=track(reading.then(()=>{if(closing.has(server))throw new HttpError(503,'fribblr is stopping.');return loadGraphBoard(config,id);}));reading=read.catch(()=>{});
+    const graph=await read;
+    return graph?buildWorkspaceLiveState(config,id,{board:graph,memo}):createLiveState(config,id,{cacheMs:0})();
   }});
   const inbox=createInboxWaiter(config,{onPresence:value=>push.presence(value)});
+  const pictures=createPictureService(config,{base:()=>`http://127.0.0.1:${server.address().port}/`});
   const server=http.createServer(async(req,res)=>{
     let settled;const task=new Promise(resolve=>settled=resolve);server.activeRequests.add(task);
     // close() removes currently idle sockets. An accepted request can become
@@ -166,17 +204,31 @@ export function createAppServer(config,{updates=createUpdateService(config)}={})
         const board=url.searchParams.get('board');if(board){if(!await loadGraphBoard(config,board,{versionStacks:false}))await boardDirectory(config.boardsRoot,board);}
         push.subscribe(req,res,board);return;
       }
-      if(pathname==='/api/health'&&method==='GET'){sendJson(res,200,{app:'fribblr',version:VERSION,configPath:config.configPath,boardsRoot:config.boardsRoot,projectLabel:config.projectLabel,workspaceId:config.workspaceId,port:server.address().port,url:`http://127.0.0.1:${server.address().port}/`});return;}
+      if(pathname==='/api/health'&&method==='GET'){
+        const challenge=url.searchParams.get('challenge');
+        const proof=runtimeToken&&/^[0-9a-f-]{36}$/.test(challenge||'')?{proof:runtimeProof(runtimeToken,{challenge,configPath:config.configPath})}:{};
+        sendJson(res,200,{app:'fribblr',version:VERSION,configPath:config.configPath,boardsRoot:config.boardsRoot,projectLabel:config.projectLabel,workspaceId:config.workspaceId,port:server.address().port,url:`http://127.0.0.1:${server.address().port}/`,...proof});return;
+      }
       if(pathname.startsWith('/api/drawxide/')&&await handleDrawxide({req,res,pathname,method,config,checkWrite:()=>checkWrite(req,server,config),sendJson}))return;
       if(pathname==='/api/config'&&method==='GET'){sendJson(res,200,{...publicConfig(config),inboxCommand:await agentInboxCommand(config)});return;}
       if(pathname==='/api/tools'&&method==='GET'){sendJson(res,200,listTools());return;}
-      // This project's updates (lib/update-browser.mjs): a read-only state and two
-      // same-origin writes. An install starts `update now` detached and answers 202.
+      // This project's updates (lib/update-browser.mjs): a read-only state and
+      // same-origin writes. An install broadcasts updating over SSE and starts `update now` detached.
       if(pathname==='/api/update'&&method==='GET'){sendJson(res,200,await updates.view());return;}
-      if(pathname==='/api/update/install'||pathname==='/api/update/preference'){
+      if(pathname==='/api/update/install'||pathname==='/api/update/preference'||pathname==='/api/update/updating'){
         if(method!=='POST')throw new HttpError(405,'Method not allowed.');
         await checkWrite(req,server,config);const input=await requestJson(req);
-        if(pathname==='/api/update/install')sendJson(res,202,await updates.install(input));else sendJson(res,200,await updates.preference(input));return;
+        if(pathname==='/api/update/updating'){
+          if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>!['from','to','display'].includes(key))||['from','to','display'].some(key=>input[key]!==undefined&&(typeof input[key]!=='string'||input[key].length>64)))throw new HttpError(400,'Provide {from?,to?,display?}.');
+          push.updating({from:input.from||'',to:input.to||'',display:input.display||input.to||''});
+          sendJson(res,200,{ok:true});return;
+        }
+        if(pathname==='/api/update/install'){
+          const started=await updates.install(input);
+          if(started?.install)push.updating({from:started.install.from,to:started.install.to,display:started.install.display});
+          sendJson(res,202,started);return;
+        }
+        sendJson(res,200,await updates.preference(input));return;
       }
       if(pathname==='/api/tools/call'&&method==='POST'){
         await checkWrite(req,server,config);const input=await requestJson(req);
@@ -202,9 +254,9 @@ export function createAppServer(config,{updates=createUpdateService(config)}={})
         sendJson(res,200,await listFeedback(config,input));return;
       }
       if(pathname==='/api/search'&&method==='GET'){
-        const input=Object.fromEntries(url.searchParams);for(const key of ['recursive','includeArchived','includeDeleted','body'])if(input[key]!==undefined){if(!['true','false'].includes(input[key]))throw new HttpError(400,`${key} must be true or false.`);input[key]=input[key]==='true';}if(input.limit!==undefined)input.limit=Number(input.limit);if(input.fields!==undefined)input.fields=input.fields.split(',');sendJson(res,200,await searchWorkspace(config,input));return;
+        const input=Object.fromEntries(url.searchParams);for(const key of ['recursive','includeArchived','includeDeleted','body'])if(input[key]!==undefined){if(!['true','false'].includes(input[key]))throw new HttpError(400,`${key} must be true or false.`);input[key]=input[key]==='true';}if(input.limit!==undefined)input.limit=Number(input.limit);if(input.fields!==undefined)input.fields=input.fields.split(',');sendJson(res,200,await (input.view==='list'?listWorkspace:searchWorkspace)(config,input));return;
       }
-      if(pathname==='/api/workspace'&&method==='GET'){const view=url.searchParams.get('view');if(view){sendJson(res,200,view==='header'?await workspaceHeader(config):await workspaceView(config,view,{covers:url.searchParams.get('covers')!=='0'}));return;}const workspace=await readWorkspace(config,{covers:url.searchParams.get('covers')!=='0'});sendJson(res,200,workspace?{...workspace,enabled:true}:{enabled:false,revision:0});return;}
+      if(pathname==='/api/workspace'&&method==='GET'){const view=url.searchParams.get('view');if(view){sendJson(res,200,view==='header'?await workspaceHeader(config):await workspaceView(config,view,{covers:url.searchParams.get('covers')!=='0',changes:true}));return;}const workspace=await readWorkspace(config,{covers:url.searchParams.get('covers')!=='0'});sendJson(res,200,workspace?{...workspace,enabled:true}:{enabled:false,revision:0});return;}
       if(pathname==='/api/imports'&&method==='POST'){
         await checkWrite(req,server,config);
         const controller=new AbortController();
@@ -260,6 +312,16 @@ export function createAppServer(config,{updates=createUpdateService(config)}={})
         throw new HttpError(405,'Method not allowed.');
       }
       if(pathname==='/api/boards'&&method==='GET'){sendJson(res,200,await boardCatalog(config));return;}
+      // Real pictures of a large board's Tinkas (lib/pictures.mjs). Asking queues the missing ones.
+      const pictureApi=/^\/api\/boards\/([^/]+)\/pictures$/.exec(pathname);
+      if(pictureApi){
+        if(method!=='POST')throw new HttpError(405,'Method not allowed.');
+        await checkWrite(req,server,config);const input=await requestJson(req);
+        if(!input||typeof input!=='object'||Array.isArray(input)||!['light','dark'].includes(input.appearance)||input.versions!==undefined&&(!input.versions||typeof input.versions!=='object'||Array.isArray(input.versions)))throw new HttpError(400,'Provide {appearance,versions?,quick?}.');
+        const result=await pictures.want(decodeSegment(pictureApi[1]),{appearance:input.appearance,versions:input.versions||{},quick:input.quick===true});
+        if(!result)throw new HttpError(404,'Board not found.');
+        sendJson(res,200,result);return;
+      }
       const api=/^\/api\/boards\/([^/]+)(?:\/(live|notes))?$/.exec(pathname);
       if(api){
         const id=decodeSegment(api[1]);
@@ -280,7 +342,9 @@ export function createAppServer(config,{updates=createUpdateService(config)}={})
           }
         }else if(method==='GET'){
           const graph=await loadGraphBoard(config,id,{versionStacks:resource!=='live'});
-          if(graph){if(resource==='live'){const key=`workspace:${id}`;if(!live.has(key))live.set(key,createWorkspaceLiveState(config,id));sendJson(res,200,await live.get(key)());return;}sendJson(res,200,graph);return;}
+          if(graph){if(resource==='live'){const key=`workspace:${id}`;if(!live.has(key))live.set(key,createWorkspaceLiveState(config,id));sendJson(res,200,await live.get(key)());return;}// Dates read the whole workspace. Damage elsewhere in it must not close this board.
+            const changes=url.searchParams.get('changes')==='0'?null:await boardChanges(config,id).catch(()=>null);
+            sendJson(res,200,changes?{...graph,changes}:graph);return;}
           if(resource==='live'){
             if(!live.has(id))live.set(id,createLiveState(config,id));
             sendJson(res,200,await live.get(id)());return;
@@ -294,6 +358,12 @@ export function createAppServer(config,{updates=createUpdateService(config)}={})
       const boardPage=/^\/boards\/([^/]+)\/?$/.exec(pathname);
       if(boardPage){const id=decodeSegment(boardPage[1]);if(!await loadGraphBoard(config,id,{versionStacks:false}))await boardDirectory(config.boardsRoot,id);await sendFile(req,res,publicRoot,'board.html');return;}
       if(pathname.startsWith('/app/')){await sendFile(req,res,publicRoot,safeRelative(pathname.slice('/app/'.length)));return;}
+      const picture=/^\/pictures\/([^/]+)$/.exec(pathname);
+      if(picture){
+        if(!pictureFile(config,picture[1]))throw new HttpError(404,'Not found.');
+        // The name carries the content's stamp, so the browser may keep it.
+        await sendFile(req,res,await realpath(picturesRoot(config)).catch(()=>{throw new HttpError(404,'Not found.');}),picture[1],{cache:'private, max-age=31536000, immutable'});return;
+      }
       const resourceFile=/^\/resources\/([^/]+)\/(.+)$/.exec(pathname);
       if(resourceFile){const resource=await resolveResource(config,{rootId:decodeSegment(resourceFile[1]),path:safeRelative(resourceFile[2])});await sendFile(req,res,resource.rootPath,path.relative(resource.rootPath,resource.path).split(path.sep).join('/'),{url});return;}
       const boardFile=/^\/boards\/([^/]+)\/files\/(.+)$/.exec(pathname);
@@ -303,35 +373,43 @@ export function createAppServer(config,{updates=createUpdateService(config)}={})
     finally{server.activeRequests.delete(task);settled();}
   });
   server.activeRequests=new Set();
-  server.pushHub=push;server.inboxWaiter=inbox;server.once('close',()=>push.close());
+  server.pictures=pictures;server.pushHub=push;server.inboxWaiter=inbox;server.once('close',()=>push.close());
   return server;
 }
-export async function listen(config,{port=config.port,persist=false,updates}={}){
+export const SAME_PORT_RETRIES=40;
+export const SAME_PORT_RETRY_MS=50;
+export async function listen(config,{port=config.port,persist=false,samePortRetries=SAME_PORT_RETRIES,samePortRetryMs=SAME_PORT_RETRY_MS,updates,runtimeToken}={}){
   // Pictures of pointing threads that no longer exist: removed before the first request can write a new folder.
   await sweepCrops(config).catch(()=>{});
   await sweepDraftPictures(config).catch(()=>{});
   const automatic=persist&&config.portMode==='auto';
-  const attempts=automatic?PORT_ATTEMPTS:1;
-  for(let attempt=0;attempt<attempts;attempt++){
-    const candidate=port+attempt*PORT_STEP;
-    if(candidate>65535)break;
-    const server=createAppServer(config,updates?{updates}:{});
-    try{
-      await new Promise((resolve,reject)=>{
-        const failed=error=>{server.off('listening',ready);reject(error);};
-        const ready=()=>{server.off('error',failed);resolve();};
-        server.once('error',failed);server.once('listening',ready);
-        server.listen(candidate,'127.0.0.1');
-      });
-      if(persist)await savePort(config,server.address().port);
-      return server;
-    }catch(error){
-      if(server.listening)await closeAppServer(server);
-      if(error.code!=='EADDRINUSE')throw error;
-      if(!automatic)throw new Error(`Port ${candidate} is already in use. This instance has a fixed port; choose another in its config. No other process was changed.`);
+  const candidates=automatic?portCandidates(port):[port];
+  for(const candidate of candidates){
+    const maxAttempts=candidate===port?Math.max(1,1+samePortRetries):1;
+    for(let attempt=0;attempt<maxAttempts;attempt++){
+      const server=createAppServer(config,{runtimeToken,...(updates?{updates}:{})});
+      try{
+        await new Promise((resolve,reject)=>{
+          const failed=error=>{server.off('listening',ready);reject(error);};
+          const ready=()=>{server.off('error',failed);resolve();};
+          server.once('error',failed);server.once('listening',ready);
+          server.listen(candidate,'127.0.0.1');
+        });
+        if(persist)await savePort(config,server.address().port);
+        if(candidate!==port)server.portChange={from:port,to:server.address().port};
+        return server;
+      }catch(error){
+        if(server.listening)await closeAppServer(server);
+        if(error.code!=='EADDRINUSE')throw error;
+        if(attempt+1<maxAttempts){
+          if(samePortRetryMs>0)await new Promise(resolve=>setTimeout(resolve,samePortRetryMs));
+          continue;
+        }
+        if(!automatic)throw new Error(`Port ${candidate} is already in use. This instance has a fixed port; choose another in its config. No other process was changed.`);
+      }
     }
   }
-  throw new Error(`No free port in this instance's ${PORT_ATTEMPTS}-attempt range starting at ${port}, step ${PORT_STEP}. Set another port in its config.`);
+  throw new Error(`No free port after ${PORT_ATTEMPTS} attempts (saved port ${port}, then every ${PORT_STEP}th port above it). No other process was changed. Retry start or choose another port in this project's config.`);
 }
 if(process.argv[1]&&await realpath(path.resolve(process.argv[1])).catch(()=>null)===fileURLToPath(import.meta.url)){
   try{

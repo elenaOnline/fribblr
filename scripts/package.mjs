@@ -8,7 +8,7 @@ const sourceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 const maxFileBytes = 20 * 1024 * 1024;
 const maxArchiveBytes = 100 * 1024 * 1024;
 export const appRoots = ['README.md', 'LICENSE', 'AGENTS.md', 'IMPLEMENTATION_CONTRACT.md', 'package.json', 'cli.mjs', 'server.mjs', 'public', 'lib', 'examples', 'scripts/install.mjs'];
-export const publicDocs = ['docs/README.md', 'docs/AGENT.md', 'docs/BOARD.md', 'docs/PROTOCOL.md', 'docs/RELEASE.md', 'docs/INSTALL.md'];
+export const publicDocs = ['docs/README.md', 'docs/QUICKREF.md', 'docs/KINDS.md', 'docs/AGENT.md', 'docs/BOARD.md', 'docs/PROTOCOL.md', 'docs/RELEASE.md', 'docs/INSTALL.md'];
 const skillRoots = ['skill/fribblr/SKILL.md'];
 // The package name, the archive root and the prefix of every release file.
 export const PACKAGE_NAME = 'fribblr';

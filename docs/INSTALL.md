@@ -15,11 +15,12 @@ PROJECT/
   AGENTS.md            a fribblr section between <!-- fribblr:start ... --> and <!-- fribblr:end -->
   FRIBBLR.md           how agents start fribblr, add work, share links and read comments
   fribblr/
-    project.json       the pin: version, label, boards folder, repository, "source": "checkout"
-    setup.mjs          the installer, for restoring from a release (none exist yet)
+    project.json       label, boards folder, repository, "source": "checkout"; no app version
+    setup.mjs          the installer, for installing from a release (none exist yet)
     .gitignore         ignores app/ and local/
     app/               the replaceable app (ignored)
-    local/config.json  this computer's config: port, label, absolute boards path (ignored)
+    local/             this computer's config.json (port, label, absolute boards path), log,
+                       process record and board pictures (ignored)
   design/boards/       the boards, with their metadata in design/boards/.tinka/
 ```
 
@@ -47,7 +48,7 @@ on this computer.
    instance. The last line is the project's URL:
 
    ```text
-   fribblr / project started on http://127.0.0.1:45080/ (PID 12345)
+   fribblr / project started on http://127.0.0.1:45080/ (PID 12345). Checked: it answers for this project. …
    ```
 
 3. Open that URL. Tell the project's agent to read `AGENTS.md` and `FRIBBLR.md`.
@@ -56,8 +57,8 @@ Options, all optional:
 
 - `--port 47900` fixes the port. Without it the port is automatic: fribblr tries
   45080, then 45180, 45280 and so on (20 tries, up to 46980), uses the first free
-  one and saves it in `fribblr/local/config.json`. Upstream Tinka uses 43821, 43921
-  and on, so the two apps never take each other's ports.
+  one and saves it in `fribblr/local/config.json`. It binds a port before it saves it,
+  so it never takes one that another app, upstream Tinka included, is using.
 - `--label "Project name"` sets the name shown as `fribblr / Project name`. The
   default is the project folder's name.
 - `--boards design/boards` sets the boards folder, relative to the project. The
@@ -81,6 +82,9 @@ node fribblr/app/cli.mjs stop --config fribblr/local/config.json
 
 `start` prints the URL and does nothing else when the instance is already running.
 
+An agent's sandbox can refuse a local server, or stop one when the agent's turn ends.
+fribblr then says so and gives one command to run outside the sandbox.
+
 ## Update
 
 Bring the checkout up to date, then run the same install command again:
@@ -93,9 +97,28 @@ node ~/fribblr/scripts/install.mjs --project /absolute/path/to/project
 It replaces `fribblr/app/` (the old copy is kept beside it as
 `fribblr/.app.backup-DATE-ID/`), keeps the boards, notes and config, and restarts
 the instance if it was running. When the checkout has not changed, nothing is
-replaced. `node fribblr/app/cli.mjs update status --config fribblr/local/config.json`
+replaced. Either way it starts the instance if it is stopped.
+`node fribblr/app/cli.mjs update status --config fribblr/local/config.json`
 prints the exact command for this project, with the checkout it came from. An app
 installed from a checkout never checks GitHub for updates.
+
+The install also refreshes what fribblr keeps in the project: `fribblr/setup.mjs`, and
+the text between the `fribblr:start` and `fribblr:end` markers in `AGENTS.md` and
+`FRIBBLR.md`. Text outside the markers is yours and stays as it is. Commit the changes.
+
+**From 1.4 to 1.25.** The same command. The boards, their metadata format, the port and
+`config.json` do not change, and nothing is migrated. Two project files change once:
+`fribblr/project.json` loses its `"version"` field, and the stock sections of
+`FRIBBLR.md` become one managed section (your own sections stay). A 1.4 checkout's
+installer refuses a `project.json` without that field, so update the checkout on every
+computer that installs into the project.
+
+## A template with the app in it
+
+A project copied with `fribblr/project.json` and `fribblr/app/` but no `fribblr/local/`
+needs no install: the first command with `--config fribblr/local/config.json` (`start`,
+`inbox`, `tools call`) creates the config and the boards folder. A `fribblr/local/`
+copied from another project is refused, so it can never write that project's boards.
 
 ## Restore after cloning a project
 
@@ -126,7 +149,7 @@ does not work in Tinka. Run one of the two at a time on those boards.
 
 ## Pictures: pointing crops, item shot and board overview
 
-Three features render pages in a headless Chrome-family browser on this computer:
+These features render pages in a headless Chrome-family browser on this computer:
 the pictures attached to pointing-mode messages, `item shot` and `board overview`.
 fribblr looks for a browser in this order and uses the first it finds:
 
@@ -152,6 +175,10 @@ PLAYWRIGHT_BROWSERS_PATH="$HOME/Library/Application Support/fribblr/browsers" np
 ```
 
 On Linux, use `PLAYWRIGHT_BROWSERS_PATH="$HOME/.local/share/fribblr/browsers"`.
+
+Large boards also get still pictures of their HTML cards, made in the background by the
+same browser while the server runs, and kept in `fribblr/local/fribblr-pictures/`. The
+folder is a cache: deleting it loses nothing. Whiteboards stay live.
 
 Without any browser: pointing messages still send, with their regions and the
 objects they point at, and say there is no picture. `item shot` and
@@ -210,7 +237,7 @@ root), `fribblr-skill.zip`, the standalone `fribblr-install.mjs`,
 `fribblr-vX.Y.Z.compatibility.json`, and a `.sha256` file for each. Once a release
 is published at https://github.com/elenaOnline/fribblr/releases,
 `node fribblr-install.mjs --project /absolute/path/to/project` installs it and
-`node fribblr/setup.mjs` restores it from the pin; until then both say there is no
+`node fribblr/setup.mjs` installs or updates it to the latest release; until then both say there is no
 release and point here. To try the update path against a local folder of those
 files, set `FRIBBLR_UPDATE_FEED=/absolute/folder` (`TINKA_UPDATE_FEED` also works).
 See [RELEASE.md](RELEASE.md).

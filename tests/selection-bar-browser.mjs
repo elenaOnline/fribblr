@@ -1,8 +1,8 @@
 // Headless checks that the board's selection bar never squeezes its actions: in every
 // place it can be put (its usual centre, beside an open Navigator or Inspector, raised
 // beside wide zoom controls, left of an open map, a phone), for one item or several,
-// each button keeps its whole label, no two buttons overlap, the bar stays on screen and
-// the drawing tools stay clear of it. Uses only external fixtures.
+// each button keeps its whole label, no two buttons overlap, the bar is one short row on
+// screen (the rest of its actions are in More) and the drawing tools stay clear of it. Uses only external fixtures.
 import './helpers/offline.mjs';
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,rm} from 'node:fs/promises';
@@ -30,7 +30,7 @@ try{
  browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_EXECUTABLE?{executablePath:process.env.CHROMIUM_EXECUTABLE}:{})});
  const context=await browser.newContext({viewport:{width:1440,height:900},colorScheme:'light',reducedMotion:'reduce'});
  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
- const bar=page.locator('#workspace-selection'),pill=page.locator('.canvas-footer .zoom-pill'),mapEl=page.locator('#board-map'),tools=page.locator('#edit-tools');
+ const bar=page.locator('#workspace-selection'),pill=page.locator('.canvas-footer .zoom-pill'),mapEl=page.locator('#board-map'),tools=page.locator('#edit-tools'),handle=page.locator('#edit-tools-handle');
  const overlap=(a,b)=>a&&b&&a.x<b.x+b.width-.5&&a.x+a.width>b.x+.5&&a.y<b.y+b.height-.5&&a.y+a.height>b.y+.5;
  const settle=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
  const open=async(id,width,height=900)=>{await page.setViewportSize({width,height});await page.goto(base+`/boards/${id}/`,{waitUntil:'load'});await page.locator('.workspace-card').first().waitFor();
@@ -48,44 +48,42 @@ try{
    const buttons=[...el.querySelectorAll('button')].filter(b=>b.getClientRects().length).map(b=>({label:b.textContent.replace(b.querySelector('kbd')?.textContent||'','').trim()||b.getAttribute('aria-label'),box:box(b.getBoundingClientRect()),cut:b.scrollWidth>b.clientWidth+1}));
    return {bar:box(el.getBoundingClientRect()),buttons,rows:new Set(buttons.map(b=>Math.round(b.box.y))).size,scrolls:el.scrollWidth>el.clientWidth+1,viewport:innerWidth,page:document.documentElement.scrollWidth};});
   const {bar:b,buttons}=state;
-  ok(buttons.length>=8,`${name}: the actions are all there (${buttons.map(x=>x.label).join(', ')})`);
+  const labels=buttons.map(x=>x.label);assert.deepEqual(labels.filter(x=>x!=='Arrange'),['Move…','More selection actions','Clear selection'],`${name}: the bar's few actions`);checks++;
+  ok(state.rows===1,`${name}: one row`);
   ok(buttons.every(x=>!x.cut),`${name}: no label is cut: ${buttons.filter(x=>x.cut).map(x=>x.label).join(', ')}`);
   for(let i=0;i<buttons.length;i++)for(let j=i+1;j<buttons.length;j++)assert.ok(!overlap(buttons[i].box,buttons[j].box),`${name}: "${buttons[i].label}" and "${buttons[j].label}" overlap`);
   checks++;
   ok(!state.scrolls,`${name}: no action is scrolled out of the bar`);
   ok(b.x>=0&&b.x+b.width<=state.viewport&&b.y>=0,`${name}: the bar is on screen: ${JSON.stringify(b)}`);
   ok(state.page<=state.viewport,`${name}: no horizontal page scroll`);
-  if(await tools.isVisible())await clear(tools,name);
+  for(const el of [tools,handle])if(await el.isVisible())await clear(el,name);
   await page.screenshot({path:path.join(evidence,`selection-bar-${name}.png`)});
   return state;};
 
  // (1) Its usual place at 1440: one row, beside the status line or over a quiet one.
  await open('small',1440);await selectOne(small[0]);
- let state=await intact('1440');ok(state.rows===1,'1440: one row');await clear(pill,'1440');
+ let state=await intact('1440');await clear(pill,'1440');
 
- // (2) A wide window with the Navigator open: the bar is as wide as its actions, not
- // the room right of its centred left edge, so it stays one unsqueezed row.
+ // (2) A wide window with the Navigator open.
  await open('small',1920);await selectOne(small[0]);
  await page.locator('#chrome-search').click();await page.locator('#project-navigator').waitFor();
- state=await intact('1920-navigator');ok(state.rows===1,'1920 with the Navigator: one row');await clear(page.locator('#project-navigator'),'1920-navigator');
+ await intact('1920-navigator');await clear(page.locator('#project-navigator'),'1920-navigator');
 
- // (3) The Navigator kept open and the Inspector open at 1440: too little room for one
- // row, so the actions wrap; none is squeezed.
+ // (3) The Navigator kept open and the Inspector open at 1440.
  await page.setViewportSize({width:1440,height:900});await settle();
  await page.locator('[data-nav-pin]').click();await page.locator('#board-info-toggle').click();await page.locator('#board-info').waitFor();
  ok(await page.locator('#project-navigator').isVisible(),'The kept-open Navigator stays beside the Inspector');
- state=await intact('1440-navigator-inspector');ok(state.rows>1,'1440 between Navigator and Inspector: the actions wrap');
+ await intact('1440-navigator-inspector');
  await clear(page.locator('#project-navigator'),'1440-navigator-inspector');await clear(page.locator('#board-info'),'1440-navigator-inspector');
  await page.locator('#board-info-toggle').click();await page.locator('[data-nav-pin]').click();await page.keyboard.press('Escape');
 
- // (4) Too narrow beside the zoom controls: raised above the footer row, still in the
- // free space left of them, its actions wrap there.
+ // (4) A narrow window: above the footer row.
  await open('small',1000);await selectOne(small[1]);
- state=await intact('1000-raised');ok(state.rows>1,'1000 raised: the actions wrap');await clear(pill,'1000-raised');
+ await intact('1000-raised');await clear(pill,'1000-raised');
  const raised=await bar.boundingBox(),controls=await pill.boundingBox();
- ok(raised.y+raised.height<=controls.y&&raised.x+raised.width<=controls.x,`1000: the bar is raised, left of the zoom controls: ${JSON.stringify(raised)}`);
+ ok(raised.y+raised.height<=controls.y,`1000: the bar is above the zoom controls: ${JSON.stringify(raised)}`);
 
- // (5) An open map beside it: the bar stays left of the map and wraps rather than squeezes.
+ // (5) An open map beside it: the bar stays left of the map.
  await open('large',1100);ok(await mapEl.isVisible(),'The map is open on the large board');
  await selectOne(large[0]);
  await intact('1100-map');await clear(mapEl,'1100-map');await clear(pill,'1100-map');
@@ -93,13 +91,14 @@ try{
  await intact('1100-map-inspector');await clear(mapEl,'1100-map-inspector');await clear(page.locator('#board-info'),'1100-map-inspector');
  await page.locator('#board-info-toggle').click();
 
- // (6) Several items: Arrange and Group join the actions, in the usual place and raised.
+ // (6) Several items: Arrange joins the bar, Group joins More.
  await open('small',1440);await select(small[0],small[1]);
- state=await intact('1440-several');ok(state.buttons.some(x=>x.label==='Group')&&state.buttons.some(x=>x.label==='Arrange'),'1440 with several: Group and Arrange are offered');await clear(pill,'1440-several');
+ state=await intact('1440-several');ok(state.buttons.some(x=>x.label==='Arrange'),'1440 with several: Arrange is offered');
+ await bar.locator('[data-selection-more]').click();ok(await page.locator('.selection-actions-menu [data-bulk="canvas-group"]').isVisible(),'1440 with several: More offers Group');await page.keyboard.press('Escape');await clear(pill,'1440-several');
  await open('small',1000);await select(small[0],small[1]);
- state=await intact('1000-several');ok(state.rows>1,'1000 with several: the actions wrap');await clear(pill,'1000-several');
+ await intact('1000-several');await clear(pill,'1000-several');
 
- // (7) A phone: the bar spans the width and wraps.
+ // (7) A phone.
  await open('small',390,844);await selectOne(small[0]);
  await intact('390');await clear(pill,'390');
 

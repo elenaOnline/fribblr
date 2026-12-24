@@ -38,9 +38,13 @@ function ensure() {
   return ready;
 }
 
-/** Show a toast. Options are UI SDK's: type, action {label, onAction}, duration, id, priority, onDismiss. */
-export function toast(message, options = {}) {
+/** Show a toast. Options are UI SDK's: type, action {label, onAction}, duration, id, priority, onDismiss.
+ *  Upstream's callers name the button and what it does apart (`action: 'Undo', run`), with `seconds` for how long. */
+export function toast(message, {run, seconds, ...options} = {}) {
   if (!message) return null;
+  if (typeof options.action === 'string') {
+    options = {...options, duration: options.duration ?? (seconds || 12) * 1000, action: {label: options.action, onAction: () => run?.()}};
+  } else if (seconds) options = {...options, duration: options.duration ?? seconds * 1000};
   const id = options.id || `toast-${++sequence}`;
   ensure().then(t => t(String(message), { duration: DURATION, ...options, id })).catch(error => console.error('toast', error));
   return id;

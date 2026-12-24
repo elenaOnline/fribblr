@@ -3,7 +3,7 @@
    the user's red (--mark-red); the words the user types are ordinary ink, as in any composer. */
 
 /* While pointing, the board's editing chrome steps aside; it comes back as it was. */
-body.pointing-on :is(#edit-tools, #workspace-selection, .whiteboard-toolbar, .whiteboard-menu, .whiteboard-connect-hint) { display: none !important; }
+body.pointing-on :is(#edit-tools, #edit-tools-handle, #workspace-selection, .whiteboard-toolbar, .whiteboard-menu, .whiteboard-connect-hint) { display: none !important; }
 
 /* The composer sits where the canvas tools were. */
 .pointing-bar {
@@ -79,12 +79,13 @@ html[data-appearance="dark"], html[data-theme="night"]:not([data-document-mode="
 .pointing-marks-svg { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; }
 .pointing-shape { fill: color-mix(in srgb, var(--mark-red) 8%, transparent); stroke: var(--mark-red); stroke-width: 2px; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
 .pointing-shape.pointing-outline { fill: none; }
-.pointing-badge { position: absolute; transform-origin: 0 0; transform: scale(calc(1 / (var(--canvas-zoom, 1) * var(--pointing-k, 1)))) translate(-2px, calc(-100% - 3px)); }
-.pointing-dot { position: absolute; width: 8px; height: 8px; border-radius: 50%; corner-shape: round; background: var(--mark-red); transform-origin: 0 0; transform: scale(calc(1 / (var(--canvas-zoom, 1) * var(--pointing-k, 1)))) translate(-50%, -50%); }
+.pointing-badge { position: absolute; transform-origin: 0 0; transform: scale(calc(1 / (var(--marks-zoom, 1) * var(--pointing-k, 1)))) translate(-2px, calc(-100% - 3px)); }
+.pointing-dot { position: absolute; width: 8px; height: 8px; border-radius: 50%; corner-shape: round; background: var(--mark-red); transform-origin: 0 0; transform: scale(calc(1 / (var(--marks-zoom, 1) * var(--pointing-k, 1)))) translate(-50%, -50%); }
 
 /* Pointing inside the opened item (pointing-reader.js). The sheet covers the reader's stage, under its zoom pill; the
    marks sit inside the item's window, in the item's own units (the layer is scaled by --pointing-k inside the reader's
-   plane, which carries its zoom as --canvas-zoom), so they follow its zoom, pan and scroll. */
+   plane, whose zoom reader-canvas.js writes on the stage), so they follow its zoom, pan and scroll. */
+.reader-stage { --marks-zoom: var(--canvas-zoom, 1); }
 .pointing-reader-sheet { z-index: 5; }
 .pointing-reader-marks { transform-origin: 0 0; z-index: 3; }
 /* On the board, a mark made inside an item is that item's card, outlined dashed and labelled Inside. */
@@ -125,9 +126,9 @@ html[data-appearance="dark"], html[data-theme="night"]:not([data-document-mode="
 .pointing-shape.pointing-focus { stroke-width: 3px; }
 /* Numbers that would sit on one spot (several marks made inside one item, two marks on one thing) go side by side in
    one row; inside the opened item a number at the window's top edge sits just inside it instead of above it. */
-.pointing-badge-row { position: absolute; display: flex; gap: 3px; transform-origin: 0 0; transform: scale(calc(1 / (var(--canvas-zoom, 1) * var(--pointing-k, 1)))) translate(-2px, calc(-100% - 3px)); }
+.pointing-badge-row { position: absolute; display: flex; gap: 3px; transform-origin: 0 0; transform: scale(calc(1 / (var(--marks-zoom, 1) * var(--pointing-k, 1)))) translate(-2px, calc(-100% - 3px)); }
 .pointing-badge-row > .pointing-badge { position: static; transform: none; }
-.pointing-badge.pointing-badge-below, .pointing-badge-row.pointing-badge-below { transform: scale(calc(1 / (var(--canvas-zoom, 1) * var(--pointing-k, 1)))) translate(3px, 3px); }
+.pointing-badge.pointing-badge-below, .pointing-badge-row.pointing-badge-below { transform: scale(calc(1 / (var(--marks-zoom, 1) * var(--pointing-k, 1)))) translate(3px, 3px); }
 
 /* The attachments key (pointing-gallery.js): at the composer's side, quiet like Point at the selection, with the count
    in mono. It is always there, a fixed width for up to two digits, so the composer never changes size; with nothing

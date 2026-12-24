@@ -44,7 +44,7 @@ try{
  await page.locator('#board-info-toggle').click();await page.locator('#board-info').waitFor();
  const panel=await page.locator('#board-info').boundingBox();assert.ok(panel.x+panel.width>1440-12&&panel.x>1440/2,'Board Inspector opens on the right');
  // Built like the opened Tinka's Inspector: the board's name first, every section on one 16px edge, nothing wider than the panel.
- const layout=await page.locator('#board-info').evaluate(p=>{const r=p.getBoundingClientRect();const shown=[...p.querySelectorAll('h2,h3,.inspector-choice,.workspace-search input,.inspector-row,.inspector-row-btn,#board-description')].filter(e=>e.getClientRects().length);return {name:p.querySelector('.board-info-body h2')?.id,lefts:[...new Set(shown.map(e=>Math.round(e.getBoundingClientRect().left-r.left)))],overflow:p.scrollWidth>p.clientWidth,sections:[...p.querySelectorAll('.inspector-sec > h3')].map(h=>h.firstChild.textContent.trim()),appearanceWide:Math.round(p.querySelector('.inspector-appearance .appearance-control').getBoundingClientRect().width)>=Math.round(r.width-32)};});
+ const layout=await page.locator('#board-info').evaluate(p=>{const r=p.getBoundingClientRect();const shown=[...p.querySelectorAll('h2,h3,.inspector-choice,.inspector-row,.inspector-row-btn,#board-description')].filter(e=>e.getClientRects().length);return {name:p.querySelector('.board-info-body h2')?.id,lefts:[...new Set(shown.map(e=>Math.round(e.getBoundingClientRect().left-r.left)))],overflow:p.scrollWidth>p.clientWidth,sections:[...p.querySelectorAll('.inspector-sec > h3')].map(h=>h.firstChild.textContent.trim()),appearanceWide:Math.round(p.querySelector('.inspector-appearance .appearance-control').getBoundingClientRect().width)>=Math.round(r.width-32)};});
  assert.deepEqual(layout,{name:'board-info-heading',lefts:[16],overflow:false,sections:['View','Filter','Edit','Feedback','Appearance','Help'],appearanceWide:true},'Board Inspector layout');
  // A UI SDK dialog hides a frame after it closes (it first looks for an exit animation), so wait for it.
  await clickBlank();await page.locator('#board-info').waitFor({state:'hidden',timeout:2000});assert.equal(await page.locator('#board-info').isVisible(),false,'Click-away closes the board Inspector');
@@ -69,8 +69,8 @@ try{
  assert.equal(await page.locator('.workspace-card.selected').count(),2);
  assert.match(await page.locator('#workspace-selection strong').innerText(),/2 selected/);
  const ring=await card(a).evaluate(el=>getComputedStyle(el).outlineColor);assert.equal(ring,blue,'Selection ring is the one blue mark');
- const bar=await page.locator('#workspace-selection').boundingBox();assert.ok(bar.y>900*.75,'Selection bar floats at the bottom');
- // ...in the foot's row when it fits beside the kind legend and the view pill, else just above them: never over either.
+ const bar=await page.locator('#workspace-selection').boundingBox(),pill=await page.locator('.canvas-footer .zoom-pill').boundingBox();assert.ok(bar.y>900-160&&bar.y+bar.height<=pill.y,`Selection bar floats at the bottom, just above the footer controls: bar ${bar.y}–${bar.y+bar.height}, pill top ${pill.y}`);
+ // Never over the kind legend or the view pill.
  for(const selector of ['.kind-legend','.canvas-footer .zoom-pill']){const r=await page.locator(selector).boundingBox();assert.ok(!r||bar.x+bar.width<=r.x||r.x+r.width<=bar.x||bar.y+bar.height<=r.y||r.y+r.height<=bar.y,`Selection bar clear of ${selector}`);}
  await page.screenshot({path:path.join(evidence,'calm-selection.png')});
  await page.keyboard.press('Escape');assert.equal(await page.locator('.workspace-card.selected').count(),0);
@@ -79,10 +79,10 @@ try{
  await page.locator('.workspace-tile-menu [data-tile-menu="details"]').click();await inspector.waitFor();await page.keyboard.press('Escape');await page.keyboard.press('Escape');assert.equal(await page.locator('.workspace-card.selected').count(),0);
  await card(a).locator('h3 button').click({modifiers:['Shift']});await page.locator('#viewport').focus();await page.keyboard.press('ControlOrMeta+i');await inspector.waitFor();
  assert.match(await inspector.getAttribute('aria-label'),/Quiet onboarding/);await page.keyboard.press('Escape');await page.keyboard.press('Escape');
- // Board-tiles are places with a serif name, a window and a readable edited date.
+ // Board-tiles are places with a serif name, a window and its changed date in its name.
  const tile=page.locator('.workspace-board-tile.workspace-place-only');assert.equal(await tile.count(),1);
- assert.match(await tile.locator('.workspace-place-meta').innerText(),/Board · 1 item · edited just now/);
- assert.ok(await tile.locator('.workspace-place-meta time[data-rel][datetime][data-tip]').count());
+ assert.match(await tile.locator('.workspace-place-meta').innerText(),/^Board · 1 item$/);
+ assert.match(await tile.locator('[data-open],.workspace-preview-launch').first().getAttribute('aria-label'),/changed .*\d{4}/);
  assert.match(await tile.locator('h3').evaluate(el=>getComputedStyle(el).fontFamily),/serif/);
  // The view pill: − · % · + · Fit, and a browser-local Dots / Grid / Plain choice per board.
  const pct=async()=>Number((await page.locator('#zoom-menu-toggle').innerText()).replace('%',''));

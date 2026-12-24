@@ -1,0 +1,20 @@
+/* Home's canvas reuses its board slabs and the board's Arrange menu. Geometry is optional;
+   Grid stays the normal responsive shelf and never rewrites saved positions. */
+/* the organize row: layout, then the toolbar of filters (and Undo, Redo on the canvas) */
+.home-organize{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin:0 0 22px}
+.shelf .home-organize .workspace-home-toolbar{margin:0}
+/* As tall as the arrangement, so the page scrolls as it does for the grid; only a board placed past the right edge
+   scrolls here. The padding is room for what stands outside a slab: the first row's dates and selection circles above
+   and left, the slab's side and the selection line below and right; the margin gives the padding back. */
+.home-canvas-viewport.is-canvas{overflow-x:auto;overflow-y:hidden;margin:-24px -16px 0;padding:24px 16px 20px;overscroll-behavior-x:contain;scroll-padding:24px 16px 20px}
+.home-canvas-viewport.is-canvas #board-grid{display:block;position:relative;min-height:320px;padding:0;isolation:isolate}
+.home-canvas-viewport.is-canvas .board-card{margin:0;touch-action:none}
+.home-canvas-viewport.is-canvas .board-card .board-link{height:100%;cursor:grab}
+.home-canvas-viewport.is-canvas .board-card .board-art{min-height:0;max-height:60%;flex-shrink:1}
+/* held: the slab rises, above the others (depth.css, drag) */
+.home-canvas-viewport.is-canvas .home-dragging .board-link{cursor:grabbing;user-select:none}
+.home-canvas-viewport.is-canvas .board-card.home-lifted{z-index:5}
+.home-canvas-viewport.is-canvas .board-card.home-lifted .board-link{--lift:var(--side-lift);--rim-close:1}
+.home-selection-bar [data-home-action=arrange] svg{width:16px;height:16px}
+/* the order is the user's own here, so sorting waits (its hint says so) */
+.home-sort[data-disabled]{opacity:.5}

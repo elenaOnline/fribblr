@@ -227,12 +227,17 @@ export const RULES = [
   ['artifact names', /(?<![\w-])tinka-(install\.mjs|skill\.zip|v(?:VERSION|X\.Y\.Z))/g, 'fribblr-$1'],
   ['product + its own nouns', new RegExp(`${L}Tinka (tools|home|server|instance|folder|app|skill|install(?:ation)?|metadata|board room|board|boards|item link|link|links|page|clipboard|canvas|comments?|commands?|workspace|SDK|inbox|section|answers|appearance|version|versions|update|updates|marks?|brand|logo|icon)${R}`, 'g'), 'fribblr $1'],
   ['Back to / Open / to Tinka', new RegExp(`${L}(Back to|Open|Opens|to) Tinka${R}`, 'g'), '$1 fribblr'],
+  ['This Tinka, when it is the running app', /(?<=\b[Tt]his )Tinka(?= (?:has no workspace|\(PID|is (?:not )?running|is still running|still runs|runs\b))/g, 'fribblr'],
   ['Tinka tools', new RegExp(`${L}Tinka tools${R}`, 'g'), 'fribblr tools'],
 
+  ['Tinka instructions, Tinka toolkit, any Tinka task: the app\'s', new RegExp(`${L}Tinka(?= (?:instructions|toolkit|tasks?)\\b)`, 'g'), 'fribblr'],
+
   // 2. Things on a board are items. Plurals first (never the product), then singular after a determiner.
+  ['Tinkas, first in a heading or a list entry', /(?<=^(?:#+ |\s*[-*] (?:\*\*)?))Tinkas(?![\w$-])/gm, 'Items'],
   ['Tinkas', new RegExp(`${L}Tinkas${R}`, 'g'), 'items'],
   ['"Tinka" : "items"', /(["'])Tinka\1(?=\s*:\s*["']items["'])/g, '$1item$1'],
   ['Tinka${n === 1 ? "" : "s"}', /Tinka(?=\$\{[^}]*\?\s*(?:""|'')\s*:\s*(?:"s"|'s')\})/g, 'item'],
+  ['a Tinka card', new RegExp(`${L}([aA])(\\s+)Tinka (?=(?:placements?|cards?|tiles?|kinds?|copies)\\b)`, 'g'), '$1n$2item '],
   ['Tinka placements, at the start of a sentence', new RegExp(`(?<=(?:^|[.!?]\\s+))Tinka (placements?|cards?|tiles?|kinds?|copies)${R}`, 'gm'), 'Item $1'],
   ['Tinka placements', new RegExp(`${L}Tinka (placements?|cards?|tiles?|kinds?|copies)${R}`, 'g'), 'item $1'],
   ['a Tinka task (the app\'s task, not a thing on a board)', new RegExp(`${L}a(\\s+)Tinka(?=\\s+tasks?\\b)`, 'g'), 'a$1fribblr'],
@@ -240,7 +245,7 @@ export const RULES = [
   ['a Tinka', new RegExp(`${L}a(\\s+)Tinka${R}`, 'g'), 'an$1item'],
   ['the/this/... Tinka', new RegExp(`(?<=\\b${DET}\\s+)Tinka${R}`, 'g'), 'item'],
   ['opened-Tinka, current-Tinka', /(?<=\b(?:opened|current|selected)-)Tinka(?![\w$-])/g, 'item'],
-  ['Tinka-managed', /(?<![\w$#@/.-])Tinka(?=-managed\b)/g, 'fribblr'],
+  ['Tinka-managed', /(?<![\w$#@/.-])Tinka(?=-(?:managed|owned)\b)/g, 'fribblr'],
   ['"Removed 1 Tinka"', /(?<=\b\d+ )Tinka(?![\w$-])/g, 'item'],
   ['Back to Tinka01 (two elements run together in a test)', /(?<=Back to )Tinka(?=\d)/g, 'fribblr'],
   ['Tinka after a label', new RegExp(`(?<=\\$\\{[^}]*\\} )Tinka${R}`, 'g'), 'item'],
@@ -251,7 +256,7 @@ export const RULES = [
   // 3. Host-project paths and the files a project sees (the install branch writes these names).
   ['TINKA.md', /(?<![\w-])TINKA\.md\b/g, 'FRIBBLR.md'],
   ['section markers', /<!-- tinka:(start|end)\b/g, '<!-- fribblr:$1'],
-  ['host folder paths', /(?<![\w./$-])tinka\/(?=app\b|local\b|project\.json|setup\.mjs|packages\b|\.gitignore|\.pid)/g, 'fribblr/'],
+  ['host folder paths', /(?<![\w./$-])tinka\/(?=app\b|local\b|project\.json|setup\.mjs|packages\b|HISTORY\.md|\.gitignore|\.pid)/g, 'fribblr/'],
   ['host folder inside an absolute path', /(?<=[\w.-]\/)tinka\/(?=(?:app|local|packages)(?:\/|(?![\w.-]))|project\.json|setup\.mjs)/g, 'fribblr/'],
   ['host folder paths, as written in a regular expression', /(?<![\w./$\\-])tinka\\\/(?=app\\\/|local\\\/)/g, 'fribblr\\/'],
   ['host folder, named alone', /([`'"( ])tinka\/([`'") ,.])/g, '$1fribblr/$2'],

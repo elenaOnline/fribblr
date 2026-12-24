@@ -100,9 +100,12 @@ export class BoardFocus {
   // A card's markup with its place in the group: the stop card is tabbable and keeps its controls in Tab order after
   // it; any other card and its controls leave the Tab order. The preview's big "Open" duplicates the title and the
   // hover toolbar's Open, so it never takes a Tab stop.
-  cardMarkup(html, placementId, title) {
+  // `dated` is when it last changed, said after the title (age-tags.js); the title alone stays in data-age-base, so a new
+  // date is written in place.
+  cardMarkup(html, placementId, title, dated = '') {
+    const name = escapeAttr(title || 'Untitled');
     const stop = this.stop === `placement:${placementId}`;
-    html = html.replace('<article tabindex="-1"', () => `<article tabindex="${stop ? 0 : -1}" aria-label="${escapeAttr(title || 'Untitled')}"`)
+    html = html.replace('<article tabindex="-1"', () => `<article tabindex="${stop ? 0 : -1}" data-age-base="${name}" aria-label="${name}${escapeAttr(dated)}"`)
       .replace('<button type="button" class="workspace-preview-launch"', '<button type="button" tabindex="-1" class="workspace-preview-launch"');
     return stop ? html : html.replace(/<(button|a)\b(?![^>]*\btabindex=)/g, '<$1 tabindex="-1"');
   }
@@ -260,13 +263,15 @@ export class BoardFocus {
     const placements = new Map(snapshot.placements.map(p => [p.id, p]));
     const decorations = new Map((snapshot.decorations || []).map(d => [d.id, d]));
     const members = grid ? new Map() : containerMembers(snapshot);
-    const items = [];
+    const items = [], drawn = board.whiteboard, overrides = drawn?.effectiveOverrides();
+    // Boxes as they are drawn: a text block that fits its words, and what an open container lays out after it, can differ
+    // from the saved numbers (whiteboard.js). A card out of view keeps its box here, so the arrows reach it all the same.
     for (const el of this.world().querySelectorAll(ITEMS)) {
       const key = this.key(el);
       let box = null;
       if (grid) { const r = el.getBoundingClientRect(); box = {x: r.left, y: r.top, width: r.width, height: r.height}; }
-      else if (el.dataset.placement) box = placements.get(el.dataset.placement) || null;
-      else if (decorations.has(el.dataset.decoration)) box = decorationBounds(decorations.get(el.dataset.decoration), snapshot);
+      else if (el.dataset.placement) { const p = placements.get(el.dataset.placement); box = p ? drawn?.renderedPlacement(p) || p : null; }
+      else if (decorations.has(el.dataset.decoration)) box = decorationBounds(decorations.get(el.dataset.decoration), snapshot, overrides);
       if (!box) continue;
       const member = members.get(key);
       items.push({key, el, box, parent: member?.parent.id ?? null, index: member?.index ?? -1,
@@ -415,9 +420,9 @@ export class BoardFocus {
     if (board.pointerGesture || board.keysBusy() || board.hooks.viewOnly) return true;
     const p = board.snapshot.placements.find(entry => entry.id === handle.dataset.resize);
     if (!p || p.removedAt || p.deletedAt) return true;
-    const step = e.shiftKey ? 10 : 1;
-    const patch = board.resizePlacementBox(p, 'se', delta[0] * step, delta[1] * step);
-    if (patch.width === p.width && patch.height === p.height) return true;
+    const step = e.shiftKey ? 10 : 1, from = board.whiteboard?.renderedPlacement(p) || p;
+    const patch = board.resizePlacementBox(from, 'se', delta[0] * step, delta[1] * step);
+    if (patch.width === from.width && patch.height === from.height) return true;
     const label = this.label(handle.closest('.workspace-card'));
     board.hooks.holdView?.();
     board.keyMoveRunning(async () => {

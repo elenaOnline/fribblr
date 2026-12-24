@@ -25,19 +25,31 @@
 
 /* ---------- zoom: lengths on the board are world pixels, so a slab zooms as one object; the floors only stop a hairline
    or a side from vanishing far out ----------
-   --px is one screen pixel in world units. canvas.js writes --canvas-zoom on #viewport, reader-canvas.js on the reader's stage. */
+   --px is one screen pixel in world units, from the zoom written on #viewport (--slab-zoom, view-scale.js) or on the
+   reader's stage (--canvas-zoom, reader-canvas.js). What the slabs inherit is the finished lengths, registered as lengths:
+   where no floor holds they come out the same at every zoom, so a zoom step restyles no card. */
+@property --px { syntax: '<length>'; inherits: false; initial-value: 1px; }
+@property --hair { syntax: '<length>'; inherits: true; initial-value: 1px; }
+@property --side-slab { syntax: '<length>'; inherits: true; initial-value: 0px; }
+@property --side-lift { syntax: '<length>'; inherits: true; initial-value: 0px; }
+@property --select-line { syntax: '<length>'; inherits: true; initial-value: 2px; }
+@property --select-out { syntax: '<length>'; inherits: true; initial-value: 0px; }
+@property --select-near { syntax: '<length>'; inherits: true; initial-value: 3px; }
+@property --footprint-line { syntax: '<length>'; inherits: true; initial-value: 1.5px; }
 /* --lift is registered so it never leaks into a nested slab and so the rise can ease */
 @property --lift { syntax: '<length>'; inherits: false; initial-value: 0px; }
 /* --float-cast is set on a dialog for the dialog itself; the floats inside it keep their own soft shadow */
 @property --float-cast { syntax: '*'; inherits: false; }
 :root, #viewport, .reader-stage {
-  --px: calc(1px / var(--canvas-zoom, 1));
+  --px: calc(1px / var(--slab-zoom, var(--canvas-zoom, 1)));
   --hair: max(1px, calc(var(--depth-hair-min) * var(--px)));
   --side-slab: max(var(--depth-slab), calc(var(--depth-slab-min) * var(--px)));
   --side-lift: max(var(--depth-lift), calc(var(--depth-lift-min) * var(--px)));
   --select-line: max(var(--select-width), calc(var(--select-width-min) * var(--px)));
   --side-edge-low: var(--depth-edge-low);
-  --select-out: calc(var(--side-slab) + var(--side-edge-low) + max(var(--select-gap), var(--px)));
+  --select-near: max(var(--select-gap), var(--px));
+  --select-out: calc(var(--side-slab) + var(--side-edge-low) + var(--select-near));
+  --footprint-line: max(1.5px, calc(1.5 * var(--px)));
 }
 
 /* ---------- shape: every corner is a squircle; a circle that is itself the mark opts out ---------- */
@@ -158,7 +170,7 @@ body:has(.reader-title-row[data-family="board"]) #reader-window { --side: var(--
 #world .workspace-card:is([data-build-state="building"], [data-build-state="reserved"]), [data-height="footprint"]
 ) {
   box-shadow: none;
-  outline: max(1.5px, calc(1.5 * var(--px))) dashed var(--ink-2);
+  outline: var(--footprint-line) dashed var(--ink-2);
   outline-offset: -1px;
   background-color: color-mix(in srgb, var(--surface-paper) 50%, transparent);
 }
@@ -217,10 +229,10 @@ body:has(.reader-title-row[data-family="board"]) #reader-window { --side: var(--
 :where(
 [data-height="sunken"], #world .workspace-board-tile .workspace-card-preview, .workspace-file-versions, .board-card .board-art,
 .tk-field, .tk-seg, #new-dialog :is(input, textarea), :is(#canvas-header, #reader-header) .chrome-search,
-.ct-composer, .tile-notes textarea, #workspace-item-controls textarea, #board-info .workspace-search input,
+.ct-composer, .tile-notes textarea, #workspace-item-controls textarea, 
 .feedback-composer textarea, .agent-dialog textarea, #reader-note, .note-box textarea, .whiteboard-color input,
 .preset-scrub-row, .text-format-roles, #world .workspace-decoration.whiteboard-container,
-:where(.workspace-segments, .workspace-item-sections, .workspace-search input, .workspace-dialog :is(input:not([type="checkbox"], [type="radio"]), textarea, select),
+:where(.workspace-segments, .workspace-item-sections, .workspace-dialog :is(input:not([type="checkbox"], [type="radio"]), textarea, select),
   .workspace-review textarea, .workspace-context-note textarea, .workspace-panel-feedback textarea, .item-content textarea)
 ) {
   --sink-d: var(--depth-sunk);
@@ -242,7 +254,7 @@ body:has(.reader-title-row[data-family="board"]) #reader-window { --side: var(--
 :where(
 [data-height="float"],
 .tk-menu, .tk-date-tip, .workspace-add-menu, .workspace-tile-menu, .workspace-tile-toolbar, .workspace-selection,
-.home-selection-bar, .workspace-toast, .board-map, .edit-tools, .workspace-drop-hint, .workspace-child-drag,
+.home-selection-bar, .workspace-toast, .board-map, .edit-tools, .edit-tools-handle, .workspace-drop-hint, .workspace-child-drag,
 .workspace-decoration-actions, .comment-target-tag, .workspace-panel-feedback, :is(.workspace-item-controls, .board-info):not(.calm-side),
 :is(.canvas-footer, .reader-footer) .zoom-pill, .appearance-pop, .project-navigator, .reader-path-pop, #reader-update,
 .ct-card, .cref-picker, .tile-notes, .feedback-panel, .feedback-ballot, .feedback-settings,

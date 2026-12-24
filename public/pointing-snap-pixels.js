@@ -534,8 +534,11 @@ const round1 = v => Math.round(v * 10) / 10;
 
 // The picture an item shows in `el` (a card, an <img>, or the reader's frame): {url, img} or null. Only same-origin
 // pictures can be read (a remote preview taints the canvas): null for those.
+// A small copy (drawn-cards.js) is not the file, and a page's picture is not an image: null for those too, until the
+// original has taken the copy's place.
 export function pictureOf(item, el) {
-  let img = el?.tagName === 'IMG' ? el : el?.querySelector?.('.workspace-card-preview img');
+  let img = el?.tagName === 'IMG' ? el : el?.querySelector?.('.workspace-card-preview img:not(.workspace-page-picture)');
+  if (img?.dataset.full && img.getAttribute('src') !== img.dataset.full) return null;
   if (!img && el?.tagName === 'IFRAME') {
     try {
       let doc = el.contentDocument;

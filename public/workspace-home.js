@@ -1,11 +1,16 @@
+import {SelectionActionsMenu,MORE_SELECTION_ICON} from "./selection-actions.js";
+import {HomeCanvas} from "./home-canvas.js";
 import {watchChanges} from "./live.js";
 import {newestBoardsFirst} from "./board-order.js";
 import {reconcileChildren} from "./reconcile.js";
 import {coverMarkup,observeCovers} from "./board-covers.js";
-import {timeHTML,toDate} from "./relative-dates.js";
+import {toDate,everyMinute} from "./relative-dates.js";
+import {lastChanged,planAges,layoutAges,applyAges,ageTip,ageName,ageTagHTML,holds} from "./age-tags.js";
+import {ARRANGE_ICON} from "./arrange.js";
 import {kindsLine} from "./kinds.js";
 import "./home-board-list.js";
 import {followVisibility} from "./ui-toolbar.js";
+import {openOnArrowDown} from "./popups.js";
 import {tips} from "./tips.js";
 import {
   WorkspaceClient,
@@ -19,58 +24,56 @@ import {
   showFailure,
 } from "./workspace.js";
 // Home view state shared by the graph Home and the legacy shelf (home.js owns the controls).
-export const homeView = { query: "", sort: "created", count: null };
-const TEN_MIN = 10 * 60e3, DAY = 24 * 60 * 60e3;
+export const homeView = { sort: "updated", count: null };
+const DAY = 24 * 60 * 60e3;
 const msOf = (value) => toDate(value)?.getTime() ?? NaN;
 const plural = (n, one, many = one + "s") => `${Number(n) || 0} ${Number(n) === 1 ? one : many}`;
-/** The last edit, only when it came meaningfully after creation. */
-export function editedAt(board) {
-  const created = msOf(board.createdAt), updated = msOf(board.updatedAt);
-  return Number.isFinite(updated) && (!Number.isFinite(created) || updated - created > TEN_MIN) ? updated : NaN;
-}
-/** Display order only. Newest keeps newestBoardsFirst semantics: equal dates keep
- *  source order and missing or invalid dates follow dated boards. */
+/** When a board last changed. A legacy board outside the shared workspace only has its last save;
+ *  a workspace board without a date could not be worked out, and shows none. */
+export const boardChanged = (board) => board.changed || (!board.ownerItemId && toDate(board.updatedAt || board.createdAt) ? { at: board.updatedAt || board.createdAt, basis: "atMost" } : null);
+export const SORT_LABELS = { updated: "last changed first", created: "newest created first", az: "by name" };
+/** Display order only. Equal dates keep source order; missing or invalid dates follow dated boards. */
 export function sortHomeBoards(list, sort = homeView.sort) {
   if (sort === "az")
     return [...list].sort((a, b) => String(a.title || "").localeCompare(String(b.title || ""), undefined, { sensitivity: "base", numeric: true }));
-  if (sort === "updated")
-    return newestBoardsFirst(list, (b) => {
-      const edited = editedAt(b), time = Number.isFinite(edited) ? edited : msOf(b.createdAt);
-      return Number.isFinite(time) ? new Date(time).toISOString() : undefined;
-    });
-  return newestBoardsFirst(list);
+  return newestBoardsFirst(list, sort === "created" ? undefined : (b) => boardChanged(b)?.at);
 }
-export function matchesHome(fields, query = homeView.query) {
-  const q = String(query || "").trim().toLocaleLowerCase();
-  return !q || fields.filter(Boolean).join(" ").toLocaleLowerCase().includes(q);
+/** Fill in every card's age tag. Grid cards keep their own cell, so only Canvas can crowd a tag. */
+export function tagHomeBoards(boards, boxes = null) {
+  const grid = document.getElementById("board-grid"), entries = boards.map((b) => ({ id: b.id, changed: boardChanged(b) }));
+  const { tags, uniform, summary } = planAges(entries), byId = new Map(boards.map((b) => [b.id, b]));
+  const cards = boards.map((b, i) => ({ id: b.id, ...(boxes?.[b.id] || { x: i * 1e5, y: 0, width: 260, height: 300 }) }));
+  const layout = uniform && summary ? null : layoutAges(cards, tags, { fold: false });
+  applyAges(grid, layout?.tags || new Map(), tags, (id) => ageTip(boardChanged(byId.get(id)), byId.get(id).createdAt), "home-board");
+  for (const el of grid.querySelectorAll("[data-age-name]")) {
+    const id = el.closest("[data-home-board]").dataset.homeBoard, name = ageName(boardChanged(byId.get(id) || {}), !!tags.get(id)?.newest);
+    if (el.textContent !== name) el.textContent = name;
+  }
+  const said = document.getElementById("age-summary");
+  const line = summary || (layout?.dated ? "" : lastChanged(boardChanged(newestBoardsFirst(boards, (b) => boardChanged(b)?.at)[0] || {})));
+  if (said) { said.textContent = line ? ` · ${line.charAt(0).toLowerCase()}${line.slice(1)}` : ""; said.hidden = !line; }
 }
 export const FALLBACK_ART = '<div class="sheet"></div><div class="sheet second"><b>Room for an idea.</b></div>';
 export const legacyCounts = (b) => [
   Number(b.conceptCount) ? plural(b.conceptCount, "experiment") : "No experiments yet",
   ...(b.buildingCount ? [`<span class="building">${Number(b.buildingCount)} taking shape</span>`] : []),
 ];
-/** Title, New pill, description, the kinds line and the date line. Counts are trusted
- *  markup; `kinds` is a board cover's {kind: count} map. */
+/** Title, New pill, description, the kinds line and what the board holds. Counts are trusted
+ *  markup; `kinds` is a board cover's {kind: count} map. The age tag on the card's edge is for the eye;
+ *  the option's description says the same (data-age-name). */
 export function boardInfo(board, { description = "", counts = [], kinds = null, idBase = "" } = {}) {
   const id = (part) => (idBase ? ` id="${esc(idBase)}-${part}"` : "");
-  const created = msOf(board.createdAt), edited = editedAt(board);
+  const created = msOf(board.createdAt);
   const fresh = Number.isFinite(created) && Date.now() - created < DAY;
-  const byEdit = homeView.sort === "updated" && Number.isFinite(edited);
-  const primary = byEdit
-    ? timeHTML(edited, { prefix: "Edited ", verb: "Edited" })
-    : timeHTML(board.createdAt, { prefix: "Created ", verb: "Created" });
-  const secondary = !Number.isFinite(edited) ? ""
-    : byEdit ? timeHTML(board.createdAt, { prefix: "created ", verb: "Created" })
-    : timeHTML(edited, { prefix: "edited ", verb: "Edited" });
-  const line = [...counts, primary].filter(Boolean).join('<span class="board-sep" aria-hidden="true"> · </span>');
-  return `<div class="board-info"><div class="board-title-row"><h3${id("title")} data-tip="${esc(board.title)}" data-tip-truncated>${esc(board.title)}</h3>${fresh ? '<span class="tk-new">New</span>' : ""}</div><p${id("desc")}>${esc(description)}</p>${kinds ? kindsLine(kinds) : ""}<div class="card-bottom"${id("meta")}><span class="board-meta">${line}</span><span class="board-edited">${secondary}</span></div></div>`;
+  return `<div class="board-info"><div class="board-title-row"><h3${id("title")} data-tip="${esc(board.title)}" data-tip-truncated>${esc(board.title)}</h3>${fresh ? '<span class="tk-new">New</span>' : ""}</div><p${id("desc")}>${esc(description)}</p>${kinds ? kindsLine(kinds) : ""}<div class="card-bottom"${id("meta")}><span class="board-meta">${counts.filter(Boolean).join('<span class="board-sep" aria-hidden="true"> · </span>')}</span><span class="sr-only" data-age-name></span></div></div>${ageTagHTML}`;
 }
 const CHECK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 8.5 2.6 2.6L12.2 5.4"/></svg>';
 const CLOSE = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5.5 5.5 9 9m0-9-9 9"/></svg>';
+const modalOpen = () => !!document.querySelector("dialog[open],ui-dialog-content[data-open][aria-modal=true],ui-alert-dialog-content[data-open]");
 // Places a marquee or an empty click must not start from.
 const NOT_EMPTY = ".board-card,a,button,input,textarea,select,label,summary,[contenteditable],[role=dialog],[role=menu],[role=toolbar],dialog,.home-selection-bar";
 const FIELD = "input,textarea,select,[contenteditable],[role=textbox],[role=dialog],[role=menu]";
-// A board option is named by its title and described by its description and dates (not the whole card's text).
+// A board option is named by its title and described by its description, contents and last change (not the whole card's text).
 const optionIds = (boardId) => `home-board-${String(boardId).replace(/[^\w-]/g, "_")}`;
 const optionNaming = (base) => `aria-labelledby="${base}-title" aria-describedby="${base}-desc ${base}-meta"`;
 const STAR = '<svg class="tk-glyph" viewBox="0 0 16 16" aria-hidden="true"><path d="m8 2.2 1.8 3.7 4 .6-2.9 2.8.7 4L8 11.4l-3.6 1.9.7-4-2.9-2.8 4-.6z"/></svg>';
@@ -102,7 +105,7 @@ export class WorkspaceHome {
     this.client.revision = ws.revision;
     this.toolbar = document.createElement("ui-toolbar");
     this.toolbar.className = "workspace-toolbar workspace-home-toolbar";
-    this.toolbar.setAttribute("aria-label", "Find and organize boards");
+    this.toolbar.setAttribute("aria-label", "Organize boards");
     this.toolbar.innerHTML =
       `<ui-toolbar-button><button type="button" class="tk-btn tk-sm" data-favorites aria-pressed="false">${STAR}Favorites</button></ui-toolbar-button><ui-toolbar-button><button type="button" class="tk-btn tk-sm" data-archive aria-pressed="false">Archive</button></ui-toolbar-button>`;
     document.querySelector(".shelf-heading").after(this.toolbar);
@@ -125,30 +128,39 @@ export class WorkspaceHome {
     this.bar.setAttribute("aria-label", "Selected boards");
     this.bar.hidden = true;
     document.body.append(this.bar);
+    this.selectionActions = new SelectionActionsMenu();
     this.bar.addEventListener("click", (e) => {
       const b = e.target.closest("[data-home-action]");
-      if (b) this.bulk(b.dataset.homeAction);
+      if (!b) return;
+      if (["arrange", "more"].includes(b.dataset.homeAction)) this.openBarMenu(b, e);
+      else { this.selectionActions.close(); this.bulk(b.dataset.homeAction); }
     });
+    this.canvas = new HomeCanvas(this);
+    everyMinute(() => this.tagAges());
     this.selectionGestures();
     this.render();
     this.landFromZoomOut();
     this.liveDirty=false;
-    this.stopLive=watchChanges(this.config,{onChange:()=>{this.liveDirty=true;return this.drainLive();},onConnection:connected=>{document.getElementById("connection").textContent=connected?"Live on this Mac":"Reconnecting";}});
+    this.stopLive=watchChanges(this.config,{onChange:()=>{this.liveDirty=true;return this.drainLive();},onConnection:connected=>{if(!connected&&document.body.classList.contains("tinka-updating"))return;document.getElementById("connection").textContent=connected?"Live on this Mac":"Reconnecting";document.querySelector(".live")?.classList.toggle("offline",!connected);}});
     document.addEventListener("focusout",()=>queueMicrotask(()=>this.drainLive()));
     document.addEventListener("close",()=>this.drainLive(),true);
     return true;
   }
   async refresh() {
-    this.workspace = await this.client.get("/api/workspace?view=home");
-    this.catalog = (await this.client.get("/api/boards")).boards || [];
-    this.client.revision = this.workspace.revision;
+    const workspace = await this.client.get("/api/workspace?view=home");
+    const catalog = (await this.client.get("/api/boards")).boards || [];
+    // A read already in flight must not replace the facts under an open Arrange
+    // menu or an active move. Commit them only when that interaction finishes.
+    if(this.canvas?.holding){this.liveDirty=true;return;}
+    this.workspace = workspace;this.catalog = catalog;
+    this.client.revision = workspace.revision;
     this.render();
   }
   async drainLive() {
-    if(!this.liveDirty||this.liveRunning||this.client.pendingWrites||document.querySelector("dialog[open],ui-dialog-content[data-open][aria-modal=true],ui-alert-dialog-content[data-open]"))return;
+    if(!this.liveDirty||this.liveRunning||this.canvas?.busy||this.canvas?.holding||this.client.pendingWrites||modalOpen())return;
     this.liveRunning=true;
-    try{while(this.liveDirty&&!document.querySelector("dialog[open],ui-dialog-content[data-open][aria-modal=true],ui-alert-dialog-content[data-open]")){this.liveDirty=false;await this.refresh();}}
-    catch{this.liveDirty=true;document.getElementById("connection").textContent="Reconnecting";}
+    try{while(this.liveDirty&&!this.canvas?.holding&&!modalOpen()){this.liveDirty=false;await this.refresh();}}
+    catch{this.liveDirty=true;if(!document.body.classList.contains("tinka-updating"))document.getElementById("connection").textContent="Reconnecting";}
     finally{this.liveRunning=false;}
   }
   render() {
@@ -168,19 +180,15 @@ export class WorkspaceHome {
     const legacyAll = (this.catalog || []).filter(
       (b) => b.schemaVersion !== 2 && !this.archive && !this.favorites,
     );
-    const boards = visible.filter((b) =>
-      matchesHome([b.title, b.description, items.get(b.ownerItemId)?.description]),
-    );
-    const legacy = legacyAll.filter((b) => matchesHome([b.title, b.description]));
-    const shown = boards.length + legacy.length;
-    homeView.count?.(shown, visible.length + legacyAll.length);
+    this.shown = [...visible, ...legacyAll];
+    homeView.count?.(this.shown.length);
     // Selection never outlives a board's place on this Home view.
     const present = new Set(visible.map((b) => b.ownerItemId));
     for (const id of this.selected) if (!present.has(id)) this.selected.delete(id);
-    // The boards are one listbox (home-board-list.js); the empty-state line and the New board card sit beside it.
+    // The boards are one listbox (home-board-list.js); the New board card sits beside it.
     const markup =
       '<fr-board-list aria-label="Boards">' +
-      sortHomeBoards([...boards, ...legacy])
+      sortHomeBoards(this.shown)
         .map((b) => {
           if (b.schemaVersion !== 2) return this.legacyCard(b);
           const i = items.get(b.ownerItemId),
@@ -188,12 +196,13 @@ export class WorkspaceHome {
             cover = ws.boardCovers?.[b.id],
             selected = this.selected.has(i.id);
           const art = image
-            ? `<img src="${esc(image)}" alt="">`
+            ? `<img src="${esc(image)}" alt="" loading="lazy" decoding="async">`
             : !cover?.tiles?.length && !b.itemCount
-              ? '<span class="board-empty">Empty board</span>'
+              ? `<span class="board-empty">${b.drawnCount ? "Drawings only" : "Empty board"}</span>`
               : coverMarkup(cover, b.id);
           const counts = [
-            b.itemCount ? plural(b.itemCount, "item") : "No items yet",
+            // The kinds line above already counts the items by kind.
+            cover?.kinds && Number(b.itemCount) ? `<span class="sr-only">${holds(b.itemCount, b.drawnCount)}</span>` : holds(b.itemCount, b.drawnCount),
             ...(b.roundCount ? [`${plural(b.roundCount, "prior round")}`] : []),
           ];
           // The select circle is for the pointer: out of the Tab order and the accessibility tree (the board's
@@ -203,22 +212,21 @@ export class WorkspaceHome {
         })
         .join("") +
       "</fr-board-list>" +
-      (homeView.query.trim() && !shown
-        ? `<p class="board-none">No boards match “${esc(homeView.query.trim())}”.</p>`
-        : "") +
-      (homeView.query.trim() ? "" : '<button class="new-board empty-card" type="button"><span class="plus" aria-hidden="true">+</span><strong>New board</strong><small>A place for the next idea.</small></button>');
+      '<button class="new-board empty-card" type="button"><span class="plus" aria-hidden="true">+</span><strong>New board</strong><small>A place for the next idea.</small></button>';
     const grid = document.getElementById("board-grid"), template = document.createElement("template");
     template.innerHTML = markup;
     reconcileChildren(grid,template.content);
     this.coverObserver = observeCovers(grid,this.coverObserver);
     document.getElementById("shelf-status").textContent =
-      boards.length + (boards.length === 1 ? " board" : " boards") + " · shared items, project-owned files";
+      visible.length + (visible.length === 1 ? " board" : " boards") + " · shared items, project-owned files";
     document.getElementById("connection").textContent = "Live on this Mac";
     document
       .querySelectorAll("[data-convert-legacy]")
       .forEach((b) => (b.onclick = () => enableOrganization(this.config)));
+    this.canvas?.render();
     this.syncSelection();
   }
+  tagAges() { tagHomeBoards(this.shown || [], this.canvas?.mode === "canvas" ? this.canvas.positions : null); }
   /** The board list (home-board-list.js), once it is in the page: its selection is ours, written back to it. */
   get list() {
     const list = document.querySelector("#board-grid fr-board-list");
@@ -256,29 +264,42 @@ export class WorkspaceHome {
     if (this.marquee?.active) return; // The bar keeps its state until the box finishes.
     const n = this.selected.size, bar = this.bar;
     if (!n) {
+      this.selectionActions.close();
       const hadFocus = bar.contains(document.activeElement);
       bar.hidden = true;
       if (hadFocus) this.list?.api?.focus();
       return;
     }
-    // Built once, then only the count and the Archive/Restore label change, so a focused action keeps focus.
+    // Built once, then only the count, Arrange and Archive's label change, so a focused action keeps focus.
     if (!bar.dataset.built) {
       bar.dataset.built = "1";
       const part = (html) => `<ui-toolbar-button>${html}</ui-toolbar-button>`;
-      const action = (name, label) => part(`<button type="button" class="tk-btn tk-sm" data-home-action="${name}">${label}</button>`);
-      bar.innerHTML = `<strong role="status"></strong>${action("move", "Move…")}${action("reference", "Add reference…")}${action("archive", "")}${action("remove", "Remove from home…")}<span class="tk-divider" aria-hidden="true"></span>${part(`<button type="button" class="tk-btn tk-sm tk-icon" data-home-action="clear" aria-label="Clear selection" aria-keyshortcuts="Escape" data-tip="Clear selection">${CLOSE}</button>`)}`;
+      bar.innerHTML = `<strong role="status"></strong>${part(`<button type="button" class="tk-btn tk-sm" data-home-action="arrange" aria-haspopup="menu" aria-expanded="false" hidden>${ARRANGE_ICON}<span>Arrange</span></button>`)}${part('<button type="button" class="tk-btn tk-sm" data-home-action="move">Move…</button>')}${part(`<button type="button" class="tk-btn tk-sm tk-icon" data-home-action="more" aria-label="More selection actions" aria-haspopup="menu" aria-expanded="false" data-tip="More selection actions">${MORE_SELECTION_ICON}</button>`)}<span class="tk-divider" aria-hidden="true"></span>${part(`<button type="button" class="tk-btn tk-sm tk-icon" data-home-action="clear" aria-label="Clear selection" aria-keyshortcuts="Escape" data-tip="Clear selection">${CLOSE}</button>`)}`;
       tips(bar);
       followVisibility(bar);
+      openOnArrowDown(bar, '[data-home-action="arrange"],[data-home-action="more"]', (event, button) => { if (button.getAttribute("aria-expanded") !== "true") this.openBarMenu(button, event); });
     }
-    const count = bar.querySelector("strong");
-    if (count.textContent !== `${n} selected`) count.textContent = `${n} selected`;
-    const label = this.archive ? "Restore everywhere" : "Archive everywhere";
-    const archive = bar.querySelector('[data-home-action="archive"]');
-    if (archive.textContent !== label) archive.textContent = label;
+    const count = bar.querySelector("strong"), text = `${n} selected`;
+    if (count.textContent !== text) count.textContent = text;
+    // Arranging takes two boards, and archived boards have no place on the canvas.
+    bar.querySelector('[data-home-action="arrange"]').hidden = this.archive || (this.canvas?.objects().length || 0) < 2;
     bar.hidden = false;
+  }
+  /** The bar's two menus: Arrange, and More for what the bar has no room for. */
+  openBarMenu(button, event) {
+    if (button.dataset.homeAction === "arrange") { this.selectionActions.close(); this.canvas.openMenu(button, event); return; }
+    this.canvas.closeMenu();
+    this.selectionActions.toggle({
+      anchor: button, event, context: "home", attribute: "data-home-action", returnTo: '.home-selection-bar [data-home-action="more"]',
+      entries: [{ action: "reference", label: "Add reference…" }, "separator",
+        { action: "archive", label: this.archive ? "Restore everywhere…" : "Archive everywhere…" },
+        { action: "remove", label: "Remove from home…", danger: true }],
+      run: (action) => this.bulk(action),
+    });
   }
   setSelection(next) {
     if (next.size === this.selected.size && [...next].every((id) => this.selected.has(id))) return;
+    this.selectionActions.close();
     this.selected = next;
     this.syncSelection();
   }
@@ -328,7 +349,7 @@ export class WorkspaceHome {
     // list the list handles it first.
     document.addEventListener("keydown", (e) => {
       if (!this.active || e.defaultPrevented || e.repeat || e.isComposing || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey ||
-          e.key.toLowerCase() !== "a" || document.querySelector("dialog[open]") || e.target.closest?.(FIELD)) return;
+          e.key.toLowerCase() !== "a" || modalOpen() || e.target.closest?.(FIELD)) return;
       e.preventDefault();
       this.list?.api?.selectAll(e);
     });
@@ -371,7 +392,7 @@ export class WorkspaceHome {
       suppressClick = false;
       if (this.marquee) { finish(true); return; }
       if (!this.active || e.button !== 0 || !e.isPrimary || !["mouse", "pen"].includes(e.pointerType) ||
-          e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open],ui-dialog-content[data-open][aria-modal=true],ui-alert-dialog-content[data-open]")) return;
+          e.ctrlKey || e.metaKey || e.altKey || modalOpen()) return;
       const main = e.target.closest?.("main");
       if (!main || e.target.closest(NOT_EMPTY)) return;
       this.marquee = { pointerId: e.pointerId, start: { x: e.clientX, y: e.clientY }, last: { x: e.clientX, y: e.clientY },
@@ -413,7 +434,7 @@ export class WorkspaceHome {
     }, true);
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || !this.selected.size || e.defaultPrevented || e.isComposing ||
-          document.querySelector("dialog[open],ui-dialog-content[data-open][aria-modal=true],ui-alert-dialog-content[data-open]") || e.target.closest?.(FIELD)) return;
+          modalOpen() || e.target.closest?.(FIELD)) return;
       e.preventDefault();
       this.selected.clear();
       this.syncSelection();
@@ -425,12 +446,15 @@ export class WorkspaceHome {
   create(opener) {
     const invoker = opener.classList.contains("empty-card") ? ".new-board.empty-card" : ".new-board:not(.empty-card)";
     newBoardDialog(this.client, {
+      snapshot:this.workspace,
       opener: () => opener.isConnected ? opener : document.querySelector(invoker),
       refresh: () => this.refresh(),
     });
   }
   async bulk(type) {
+    if(type !== "clear" && (this.client.pendingWrites || this.canvas?.busy))return;
     const ids = [...this.selected];
+    const source=structuredClone(this.workspace);
     try {
       if (type === "clear") {
         this.selected.clear();
@@ -454,15 +478,15 @@ export class WorkspaceHome {
           description: "Remove these home placements. Their boards, items, references, notes and resource files remain intact. You can still reach them through existing links or references.",
           confirmLabel: "Remove from home",
           onConfirm: async () => {
-            const homes = this.workspace.homeBoardIds.filter(
+            const homes = source.homeBoardIds.filter(
               (id) =>
                 !ids.includes(
-                  this.workspace.boards.find((b) => b.id === id)?.ownerItemId,
+                  source.boards.find((b) => b.id === id)?.ownerItemId,
                 ),
             );
-            await this.client.write("updateWorkspace", {
+            await this.client.structural("updateWorkspace", {
               patch: { homeBoardIds: homes },
-            });
+            },source);
             this.selected.clear();
             await this.refresh();
           },
@@ -476,10 +500,10 @@ export class WorkspaceHome {
         description: this.archive ? "Restore these canonical board items on home and every board where they are referenced." : "Archive these canonical board items on home and every board where they are referenced. Their content and resource files remain intact.",
         confirmLabel: this.archive ? "Restore everywhere" : "Archive everywhere",
         onConfirm: async () => {
-          await this.client.write("archiveItem", {
+          await this.client.structural("archiveItem", {
             itemIds: ids,
             archived: !this.archive,
-          });
+          },source);
           this.selected.clear();
           await this.refresh();
           toast(

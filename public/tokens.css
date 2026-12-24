@@ -255,6 +255,22 @@ time[data-rel]:hover, time[data-rel]:focus-visible { text-decoration-color: var(
 .tk-date-tip { position: fixed; z-index: 1000; pointer-events: none; padding: 6px 9px; border-radius: var(--shape-cell); background: var(--surface-frame); color: var(--ink); font: 400 12px/1.3 var(--type-sans); white-space: nowrap; opacity: 0; transform: translateY(3px); transition: opacity .12s, transform .15s; }
 .tk-date-tip.on { opacity: 1; transform: none; }
 
+/* One age tag per card, the same on a board and on Home (see age-tags.js). It keeps its screen size when the board
+   zooms out, clears the selection circle, and overlaps the card by 6 board units, above every name and control. Dates
+   are machinery: quiet ink on paper, flush, with no colour of their own; the newest is the same tag turned over, paper on ink. */
+.age-tag { position: absolute; z-index: 4; top: 6px; left: calc(-9px + 22px * var(--chrome-scale, 1) + 3px * var(--age-scale, 1));
+  box-sizing: border-box; display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: var(--shape-cell);
+  background: var(--surface-paper); color: var(--ink-2); box-shadow: 0 0 0 1px var(--line-seam); font: 500 12.5px/1 var(--type-sans); font-variant-numeric: tabular-nums; white-space: nowrap;
+  transform: scale(var(--age-scale, 1)) translateY(-100%); transform-origin: left top; cursor: default; user-select: none; -webkit-user-select: none; }
+.age-tag[hidden] { display: none; }
+.age-tag.is-newest { background: var(--ink); color: var(--surface-paper); box-shadow: none; font-weight: 600; }
+.age-tag.is-dot { width: 12px; height: 12px; padding: 0; corner-shape: round; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface-paper); }
+.age-tag.at-top { left: min(calc(-9px + 22px * var(--chrome-scale, 1) + 3px * var(--age-scale, 1)), max(0px, calc(100% - 12px * var(--age-scale, 1)))); }
+.age-tag.at-right { left: calc(100% + 3px * var(--age-scale, 1)); top: 0; transform: scale(var(--age-scale, 1)); }
+.age-tag.at-left { left: auto; right: calc(100% + 3px * var(--age-scale, 1)); top: 0; transform: scale(var(--age-scale, 1)); transform-origin: right top; }
+.age-tag.at-below { left: 0; top: calc(100% + 3px * var(--age-scale, 1)); transform: scale(var(--age-scale, 1)); }
+.age-tag.at-inside { left: auto; right: 0; top: 0; transform: scale(var(--age-scale, 1)); transform-origin: right top; }
+
 /* A neutral marker: blue is reserved for on, selected and primary. */
 .tk-new { display: inline-flex; align-items: center; font: 400 11px/1 var(--type-sans); letter-spacing: 0; color: var(--ink-2); background: transparent; box-shadow: inset 0 0 0 1px var(--line-seam); border-radius: var(--shape-cap); padding: 3px 6px; }
 
@@ -264,7 +280,7 @@ time[data-rel]:hover, time[data-rel]:focus-visible { text-decoration-color: var(
 .brand-mark-b { fill: var(--mark-blue); }
 
 /* Docked side panels make room beside the work. */
-body.navigator-docked > main { margin-left: var(--navigator-dock-width, 340px); }
+body.navigator-docked > main { margin-left: var(--navigator-dock-width, 400px); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }

@@ -76,7 +76,7 @@ test('installing from a checkout gives each project its own fribblr, beside upst
   // After the checkout changes, the same command replaces the app and restarts it.
   await writeFile(path.join(checkout,'docs/AGENT.md'),`${await readFile(path.join(checkout,'docs/AGENT.md'),'utf8')}\nA later line.\n`);
   const updated=(await exec(node,[installer,'--project',alpha])).stdout;
-  assert.match(updated,/^Installed fribblr .* Backup: .* Managed service restarted\./);
+  assert.match(updated,/^Installed fribblr .* Backup: .* Managed service restarted on http:\/\/127\.0\.0\.1:\d+\/\./);
   assert.match(updated,/fribblr \/ alpha already running/);
   assert((await readFile(path.join(alpha,'fribblr/app/docs/AGENT.md'),'utf8')).endsWith('A later line.\n'));
   assert.equal((await health(alphaPort)).projectLabel,'alpha');
