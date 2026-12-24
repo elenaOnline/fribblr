@@ -401,12 +401,12 @@
 /* Words brought back into a dialog (workspace.js `keep`): what came back, and a way to start without it. */
 .workspace-kept p { margin: 0 0 8px; font: var(--type-meta)/1.4 var(--type-sans); color: var(--ink-2); }
 .workspace-kept button { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-decoration: underline; cursor: pointer; }
-/* Toasts: a UI SDK toast region; each toast is an ink float. It hangs from the free middle of the top bar, the one
-   place no control stands in: the foot has the zoom keys, the Tools handle, the selection bar and Quick jot, and the
-   sides have the panels. So a toast keeps its place whatever opens, closes or is selected under it. */
+/* Toasts: a UI SDK toast region; each toast is an ink float. It stands just under the top bar, in the middle,
+   the one place no control stands in: the foot has the zoom keys, the Tools handle, the selection bar and Quick jot, the
+   sides have the panels, and the bar has the board's name. So a toast keeps its place whatever opens or is selected. */
 .workspace-toasts {
   position: fixed;
-  top: 6px;
+  top: 60px;
   left: 50%;
   translate: -50% 0;
   width: clamp(220px, calc(100vw - 600px), 420px);
@@ -445,14 +445,13 @@
 .workspace-toast:not([data-front], [data-expanded]) { height: var(--toast-front-height); }
 .workspace-toast[data-expanded] { --y: calc(var(--toast-offset) + var(--toast-index) * 8px); scale: 1; }
 .workspace-toast[data-starting-style] { transition: none; }
-.workspace-toast[data-starting-style][data-front] { --y: calc(-100% - 6px); }
-.workspace-toast:is([data-starting-style]:not([data-front]), [data-ending-style]) { opacity: 0; }
+.workspace-toast[data-starting-style][data-front] { --y: -8px; }
+.workspace-toast:is([data-starting-style], [data-ending-style]) { opacity: 0; }
 .workspace-toast[data-swiping] { transition: none; }
 @media (prefers-reduced-motion: reduce) { .workspace-toast { transition-property: opacity; } }
-/* A phone's top bar has no free middle: just under it. */
 @media (max-width: 720px) { .workspace-toasts { top: 64px; width: min(420px, calc(100vw - 24px)); } }
-/* An opened item's bar has its name and stepper in the middle, except where they take a second row (reader.css, 1023px). */
-@media (max-width: 720px), (min-width: 1024px) { body:has(#reader-dialog[open]) .workspace-toasts { top: calc(var(--reader-header-h, 52px) + 8px); } }
+/* An opened item's bar can take a second row (reader.css, 1023px). */
+body:has(#reader-dialog[open]) .workspace-toasts { top: calc(var(--reader-header-h, 52px) + 8px); }
 /* An open dialog may be as tall as the window: the toasts stand in the margin beside it. */
 @media (min-width: 900px) {
   body:has(.workspace-dialog[data-open]) .workspace-toasts { left: 12px; translate: none; width: min(420px, calc((100vw - 480px) / 2 - 24px)); }

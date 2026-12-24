@@ -379,7 +379,7 @@ const id = toast('Removed 2 cards.', {action: {label: 'Undo', onAction: undo}});
 - `toast(message, options)` is the only call-site API. It is synchronous and returns the toast's id; options are the
   SDK's (`type`, `action {label, onAction}`, `duration`, `id`, `priority`, `onDismiss`). Duration defaults to 6 s.
   `dismissToast(id)` closes one (all, with no id).
-- `toasts.js` builds one `ui-toast-region.workspace-toasts` per page on first use (in the free middle of the top bar, labelled
+- `toasts.js` builds one `ui-toast-region.workspace-toasts` per page on first use (just under the top bar, labelled
   "Notifications") with a template holding the title, an action button and a close button, and gives it the SDK's
   default toaster through `toaster()` in `ui-sdk.js`.
 - The SDK supplies stacking (three visible), timers that pause while the pointer or focus is in the stack or the

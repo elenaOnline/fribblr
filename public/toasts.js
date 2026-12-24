@@ -1,4 +1,4 @@
-// Toasts: one UI SDK toast region per page, in the free middle of the top bar (workspace.css).
+// Toasts: one UI SDK toast region per page, just under the top bar (workspace.css).
 // toast(message, options) is the whole API; it is synchronous to callers and returns the toast's id.
 // Stacking (three visible), timers that pause while the pointer or focus is in the stack or the window is inactive,
 // F6 to reach the newest toast, Escape to dismiss it, swipe, a close button and announcements come from the SDK.
