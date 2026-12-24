@@ -9,7 +9,7 @@ test('resource dimensions reject invalid input and bound decoded images without 
   assert.deepEqual(resourceSize(32768, 16384), {width:16384, height:8192});
 });
 test('resource pan never exposes empty canvas beyond a large surface and centers a small one', () => {
-  const canvas = {area:() => ({width:1000,height:800}), sheet:{offsetWidth:2360,offsetHeight:1822}};
+  const canvas = {area:() => ({width:1000,height:800}), cover:() => 0, sheet:{offsetWidth:2360,offsetHeight:1822}};
   const clamp = view => ReaderCanvas.prototype.clamp.call(canvas, view);
   assert.deepEqual(clamp({zoom:1,x:400,y:100}), {zoom:1,x:0,y:0});
   assert.deepEqual(clamp({zoom:1,x:-9999,y:-9999}), {zoom:1,x:-1360,y:-1022});
