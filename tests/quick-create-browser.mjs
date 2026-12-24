@@ -156,8 +156,9 @@ try{
     await page.keyboard.press('n');await page.locator('.quick-jot input').waitFor();await page.keyboard.press('Escape');
     assert.equal(await palette.locator('[aria-haspopup=menu]').count(),0);
     await page.setViewportSize({width:320,height:620});
+    const fits=await until(async()=>{const box=await palette.boundingBox();return box&&box.x>=0&&box.x+box.width<=320;}).catch(()=>false);
+    assert.ok(fits,`the complete rail fits: ${JSON.stringify(await palette.boundingBox())}`);
     const narrow=await palette.boundingBox();
-    assert.ok(narrow.x>=0&&narrow.x+narrow.width<=320,'the complete rail fits');
     await page.reload();await page.locator('#edit-tools').waitFor({state:'visible',timeout:8000});
     await page.locator('#edit-tools-toggle').click();await page.reload();await page.waitForSelector('#edit-tools-toggle');await page.waitForTimeout(500);
     assert.equal(await page.locator('#edit-tools').isVisible(),false,'unpinned state survives reload');

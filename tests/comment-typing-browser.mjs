@@ -43,7 +43,7 @@ async function run(name,body,{width=1280,height=800}={}){
     open:async threadId=>{await page.evaluate(threadId=>{location.hash='';location.hash=`#comments/${threadId}`;},threadId);await page.locator(`.ct-card[data-comment-card="${threadId}"] .ct-state`).waitFor();await until('focus in the reply box',async()=>(await t.box()).focused);},
     // The address still names the thread, so the page opens its card by itself; opening it again would replace it.
     reload:async()=>{await page.reload();await card.locator('.ct-state').waitFor();await until('focus in the reply box',async()=>(await t.box()).focused);},
-    ref:async name=>{await keys.type(`@${name}`);await page.locator('.cref-picker').waitFor();await keys.press('Enter');},
+    ref:async name=>{await keys.type(`@${name}`);await page.locator('.cref-picker[data-open]').waitFor();await keys.press('Enter');},
     send:()=>phone?card.locator('[data-act=post]').click():keys.press(`${MOD}+Enter`),
     act:name=>card.locator(`[data-act=${name}]`).first().evaluate(el=>{el.focus();el.click();}),
     end:()=>reply.evaluate(el=>{const r=document.createRange();r.selectNodeContents(el);r.collapse(false);const s=getSelection();s.removeAllRanges();s.addRange(r);}),

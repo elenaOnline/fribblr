@@ -36,23 +36,23 @@ try {
   const show=async()=>{await page.goto(`${url}/boards/${P}/`);await page.locator('.workspace-card').first().waitFor();};
   const edit=async()=>{const snap=await read(),placement=snap.placements.find(p=>p.itemId===A);await openItemDetails(page.locator(`[data-placement="${placement.id}"] [data-item-controls]`));await page.locator('[data-context-edit]').click();await page.getByRole('dialog',{name:'Edit item',exact:true}).waitFor();};
   await show();await edit();
-  await page.locator('dialog [name=title]').fill('My title');
+  await page.locator('.workspace-dialog [name=title]').fill('My title');
   inject=async()=>{await op({type:'updateItem',itemId:A,patch:{description:'New description from elsewhere'}});await op({type:'updateBoard',boardId:Q,patch:{description:'Other board edit'}});};
   await page.getByRole('button',{name:'Save item',exact:true}).click();
   await page.getByRole('dialog',{name:'Edit item',exact:true}).waitFor({state:'detached'});
   assert.equal((await item()).title,'My title');assert.equal((await item()).description,'New description from elsewhere');
   const titleSave=requests.at(-1).request;assert.equal(titleSave.type,'guarded');assert.equal(Object.hasOwn(titleSave,'expectedRevision'),false);assert.deepEqual(Object.keys(titleSave.operation.patch),['title']);
-  await edit();await page.locator('[data-item-section=content]').click();await page.locator('dialog [name=kind][value=note]').check();await page.locator('dialog [name=text]').fill('A changed content group');
+  await edit();await page.locator('[data-item-section=content]').click();await page.locator('.workspace-dialog [name=kind][value=note]').check();await page.locator('.workspace-dialog [name=text]').fill('A changed content group');
   inject=()=>op({type:'updateBoard',boardId:Q,patch:{description:'Independent content save'}});
   await page.getByRole('button',{name:'Save item',exact:true}).click();await page.getByRole('dialog',{name:'Edit item',exact:true}).waitFor({state:'detached'});
   assert.equal((await item()).content.text,'A changed content group');
   assert.deepEqual(requests.at(-1).request.baseline.facts.map(f=>f.field).sort(),['build','content','preview','revisions']);
-  await edit();await page.locator('[data-item-section=content]').click();await page.locator('dialog [name=text]').fill('Retain changed group draft');
+  await edit();await page.locator('[data-item-section=content]').click();await page.locator('.workspace-dialog [name=text]').fill('Retain changed group draft');
   inject=()=>op({type:'updateItem',itemId:A,patch:{preview:{text:'A peer preview'}}});
-  await page.getByRole('button',{name:'Save item',exact:true}).click();await page.locator('dialog .workspace-form-status').getByText(/field changed elsewhere/).waitFor();
-  assert.equal(await page.locator('dialog [name=text]').inputValue(),'Retain changed group draft');assert.equal((await item()).preview.text,'A peer preview');
-  await page.locator('dialog .workspace-close').click();
-  await edit();await page.locator('dialog [name=title]').fill('Keep this draft');
+  await page.getByRole('button',{name:'Save item',exact:true}).click();await page.locator('.workspace-dialog .workspace-form-status').getByText(/field changed elsewhere/).waitFor();
+  assert.equal(await page.locator('.workspace-dialog [name=text]').inputValue(),'Retain changed group draft');assert.equal((await item()).preview.text,'A peer preview');
+  await page.locator('.workspace-dialog .workspace-close').click();
+  await edit();await page.locator('.workspace-dialog [name=title]').fill('Keep this draft');
   await op({type:'updateItem',itemId:A,patch:{title:'Someone else title'}});
   // Advance the real page client's watermark through a fresh read while leaving
   // the original modal fields mounted. It must not authorize this old form.
@@ -64,11 +64,11 @@ try {
     };
   });
   await page.getByRole('button',{name:'Save item',exact:true}).click();
-  await page.locator('dialog .workspace-form-status').getByText(/field changed elsewhere/).waitFor();
-  assert.equal(await page.locator('dialog [name=title]').inputValue(),'Keep this draft');assert.equal((await item()).title,'Someone else title');
-  await page.locator('dialog .workspace-close').click();
+  await page.locator('.workspace-dialog .workspace-form-status').getByText(/field changed elsewhere/).waitFor();
+  assert.equal(await page.locator('.workspace-dialog [name=title]').inputValue(),'Keep this draft');assert.equal((await item()).title,'Someone else title');
+  await page.locator('.workspace-dialog .workspace-close').click();
   await show();await page.locator('#board-info-toggle').click();await page.getByRole('button',{name:'Comparison order…',exact:true}).click();
-  const before=(await read()).reviewOrder;await page.locator('[data-down="0"]').click();
+  const before=(await read()).reviewOrder;await page.locator('#workspace-order [role=option]').first().focus();await page.keyboard.press('Alt+ArrowDown');
   inject=()=>op({type:'updateBoard',boardId:Q,patch:{description:'Another independent edit'}});
   await page.getByRole('button',{name:'Save order',exact:true}).click();await page.getByRole('dialog',{name:'Comparison order',exact:true}).waitFor({state:'detached'});
   assert.deepEqual((await read()).reviewOrder,[before[1],before[0]]);

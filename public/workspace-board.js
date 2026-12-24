@@ -930,7 +930,7 @@ export class WorkspaceBoard {
       el.hidden = !line;
       setTip(el, tip);
     }
-    const el = $("age-status"), bar = el?.parentElement;
+    const el = $("age-status"), bar = el?.closest(".status-line"); // (its parent is its tooltip trigger)
     if (!line || !el) return !!line;
     // Measured only when the words or the window changed, never on each step of a zoom.
     const key = `${innerWidth} ${bar.textContent}`;
@@ -2033,8 +2033,11 @@ export class WorkspaceBoard {
   // The selection bar is one ui-toolbar built once; a selection change updates it in place (labels, which actions show),
   // so a focused action stays focused and the toolbar keeps its place in the tab order (one Tab stop, arrows along it).
   selectionMenu() {
-    this.closeArrangeMenu();
-    this.selectionActions?.close();
+    // Only another selection closes the bar's menus: a waiting live update is drawn as soon as focus leaves the field or
+    // handle that held it, which is often the very press that opens one of them.
+    const shown = [...this.selection, "|", ...(this.decorationSelection || [])].join();
+    if (shown !== this.barSelection) { this.closeArrangeMenu(); this.selectionActions?.close(); }
+    this.barSelection = shown;
     const el = $("workspace-selection");
     if (!el.dataset.built) {
       el.dataset.built = "1";
@@ -3998,7 +4001,24 @@ export class WorkspaceBoard {
     const map = innerWidth <= 720 ? $("board-map") : null;
     const mapTop = map && !map.hidden ? map.getBoundingClientRect().top : innerHeight;
     palette.style.bottom = `${Math.max(footerSpace,innerHeight-selectedTop+8,innerHeight-mapTop+8)}px`;
-    if (handle) { handle.style.bottom = palette.style.bottom; handle.style.left = palette.style.left; }
+    if (handle && !handle.hidden) this.positionToolsHandle(handle, footer, palette.style.bottom);
+  }
+  // The handle rests in the footer's own row, between the legend (or the status words) and the view pill, where it covers
+  // none of the board that the footer does not already; without room there it sits above the row, where the rail opens.
+  positionToolsHandle(handle, footer, above) {
+    handle.style.left = "";
+    handle.style.bottom = above;
+    const pill = footer?.querySelector(".zoom-pill")?.getBoundingClientRect(), h = handle.getBoundingClientRect();
+    if (!pill?.width || !h.width) return;
+    // The row's own parts say when they change size (a count, the Back key, a status message).
+    this.footerParts ||= {seen:new WeakSet(), observer:new ResizeObserver(() => this.positionEditTools())};
+    const parts = [...footer.querySelectorAll(".kind-legend, .status-line :is(span, button, a)")];
+    for (const el of [...parts, footer.querySelector(".zoom-pill")]) if (!this.footerParts.seen.has(el)) { this.footerParts.seen.add(el); this.footerParts.observer.observe(el); }
+    const space = 12, left = Math.max(0, ...parts.map(el => el.getBoundingClientRect()).filter(r => r.width && r.left < pill.left).map(r => r.right)) + space;
+    if (pill.left - space - left < h.width) return;
+    const middle = Math.min(Math.max(h.left + h.width / 2, left + h.width / 2), pill.left - space - h.width / 2);
+    handle.style.left = `${middle}px`;
+    handle.style.bottom = `${innerHeight - (pill.top + pill.height / 2) - h.height / 2}px`;
   }
   syncEditTools() {
     const palette = $("edit-tools"), toggle = $("edit-tools-toggle");

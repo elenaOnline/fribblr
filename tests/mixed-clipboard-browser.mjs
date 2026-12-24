@@ -1,3 +1,4 @@
+import {operationOf} from './helpers/operations.mjs';
 // Native clipboard-event path on disposable boards. No OS clipboard access.
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,readFile,rm,writeFile} from 'node:fs/promises';
@@ -52,7 +53,7 @@ try {
     return {prevented:event.defaultPrevented,fields:Object.fromEntries([...transfer.types].map(name=>[name,transfer.getData(name)]))};
   },{type,fields});
   const commit = async (type, action) => {
-    const request = page.waitForResponse(r => r.url() === `${base}/api/operations` && r.request().postDataJSON()?.type === type);
+    const request = page.waitForResponse(r => r.url() === `${base}/api/operations` && operationOf(r.request())?.type === type);
     await action();
     const response = await request, body = await response.json();
     assert.equal(response.status(),200,JSON.stringify(body)); assert.ok(body.history);

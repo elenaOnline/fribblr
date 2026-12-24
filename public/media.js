@@ -20,6 +20,7 @@ function showError(message) {
   text.textContent = message;
   section.append(heading, text);
   content.replaceChildren(section);
+  return section;
 }
 
 function sourceUrl() {
@@ -150,8 +151,8 @@ else {
     const audio = document.createElement('audio'); audio.src = asset; audio.controls = true; audio.preload = 'metadata'; audio.setAttribute('aria-label', name); content.append(audio);
   } else if (kind === 'pdf' || kind === 'html') {
     if (kind === 'pdf' && navigator.pdfViewerEnabled === false) {
-      showError('This browser cannot display embedded PDFs. Open the original to read or download the complete document.');
-      const link = document.createElement('a'); link.href = asset; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'Open original PDF ↗'; content.append(link);
+      const message = showError('This browser cannot display embedded PDFs. Open the original to read or download the complete document.');
+      const link = document.createElement('a'); link.href = asset; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'Open original PDF ↗'; message.append(link);
     } else {
       const frame = document.createElement('iframe'); frame.className = kind === 'pdf' ? 'pdf-frame' : 'app-frame'; frame.src = asset; frame.title = name;
       content.append(frame);

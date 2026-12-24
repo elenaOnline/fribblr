@@ -118,8 +118,9 @@ button.reader-file-version-detail > span { display: flex; flex-wrap: wrap; align
 #reader-dialog #reader-window[data-size="standard"] { width: 1000px; height: 720px; }
 #reader-dialog #reader-window[data-size="wide"] { width: 1380px; height: 840px; }
 #reader-dialog #active-reader { border-radius: var(--shape-slab); }
-/* a document fitted to the stage fills it: square lower corners, so no sliver of the clipped side shows in them */
-#reader-dialog #reader-window[data-flush="true"], #reader-dialog #reader-window[data-flush="true"] #active-reader { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+/* a document fitted to the stage, or a filled page, is flush with it: square, and no side of the slab in sight */
+#reader-dialog #reader-window[data-flush="true"] { border-radius: 0; box-shadow: none; }
+#reader-dialog #reader-window[data-flush="true"] #active-reader { border-radius: 0; }
 .reader-pan-shield { position: absolute; inset: 0; z-index: 2; cursor: grab; }
 .reader-pan-shield[hidden] { display: none; }
 
@@ -201,6 +202,7 @@ button.reader-file-version-detail > span { display: flex; flex-wrap: wrap; align
   #reader-header .reader-title-row { order: 9; flex: 1 1 100%; flex-wrap: nowrap; }
   #reader-header .reader-path { flex: 1 1 120px; margin-left: 0; }
   #reader-header .reader-up { max-width: none; flex: 1 1 auto; }
+  #reader-header .reader-up::after { content: none; }  /* its divider stood between it and the title, which is on the next row */
   #reader-header .chrome-actions { margin-left: auto; }
 }
 @media (max-width: 720px) {

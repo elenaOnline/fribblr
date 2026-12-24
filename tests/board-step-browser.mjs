@@ -180,20 +180,20 @@ try{
  // With no order set, Next goes to the next one seen: region by region, row by row, inside and on the board.
  const nameOf=id=>Object.keys(s).find(n=>s[n]===id),saved=async()=>(await (await fetch(base+'/api/boards/seen')).json()).reviewOrder;
  const walk=async()=>{await open('seen');await page.evaluate(()=>{for(const k of Object.keys(sessionStorage))if(k.endsWith('/step-cursor'))sessionStorage.removeItem(k);});await open('seen');
-  const out=[];for(let i=0;i<8;i++){await step('Alt+ArrowRight');out.push(nameOf((await selected())[0]));}await page.keyboard.press('Escape');return out.join(' ');};
+  const out=[];for(let i=0;i<8;i++){await step('j');out.push(nameOf((await selected())[0]));}await page.keyboard.press('Escape');return out.join(' ');};
  const asSeen='a1 a2 a3 a4 b1 b2 b3 b4';
- assert.equal(await walk(),asSeen,'⌥→ follows the board as seen');checks++;
+ assert.equal(await walk(),asSeen,'J follows the board as seen');checks++;
  await page.locator(`.workspace-card[data-placement="${s.a2}"] [data-open]`).first().evaluate(b=>b.click());await page.locator('#reader-dialog[open]').waitFor();
  await page.waitForFunction(()=>document.getElementById('reader-count').textContent.trim()==='2 / 8');
- ok((await page.locator('#reader-next').getAttribute('title')).startsWith('Next: Seen a3'),'Next in an opened Tinka names the one seen next');
+ ok((await page.locator('#reader-next').getAttribute('data-tip')).startsWith('Next: Seen a3'),'Next in an opened Tinka names the one seen next');
  await page.keyboard.press('Escape');await page.locator('#reader-dialog').waitFor({state:'hidden'});
  // The Grid lays Tinkas out in the saved order: stepping there goes card by card, on the board and in an opened Tinka.
  await page.locator('#board-info-toggle').click();await page.locator('[data-mode="grid"]').click();await page.keyboard.press('Escape');await page.waitForTimeout(150);
  const inGrid=await page.evaluate(()=>[...document.querySelectorAll('#world .workspace-card')].map(c=>({id:c.dataset.placement,r:c.getBoundingClientRect()})).sort((a,b)=>Math.abs(a.r.top-b.r.top)>20?a.r.top-b.r.top:a.r.left-b.r.left).map(c=>c.id));
  assert.equal(inGrid.map(nameOf).join(' '),'b4 a3 b1 a1 a4 b3 a2 b2','The Grid shows the order of adding');checks++;
  await page.evaluate(id=>document.querySelector(`.workspace-card[data-placement="${id}"] [data-placement-select]`).click(),inGrid[0]);
- const gridSteps=[nameOf((await selected())[0])];for(let i=1;i<8;i++){await step('Alt+ArrowRight');gridSteps.push(nameOf((await selected())[0]));}
- assert.deepEqual(gridSteps,inGrid.map(nameOf),'⌥→ in the Grid goes to the next card');checks++;
+ const gridSteps=[nameOf((await selected())[0])];for(let i=1;i<8;i++){await step('j');gridSteps.push(nameOf((await selected())[0]));}
+ assert.deepEqual(gridSteps,inGrid.map(nameOf),'J in the Grid goes to the next card');checks++;
  await page.locator(`.workspace-card[data-placement="${inGrid[2]}"] [data-open]`).first().evaluate(b=>b.click());await page.locator('#reader-dialog[open]').waitFor();
  await page.waitForFunction(()=>document.getElementById('reader-count').textContent.trim()==='3 / 8');
  await page.locator('#reader-next').click();await page.waitForFunction(()=>document.getElementById('reader-count').textContent.trim()==='4 / 8');
@@ -211,7 +211,7 @@ try{
  await orderDialog();
  ok((await page.locator('.workspace-order-row').first().textContent()).includes('Seen a1'),'The order form starts from what is seen');
  ok(await page.locator('[data-order-seen]').count()===0,'With no order set there is nothing to give back');
- await page.locator('[data-down="0"]').click();await page.getByRole('button',{name:'Save order',exact:true}).click();await closed();
+ await page.locator('#workspace-order [role=option]').first().focus();await page.keyboard.press('Alt+ArrowDown');await page.getByRole('button',{name:'Save order',exact:true}).click();await closed();
  assert.deepEqual((await saved()).map(nameOf),'a2 a1 a3 a4 b1 b2 b3 b4'.split(' '));checks++;
  assert.equal(await walk(),'a2 a1 a3 a4 b1 b2 b3 b4','A set order stays in force');checks++;
  await orderDialog();await page.locator('[data-order-seen]').click();await closed();

@@ -49,8 +49,10 @@ try{
  browser=await chromium.launch({headless:true,args:['--mute-audio'],...(process.env.CHROMIUM_EXECUTABLE?{executablePath:process.env.CHROMIUM_EXECUTABLE}:{})});
  const context=await browser.newContext({viewport:{width:1440,height:900},colorScheme:'light',reducedMotion:'reduce'});
  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
- const open=async(board='fixes')=>{await page.goto(`${base}/boards/${board}/`,{waitUntil:'load'});await page.locator('.workspace-card').first().waitFor();await page.waitForTimeout(400);await page.locator('#fit').click();await page.waitForTimeout(300);};
- const focused=()=>page.evaluate(()=>{const a=document.activeElement;return a?.dataset?.placement?`card:${a.getAttribute('aria-label')}`:a?.dataset?.decoration?`drawn:${a.dataset.decoration}`:a===document.body?'BODY':a?.id||a?.getAttribute?.('aria-label')||a?.tagName;});
+ const open=async(board='fixes')=>{await page.goto(`${base}/boards/${board}/`,{waitUntil:'load'});await page.locator('.workspace-card').first().waitFor();await page.waitForTimeout(400);await page.locator('#fit').click();await page.waitForTimeout(300);
+  // The tools rail rests behind its handle: A keeps it open.
+  if(await page.locator('#edit-tools').isHidden()){await page.locator('#viewport').focus();await page.keyboard.press('a');await page.locator('#edit-tools').waitFor({state:'visible'});}};
+ const focused=()=>page.evaluate(()=>{const a=document.activeElement;return a?.dataset?.placement?`card:${a.getAttribute('aria-label').replace(/, (newest, )?changed .*$/,'')}`:a?.dataset?.decoration?`drawn:${a.dataset.decoration}`:a===document.body?'BODY':a?.id||a?.getAttribute?.('aria-label')||a?.tagName;});
  const until=async(fn,ms=3000)=>{const end=Date.now()+ms;while(Date.now()<end){const v=await fn();if(v)return v;await new Promise(r=>setTimeout(r,40));}return fn();};
  // A point on the empty canvas (the world itself under the pointer), and one on the top bar that hits no control.
  const emptyPoint=()=>page.evaluate(()=>{for(let y=200;y<800;y+=23)for(let x=100;x<1300;x+=37){const e=document.elementFromPoint(x,y);if(e?.id==='world')return {x,y};}return null;});
@@ -81,9 +83,9 @@ try{
    await clickOn(trigger);await page.mouse.click(bar.x,bar.y);
    ok(await until(()=>page.evaluate(sel=>document.activeElement===document.querySelector(sel),trigger)),`A click on the bare top bar closes ${name} and returns focus to its trigger: ${await focused()}`);
   }
-  // From a field outside the board (Find), a press on the empty canvas focuses the canvas, as a press on any other
+  // From a control outside the board (Find boards and items), a press on the empty canvas focuses the canvas, as a press on any other
   // focusable place takes focus.
-  await page.locator('#workspace-search').first().focus();
+  await page.locator('#chrome-search').focus();
   await page.mouse.click(empty.x,empty.y);
   ok(await until(async()=>(await focused())==='viewport'),`A click on empty canvas from a field outside the board focuses the canvas: ${await focused()}`);
  }
@@ -251,13 +253,13 @@ try{
  }
  {// Home: the second Escape in Find goes to the boards; the Archive everywhere confirmation has a plain title.
   await page.goto(base+'/',{waitUntil:'load'});await page.locator('main .board-link').first().waitFor();await page.waitForTimeout(400);
-  await page.keyboard.press('/');ok(await until(()=>page.evaluate(()=>document.activeElement?.id==='home-find')),'/ focuses Find on Home');
-  await page.keyboard.type('fix');await page.keyboard.press('Escape');
-  eq(await page.evaluate(()=>[document.activeElement?.id,document.activeElement?.value]),['home-find',''],'The first Escape clears Find');
-  await page.keyboard.press('Escape');
-  ok(await page.evaluate(()=>!!document.activeElement?.matches('main .board-link')),`The second Escape leaves Find for the boards, not <body>: ${await page.evaluate(()=>document.activeElement?.className)}`);
+  // Find is the Navigator's field here: / opens it there, and Escape leaves it for the page.
+  await page.keyboard.press('/');ok(await until(()=>page.evaluate(()=>document.activeElement?.id==='navigator-query')),'/ opens Find on Home');
+  await page.keyboard.type('fix');await page.keyboard.press('Escape');await page.keyboard.press('Escape');await page.waitForTimeout(300);
+  await page.locator('main .board-link').first().focus();
   await page.keyboard.press('Space');
-  await page.locator('[data-home-action="archive"]').click();
+  await page.locator('.home-selection-bar [data-home-action="more"]').click();
+  await page.locator('.selection-actions-menu [data-home-action="archive"]').click();
   const title=await page.locator('ui-alert-dialog-content[data-open] [data-slot="alert-dialog-title"], ui-alert-dialog-content[data-open] h2').first().textContent();
   eq(title.trim(),'Archive these boards everywhere','The Archive everywhere confirmation has a plain title');
   ok(!/\?/.test(title),'with no question mark');

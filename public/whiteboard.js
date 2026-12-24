@@ -356,11 +356,16 @@ export class Whiteboard {
       const state=sameTarget(snap?.ref,ref)?snap.endpoint.side===side&&(snap.endpoint.offset??.5)===.5?' near snapped':' near':'';
       return `<button type="button" class="whiteboard-port${state}" data-port-side="${side}" data-port="${esc(key)}" tabindex="${key===stop?0:-1}" aria-label="Connect ${esc(this.name(ref))} ${side}" data-tip="${esc(this.name(ref))}: ${side}" style="left:${p.x+origin.x}px;top:${p.y+origin.y}px"></button>`;
     }).join('');
-    if(this.ports.innerHTML!==markup)this.ports.innerHTML=markup;
+    // A render can come at any time (a save, a picture, a live update) while a point has focus: unchanged points are left
+    // alone, and rebuilt or moved ones give the same point its focus back. The hint wrapper makes innerHTML differ from
+    // the markup, so the markup itself is kept to compare.
+    const world=document.getElementById('world'),held=this.ports.contains(document.activeElement)?document.activeElement.dataset.port:null;
+    if(this.portMarkup!==markup){this.portMarkup=markup;this.ports.innerHTML=markup;}
     this.ports.classList.toggle('snapping',!!snap);
     // Decoration patches rewrite class attributes, so the target mark follows each render.
     if(this.drag?.endpoint)this.highlight(snap?.ref);
-    document.getElementById('world').append(this.ports);
+    if(world.lastElementChild!==this.ports)world.append(this.ports);
+    if(held&&!this.ports.contains(document.activeElement))[...this.ports.querySelectorAll('[data-port]')].find(el=>el.dataset.port===held)?.focus({preventScroll:true});
   }
   portKeys(e) {
     if(e.altKey||e.ctrlKey||e.metaKey||e.isComposing)return;

@@ -1210,7 +1210,7 @@ try {
     assert.equal(await page.locator("#workspace-parent").getAttribute("href"), `/boards/${parentB.boardId}/`, "Valid containing board wins at " + width);
     assert.equal(await page.locator("#canvas-header .brand").getAttribute("href"), "/");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    assert.equal(await page.locator("#board-title").evaluate(el => el.scrollWidth <= el.clientWidth + 1 && getComputedStyle(el).textOverflow !== "ellipsis"), true, "Complete current title wraps at " + width);
+    assert.equal(await page.locator("#board-title").evaluate(el => el.scrollWidth <= el.clientWidth + 1 || getComputedStyle(el).textOverflow === "ellipsis" && el.hasAttribute("data-tip-truncated")), true, "The title fits, or ends in an ellipsis with the whole name in its tip, at " + width);
     // Each tile has one independent menu target beside its title.
     assert.equal(await page.locator(".workspace-tile-more[data-item-controls]").count(), 2);
     assert.equal(await page.locator(".workspace-tile-toolbar").filter({ hasText: "Notes" }).count(), 0, "Only one details trigger per tile");
@@ -1453,7 +1453,7 @@ try {
   const frameIdentities = [];
   for (const frame of await twoCard.locator(".board-collage iframe").all()) frameIdentities.push(await frame.contentFrame().locator("body").evaluate(() => window.coverIdentity = crypto.randomUUID()));
   // Establish the initial live baseline before external mutations can advance it.
-  await page.locator('#live-status[data-connection="live"]').waitFor();
+  await page.locator('#live-status[data-connection="live"]').waitFor({state:'attached'});
   await post("/api/operations", {type:"updatePlacement",boardId:coverParent.boardId,placementId:two.placementIds[0],patch:{x:21,width:350}});
   await post("/api/operations", {type:"review",itemId:two.itemId,patch:{star:true,note:"Collage stays mounted"}});
   await page.waitForFunction(id => document.querySelector(`[data-placement="${id}"] [data-star]`).getAttribute("aria-pressed")==="true", two.placementIds[0]);

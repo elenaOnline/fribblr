@@ -66,7 +66,8 @@ try {
   p=await at('#zoom-plus');await page.mouse.move(p.x,p.y,{steps:4});await sleep(60);t=await tip();
   check(t.n===1&&t.text==='Zoom in','sliding to the next trigger opens it at once',t);
   p=await at('#zoom-minus');await page.mouse.move(p.x,p.y,{steps:4});await sleep(60);t=await tip();
-  check(t.n===1&&t.text==='Zoom out','only one tooltip is ever open',t);
+  // (a small board opens at its zoom floor, where − goes up to Home)
+  check(t.n===1&&/^Zoom out( to Home)?$/.test(t.text),'only one tooltip is ever open',t);
   // A press hides it until the pointer leaves.
   await page.mouse.down();await page.mouse.up();await sleep(120);check((await tip()).n===0,'pressing the trigger hides the tooltip');
   await sleep(900);check((await tip()).n===0,'it stays hidden while the pointer rests there');
@@ -212,8 +213,8 @@ try {
   await page.keyboard.press('Escape');await sleep(120);await page.keyboard.press('Escape');await sleep(150);
 
   // Home: an exact date and a cut-off title on the same tooltip, without native titles.
-  await page.goto(base+'/');await page.locator('.board-card time[data-rel]').first().waitFor();await sleep(300);
-  await page.mouse.move(5,5);await sleep(900);p=await at('.board-card time[data-rel]');await page.mouse.move(p.x,p.y);await sleep(800);
+  await page.goto(base+'/');await page.locator('.board-card [data-age]:not([hidden])').first().waitFor();await sleep(300);
+  await page.mouse.move(5,5);await sleep(900);p=await at('.board-card [data-age]:not([hidden])');await page.mouse.move(p.x,p.y);await sleep(800);
   t=await tip();check(t.n===1&&/\d{4}/.test(t.text),'Home: a relative date shows its exact time',t);
   check(await page.evaluate(()=>[...document.querySelectorAll('[title]')].filter(e=>e.tagName!=='IFRAME').length)===0,'Home: no native titles');
   await page.mouse.move(5,5);await sleep(900);

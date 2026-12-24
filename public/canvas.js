@@ -884,7 +884,7 @@ function setReaderExpanded(on, { announce = true } = {}) {
   readerCanvas.setExpanded(on);
   if (announce) announceReaderView(on ? 'Expanded: zoom out is off' : 'Expand off');
 }
-// Zooming out past the floor (reader-canvas.js floorRule): back to the board this Tinka lives on, the board view the user opened it from, its card selected (landOnCard).
+// Zooming out past the floor (reader-canvas.js floorRule): back to the board this item lives on, the board view the user opened it from, its card selected (landOnCard).
 function leaveToBoard() {
   if (!dialog.open || !active) return;
   closeReader({ land: true });
@@ -1588,8 +1588,8 @@ function readerShortcuts() {
   return makeDialog('Keyboard shortcuts', `<p>Use these keys on an opened item. Text fields keep their own keys, and so does content you are working in.</p>
     <dl><dt>${MOD}← · ${MOD}→</dt><dd>Previous · next item on this board (also while local content has focus)</dd>
     <dt>[ · ] or K · J</dt><dd>Previous · next item</dd>
-    <dt>← · →</dt><dd>Previous · next, while fribblr (not the content) has focus and all of it is in view</dd>
-    <dt>Arrows · Shift-arrows</dt><dd>Pan, while zoomed in past fit (a screenful with Shift)</dd>
+    <dt>← · →</dt><dd>Previous · next, while fribblr (not the content) has focus and the item is at Fit width or Fit page, or wholly in view</dd>
+    <dt>Arrows · Shift-arrows</dt><dd>Pan, while part of the item is out of view (a screenful with Shift)</dd>
     <dt>${MOD}↑ · Escape</dt><dd>Up to the board</dd>
     <dt>${MOD}↓</dt><dd>Down into this item's own board, when it has one</dd>
     <dt>F</dt><dd>Switch between Fit width and Fit page (back to the fit, when zoomed)</dd>
@@ -1613,7 +1613,7 @@ function readerTinkaFocus(target) {
   if (!target?.closest || !dialog.contains(target) || target === $('active-reader')) return false;
   return !target.closest('#reader-file-versions,#reader-path-pop,#reader-zoom-menu,#reader-info,#notes-panel,.feedback-panel,.feedback-ballot,.project-navigator,.tk-seg,ui-toolbar,ui-toggle-group');
 }
-// Which way an arrow pans a zoomed Tinka: towards the part it points at.
+// Which way an arrow pans a zoomed item: towards the part it points at.
 const READER_PAN = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 function readerBlocked() { return !dialog.open || !!document.querySelector('.workspace-dialog:is([open],[data-open])'); }
 let readerAnnounceTimer = 0;
@@ -1661,12 +1661,13 @@ document.addEventListener('keydown', event => {
   if (inPopup(event)) return;
   // The Navigator keeps its own arrows and typing.
   if (event.target?.closest?.('.project-navigator') && !event.altKey && !event.ctrlKey) return;
-  // Zoomed in past what fits, the arrows pan the view instead of stepping, as in Preview and Photos: 80 px a press (as on
-  // the board), a screenful with Shift; a held arrow keeps panning. They never step while zoomed, so a pan run to the
-  // edge never turns into a jump to another Tinka; F (or zooming out until it fits) gives ←/→ back their step, and
-  // [ ] J K and the step chord step at any zoom.
+  // While part of the item is out of view the arrows pan, as in Preview and Photos: 80 px a press (as on the board), a
+  // screenful with Shift; a held arrow keeps panning. Only at one of its fits do plain ← and → step instead (at Fit width
+  // a tall item goes on below, and ↑ ↓ pan it). At any other zoom they never step, even with nothing out of view to the
+  // sides, so a pan run to the edge never turns into a jump to another item; F gives ← → back their step, and [ ] J K
+  // and the step chord step at any zoom.
   const pan = READER_PAN[event.key];
-  if (pan && !event.altKey && !event.ctrlKey && !event.metaKey && !event.isComposing && readerTinkaFocus(event.target) && !readerEditable(event.target) && readerCanvas.overflows()) {
+  if (pan && !event.altKey && !event.ctrlKey && !event.metaKey && !event.isComposing && readerTinkaFocus(event.target) && !readerEditable(event.target) && readerCanvas.overflows() && !(pan[0] && !event.shiftKey && readerCanvas.atFit())) {
     event.preventDefault(); event.stopImmediatePropagation();
     const { width, height } = readerCanvas.area();
     const step = event.shiftKey ? [width * .875, height * .875] : [80, 80];
@@ -2413,7 +2414,8 @@ function bindZoomSlider(input, apply) {
     apply(stepSliderZoom(input.value,direction));
   });
 }
-bindZoomSlider(slider,value=>{if(graph)graph.revealedPlacement=null;boardZoomTo(value);});
+// The slider's end means the floor itself, which may have moved since its end was set (the map opened) and is finer than a step.
+bindZoomSlider(slider,value=>{if(graph)graph.revealedPlacement=null;boardZoomTo(value<=zoomFromSlider(slider.min)?0:value);});
 $('fit').onclick = event => runFit(event.altKey ? 'board' : smartFitTarget());
 $('view-back').onclick = goBack;
 $('board-info-toggle').onclick = () => setInfoOpen(!boardInspector.isOpen, { focus: true, opener: $('board-info-toggle') });
@@ -2783,7 +2785,6 @@ $('reader-down').onclick = () => goDown();
 $('notes-toggle').onclick = () => setNotesOpen(!notesOpen);
 $('notes-close').onclick = () => setNotesOpen(false);
 $('reader-type').addEventListener('input', () => setType($('reader-type').value));
-$('reader-navigator').onclick = () => { if (!projectNavigator) return; if (projectNavigator.isOpen) projectNavigator.hide(); else projectNavigator.open({ opener: $('reader-navigator') }); };
 $('reader-search').onclick = () => document.dispatchEvent(new CustomEvent('tinka:navigator-open', { detail: { opener: $('reader-search') } }));
 $('reader-info-toggle').onclick = () => setReaderInfoOpen(!readerInspector.isOpen, { focus: true, opener: $('reader-info-toggle') });
 // The pill: − · % menu (zoom, window and version, light, type size, standalone) · + · Back · Fit.

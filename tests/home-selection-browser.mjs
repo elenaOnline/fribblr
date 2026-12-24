@@ -172,11 +172,12 @@ try {
   assert.equal(await bar.locator('button[tabindex="0"]').count(),1,'one Tab stop in the selection bar');
   await bar.getByRole('button',{name:'Move…'}).focus();
   await page.keyboard.press('ArrowRight');
-  assert.equal(await page.evaluate(()=>document.activeElement.textContent.trim()),'Add reference…');
+  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),'More selection actions');
   await page.keyboard.press('End');
   assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),'Clear selection');
   await page.keyboard.press('Home');
-  assert.equal(await page.evaluate(()=>document.activeElement.textContent.trim()),'Move…');
+  assert.equal(await page.evaluate(()=>document.activeElement.textContent.trim()),'Arrange');
+  await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowDown'); // no nudging, no menu: a toolbar's cross axis does nothing
   assert.equal(await page.locator('dialog[open],ui-dialog-content[data-open]').count(),0);
   const favorites=page.locator('.workspace-home-toolbar');

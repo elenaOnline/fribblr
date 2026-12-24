@@ -1,3 +1,4 @@
+import {operationOf} from './helpers/operations.mjs';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -51,7 +52,7 @@ try {
   };
   const action=async(type,run)=>{
     const pending=page.waitForResponse(response=>response.url()===base+'/api/operations'&&
-      response.request().method()==='POST'&&response.request().postDataJSON()?.type===type);
+      response.request().method()==='POST'&&operationOf(response.request())?.type===type);
     await run();
     const response=await pending,body=await response.json();
     assert.equal(response.status(),200,JSON.stringify(body));

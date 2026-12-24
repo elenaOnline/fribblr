@@ -53,7 +53,7 @@ try {
     arm('groupOccurrences');await page.keyboard.press('ControlOrMeta+g');await until(async()=>(await snap(id)).groups?.length===1);modern('groupOccurrences');assert.equal(last().status,200);
     const before=(await snap(id)).placements.find(p=>p.id===A).x;
     arm('translatePlacements',async()=>op({type:'ungroupOccurrences',boardId:id,groupId:(await snap(id)).groups[0].id}));
-    await page.keyboard.press('ArrowRight');await closeFailure();modern('translatePlacements');assert.equal(last().status,409);assert.equal((await snap(id)).placements.find(p=>p.id===A).x,before);
+    await page.locator(`.workspace-card[data-placement="${A}"]`).focus();await page.keyboard.press('Alt+ArrowRight');await closeFailure();modern('translatePlacements');assert.equal(last().status,409);assert.equal((await snap(id)).placements.find(p=>p.id===A).x,before);
     await show(id);await page.mouse.click(1300,650);await page.keyboard.press('ControlOrMeta+a');
     arm('arrangePlacements');await page.locator('#workspace-selection [data-arrange-open]').click();await page.locator('[data-arrange=align-left]').click();
     await until(async()=>{const s=await snap(id);return s.placements.every(p=>p.x===0)&&s.decorations.find(d=>d.id==='text').x===0;});modern('arrangePlacements');assert.equal(last().status,200);
@@ -76,7 +76,7 @@ try {
     await page.locator('[data-presentation=panel]').click();await closeFailure();assert.equal(last().status,409);assert.equal(last().body.baseline.version,2);assert.equal((await snap(id)).placements.find(p=>p.id===A).width,333);
     await show(id);await details();await page.locator('.inspector-paper [data-inspector-color]').click();
     const current=(await snap(id)).placements.find(p=>p.id===A);await op({type:'updatePlacement',boardId:id,placementId:A,patch:{presentation:{...current.presentation,paper:'#abcdef'}}});await advanceDisplayedSnapshot();requests.length=0;
-    await page.locator('.inspector-paper [data-swatch]:not([aria-pressed=true])').first().click();await closeFailure();assert.equal(last().status,409);assert.equal(last().body.baseline.version,2);assert.equal((await snap(id)).placements.find(p=>p.id===A).presentation.paper,'#abcdef');
+    await page.locator('.inspector-paper [data-swatch]:not([aria-checked=true])').first().click();await closeFailure();assert.equal(last().status,409);assert.equal(last().body.baseline.version,2);assert.equal((await snap(id)).placements.find(p=>p.id===A).presentation.paper,'#abcdef');
     results.push('Inspector appearance and paper keep their displayed baseline even after the real board snapshot and watermark advance');
   }
   {
@@ -91,7 +91,7 @@ try {
   }
   {
     const {id,A,item}=await setup('Move and destination topology');const destination=(await op({type:'createBoard',title:'Destination'})).boardId;await show(id);await select(A);
-    const open=async()=>{await page.locator('[data-bulk=move]').click();await page.getByRole('dialog',{name:'Move to a board',exact:true}).waitFor();await page.locator(`dialog [name=target][value="${destination}"]`).check();};
+    const open=async()=>{await page.locator('[data-bulk=move]').click();await page.getByRole('dialog',{name:'Move to a board',exact:true}).waitFor();await page.locator(`.workspace-dialog [name=target][value="${destination}"]`).check();};
     await open();arm('move');await page.getByRole('button',{name:'Move items',exact:true}).click();await until(async()=>(await snap(destination)).placements.some(p=>p.itemId===item&&!p.removedAt));modern('move');assert.equal(last().status,200);
     assert.equal((await snap(id)).placements.find(p=>p.id===A).removedAt!==undefined,true);
     results.push('Move dialog uses source displayed structure and destination identity; unrelated board succeeds');
@@ -100,7 +100,7 @@ try {
     const {id}=await setup('Paste and import');await show(id);
     arm('pastePlacements');await page.evaluate(()=>{document.activeElement?.blur();const dt=new DataTransfer();dt.setData('text/plain','A pasted thought');document.body.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));});
     await until(async()=>(await snap(id)).placements.length===3);modern('pastePlacements');assert.equal(last().status,200);
-    await page.waitForFunction(()=>!document.querySelector('#chrome-undo')?.disabled);
+    await page.waitForFunction(()=>!document.querySelector('#chrome-undo')?.disabled);await page.waitForTimeout(800);  // a paste while the last one is still being drawn is not taken
     let imported=null;await page.route('**/api/imports',async route=>{await bump();imported=route.request().postDataBuffer().toString();const response=await route.fetch();assert.equal(response.status(),200);await route.fulfill({response});});
     await page.evaluate(()=>{document.activeElement?.blur();const dt=new DataTransfer();const bytes=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7VQAAAAASUVORK5CYII='),c=>c.charCodeAt(0));dt.items.add(new File([bytes],'tiny.png',{type:'image/png'}));document.body.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));});
     await until(async()=>(await snap(id)).placements.length===4);assert.ok(imported.includes('guardedImport'));assert.ok(imported.includes('"version":2'));assert.ok(!imported.includes('expectedRevision'));

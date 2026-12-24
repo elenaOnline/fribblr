@@ -1,3 +1,4 @@
+import {openSelectionMore} from './tile-test-helpers.mjs';
 // Printed keycaps for Tinka 1.3's commands: Group / Ungroup (selection bar and drawing bar),
 // the card menu's Details / Duplicate / Edit document, the Add menu's Text / Sticky / Document,
 // the zoom menu, the board map's Fit buttons, the reader's zoom rows, and Copy notes as
@@ -49,7 +50,7 @@ try {
   const cmd=key=>isMac?`⌘${key}`:`Ctrl+${key}`,cmdShift=key=>isMac?`⇧⌘${key}`:`Ctrl+Shift+${key}`,shiftDigit=d=>isMac?`⇧${d}`:`Shift+${d}`;
   const settle=(ms=350)=>page.waitForTimeout(ms);
   const open=async id=>{await page.goto(`${base}/boards/${id}/`);await page.locator('#world .workspace-card').first().waitFor();await settle(500);
-    if(await page.locator('[data-mode="canvas"]').getAttribute('aria-pressed')!=='true'){await page.locator('#board-info-toggle').click();await page.locator('[data-mode="canvas"]').click();await page.keyboard.press('Escape');await settle();}
+    if(await page.locator('[data-mode="canvas"]').getAttribute('aria-checked')!=='true'){await page.locator('#board-info-toggle').click();await page.locator('[data-mode="canvas"]').click();await page.keyboard.press('Escape');await settle();}
     await page.locator('#fit').click();await settle(500);};
   const onBoard=()=>page.locator('#viewport').focus();
   const cap=locator=>locator.locator(':scope > kbd.keycap-printed').textContent();
@@ -63,21 +64,20 @@ try {
   const zoomText=()=>page.locator('#zoom-menu-toggle').textContent();
   const toastText=()=>page.locator('.workspace-toast').last().textContent({timeout:2500}).catch(()=>'');
 
-  // --- Group / Ungroup on the selection bar (⌘G) ---
+  // --- Group / Ungroup in the selection bar's More menu (⌘G) ---
   await open('g');
   await placementSelect(first).evaluate(el=>el.click());
   await draw('caption').click({modifiers:['Shift']});
-  const barGroup=page.locator('#workspace-selection [data-bulk="canvas-group"]');
-  await labelled(barGroup,'Group');
-  assert.equal(await cap(barGroup),cmd('G'));await declared(barGroup,'Meta+G');
+  const barGroup=page.locator('.selection-actions-menu [data-bulk="canvas-group"]');
+  const reads=async words=>{await until(async()=>{await openSelectionMore(page);const now=await barGroup.locator('.tk-mi-label').textContent();if(now!==words)await page.keyboard.press('Escape');return now;},words,`the menu opens on ${words}`);await until(()=>barGroup.locator('.tk-mi-label').textContent(),words,`the row reads ${words}`);assert.equal(await barGroup.locator('ui-menu-shortcut').textContent(),cmd('G'),`${words} shows its key`);};
+  await reads('Group');
   assert.equal(await groups('g'),0);
   await barGroup.click();await until(()=>groups('g'),1,'Group by click');
-  await labelled(barGroup,'Ungroup');
-  assert.equal(await cap(barGroup),cmd('G'),'Ungroup shows the same key');
+  await reads('Ungroup');
   await page.screenshot({path:path.join(evidence,'selection-bar-group.png')});
   await barGroup.click();await until(()=>groups('g'),0,'Ungroup by click');
   await onBoard();await page.keyboard.press(`${mod}+g`);await until(()=>groups('g'),1,'Group by its key');
-  await labelled(barGroup,'Ungroup');
+  await reads('Ungroup');await page.keyboard.press('Escape');
   await onBoard();await page.keyboard.press(`${mod}+g`);await until(()=>groups('g'),0,'Ungroup by its key');
   keyed.push('group (selection bar)','ungroup');
   await onBoard();await page.keyboard.press('Escape');await settle();
@@ -172,9 +172,9 @@ try {
   await page.locator(`#world .workspace-card[data-placement="${bigCards[2]}"] h3 button`).click();
   await page.locator('#reader-dialog').waitFor({state:'visible'});await settle(700);
   const rz=to=>page.locator(`#reader-zoom-menu [data-reader-zoom="${to}"]`);
-  assert.deepEqual([await cap(rz('1')),await cap(rz('fit'))],[shiftDigit('0'),'F']);
+  assert.deepEqual([await cap(rz('1')),await cap(rz('fit').first()),await cap(rz('fit').last())],[shiftDigit('0'),shiftDigit('1'),shiftDigit('2')]);
   const readerZoom=()=>page.locator('#reader-zoom-toggle').textContent();
-  const readerRow=async to=>{await page.locator('#reader-zoom-toggle').click();await rz(to).click();await settle(600);return readerZoom();};
+  const readerRow=async to=>{await page.locator('#reader-zoom-toggle').click();await rz(to).first().click();await settle(600);return readerZoom();};
   const fitRow=await readerRow('fit');const hundredRow=await readerRow('1');
   await page.locator('#reader-stage').focus().catch(()=>{});await page.keyboard.press('f');await settle(600);
   assert.equal(await readerZoom(),fitRow,'Fit this item by its key');
@@ -191,6 +191,7 @@ try {
   for(const [tool,,tip,title] of rail){assert.ok(tip&&!/\([A-Z]\)$/.test(tip),`${tool}: its tooltip text names no key of its own (${tip})`);assert.equal(title,null,`${tool}: no native title beside the tooltip`);}
   assert.equal(await page.locator('#edit-tools kbd, #edit-tools-toggle kbd, #board-map-toggle kbd').count(),0,'icon-only keys print no cap');
   assert.equal(await page.locator('#edit-tools-toggle').getAttribute('aria-keyshortcuts'),'A');
+  await onBoard();await page.keyboard.press('a');await page.locator('#edit-tools').waitFor({state:'visible'}); // the rail rests behind the Tools handle
   const pressed=tool=>page.locator(`#edit-tools [data-edit-tool="${tool}"]`).getAttribute('aria-pressed');
   for(const [tool,key] of [['pan','h'],['pointer','v'],['comment','c'],['pointer','c']]){
     await onBoard();await page.keyboard.press(key);await settle(250);assert.equal(await pressed(tool),'true',`${key} selects ${tool}`);

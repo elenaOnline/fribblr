@@ -99,7 +99,7 @@ Helpers in `popups.js`, looks in `popups.css` (linked last on `board.html` and `
 - Anything holding a field, a slider, a segmented control or other controls is a `ui-popover` (menu.md § Keyboard
   Navigation: a menu holds items only). A colour choice in a menu is an item that opens the system picker.
 - A single choice shared by triggers that are rebuilt per card is a menu radio group opened with `openMenu`, not a
-  `ui-select` (§ 7, gap 4). A `ui-select` is fine for one fixed trigger (the Navigator's scope).
+  `ui-select` (§ 7, gap 4). A `ui-select` is fine for one fixed trigger.
 
 **Opening.**
 
@@ -109,7 +109,7 @@ Helpers in `popups.js`, looks in `popups.css` (linked last on `board.html` and `
   those attributes or a click handler.
 - A button rebuilt with its container (a card's ⋯, a drawn-object bar button) and every point-anchored context menu
   open the popup from code, and that code writes the opener's `aria-haspopup` and `aria-expanded` itself (as
-  `tileMenu` and `arrangeMenu` do).
+  `tileMenu` and `ArrangeMenu` do).
 
 ```js
 import {sharedMenu, openMenu, menuItem, menuSeparator} from './popups.js';
@@ -707,12 +707,20 @@ edits. What the browser leaves out is added:
   `tabStops(root)` lists the stops; `side-panel.js` reuses it.
 - **Escape, one layer at a time.** An open SDK popup inside the reader (menu, popover, tooltip, nested dialog, an
   Inspector with focus inside) takes its own Escape first (`inPopup` in the document Escape handler). Point and type,
-  when on inside the item, is above the ladder: its guard takes Escape first (a gesture, its @ list, then the mode;
-  § 4 Point and type). Then
-  `handleEscape` peels: the feedback panel → the reader Inspector → the Navigator → the notes column (if focus is in
-  it) → a popup still open inside the content frame (`closeFramePopup`, same-origin frames, up to three deep) → Expand
-  (turns it off, the item stays open) → closes the reader. Escape during IME composition does nothing. A frame's own SDK popup with focus inside takes its Escape in
-  the frame (the SDK calls `preventDefault`), so `media.js` and `item-content.js` never post `reader-close` for it.
+  when on inside the item, is above the ladder while the keyboard is its own: its guard takes Escape first (a gesture,
+  its @ list, then the mode; § 4 Point and type). Then `handleEscape` peels: the feedback panel → the reader Inspector →
+  the Navigator → the notes column (if focus is in it) → an SDK popup still open inside the content frame
+  (`closeFramePopup`, same-origin frames, up to three deep) → the page's own Escape → Point and type → Expand (turns it
+  off, the item stays open) → closes the reader. Escape during IME composition does nothing. A frame's own SDK popup
+  with focus inside takes its Escape in the frame (the SDK calls `preventDefault`), so `media.js` and `item-content.js`
+  never post `reader-close` for it.
+- **The page's own Escape comes before leaving** (`pageTakesEscape` in `canvas.js`, `page-layers.js`). A same-origin
+  page with focus hears Escape itself, and only one it leaves unused goes on to the reader (`item-content.js`,
+  `media.js`). Pressed in the reader's chrome, the page is asked first with the same key, as if it had been pressed
+  there: a peek, menu or editor inside it that prevents the default closes, and the item stays open. A native modal
+  `<dialog>` or an open popover is the browser's to close and says nothing to the page, so `nativeLayer` looks for one:
+  pressed in the page the browser closes it, pressed in the chrome `closeLayer` does (a dialog may refuse in its
+  `cancel` event). A page that does nothing with Escape, or one of another site, never holds it up.
 - **Focus goes back** (popups.md § Focus). Opened from a card on the board, focus returns to the card last viewed
   (after any stepping) without moving the board: `graph.focusPlacement`, or the card's Open control. A card's menu
   (⋯, right-click, Shift+F10, "Open") counts as the card (`openReader`): its item has left the page by the time the
@@ -720,44 +728,68 @@ edits. What the browser leaves out is added:
   anything else, `rememberOpener()` / `openerToReturnTo()` return focus to that control while it is still on the page
   and focusable, else to the canvas.
 - **Stepper: `ui-pagination`** (`#reader-stepper`, "Step through <board>"; role `navigation`, a list inside). ‹ and ›
-  are its Previous and Next parts; the `n / N` count between them stays our button (it opens the path). `pageCount`
-  and `page` are set from the stepping sequence (property writes) and `pagechange` is cancelled: our own click
-  handlers step. At either end the step keeps focus and is `aria-disabled` / `data-disabled` instead of natively
-  disabled (pagination.md: "Pressing Next onto the last page keeps focus on Next"); the dimmed look keys on
-  `aria-disabled`.
+  are its Previous and Next parts; the `n / N` count between them stays our button (it opens the path). `pageCount` and
+  `page` are set from the stepping sequence (property writes) and `pagechange` is cancelled: our own click handlers
+  step. The sequence is the board's (`stepSequence` in `reading-order.js`): an order set on purpose (Comparison order),
+  else the items as they are read on the board, less what its filters hide. At either end the step keeps focus and is
+  `aria-disabled` / `data-disabled` instead of natively disabled (pagination.md: "Pressing Next onto the last page keeps
+  focus on Next"); the dimmed look keys on `aria-disabled`.
 - **Focus after zooming out to the board** goes to the landed card, whatever opened the reader (§ Zoom floor, back to the
   board, Expand).
 - **Tab order**: header (navigation, then the actions toolbar) → version switcher (`#reader-file-versions` sits between
   header and stage in the DOM) → Inspector (when open) → content → zoom pill → notes column.
 - The reader's announcer is `#reader-view-announce`, inside the dialog (the board's is inert behind the modal).
+- **An item that takes the whole stage is square** (`#reader-window[data-flush="true"]`, `reader.css`): a filled page,
+  or a document at the stage's size, has no rounded corners and no slab side. Any other window is a slab, and the stage
+  keeps a strip under it for the side when that costs no scale (`insets`).
 
 ### Zoom floor, back to the board, Expand
 
 Files: `canvas-zoom.js` (`zoomOutGate`, `LEAVE_RATIO`, `GESTURE_GAP`, `boardZoomFloor`: the one model, shared),
-`reader-canvas.js` (`floorZoom`, `zoomBy`, `setExpanded`), `canvas.js` (`leaveToBoard`, `landOnCard`,
-`setReaderExpanded`, `syncReaderZoom`, the % popovers' `openchange`; for boards `measureBoardFloor`,
-`boardZoomTarget`, `boardZoomBy`, `boardZoomAtLeast`, `leaveBoard`, `readZoomLanding`, `landFromZoomOut`),
-`workspace-board.js` (`zoomOutTarget`, the view saved by `navigate`), `workspace-home.js` (`landFromZoomOut`),
-`reader-keys.js` (`expand`), `board.html` (`#reader-expand`), `reader.css`; tests `tests/zoom-out-browser.mjs`,
-`tests/board-zoom-out-browser.mjs`, `tests/canvas-zoom.test.mjs`.
+`reader-canvas.js` (`floorRule`, `lowest`, `fitInUse`, `toggleFit`, `stepTarget`, `zoomBy`, `setExpanded`), `canvas.js`
+(`leaveToBoard`, `landOnCard`, `setReaderExpanded`, `syncReaderZoom`, the % popovers' `openchange`; for boards
+`measureBoardFloor`, `boardZoomTarget`, `boardZoomBy`, `boardZoomAtLeast`, `leaveBoard`, `readZoomLanding`,
+`landFromZoomOut`), `workspace-board.js` (`zoomOutTarget`, the view saved by `navigate`), `workspace-home.js`
+(`landFromZoomOut`), `reader-keys.js` (`expand`), `board.html` (`#reader-expand`), `reader.css`; tests
+`tests/zoom-out-browser.mjs`, `tests/board-zoom-out-browser.mjs`, `tests/canvas-zoom.test.mjs`.
 
 An opened item is that item on its board, seen close. The owner (2026-11-23): zooming out of an opened item should "zoom
 you out to the board that it exists on rather than zooming out into nothing"; the old free zoom below fit (down to the
 board's 2%, the window a speck on an empty stage) was "the in-between behavior … pretty disorienting".
 
-- **The floor.** The fitted view is the lowest zoom (`floorZoom()`, the fitted view's zoom; `zoomTo` never goes below
-  it). Free zoom below fit is gone. The % slider's `min` is the floor; a preset row below it (Zoom to 50% on an item that
-  fits at 90%) is unavailable: its toolbar part is disabled, so it says `aria-disabled` and stays reachable, and the
-  popover opens on the first row that can act.
+- **Two fits.** Fit width shows the window's width from its top; Fit page shows all of it. Documents, and pages at their
+  saved size, open at Fit width; images and other media open at the fit their shape calls for (`shapeFit`). Neither
+  passes 100% on opening, so a tall picture narrower than the stage opens at 100% from its top, which is neither fit.
+  Chosen, either fit may pass 100%. The Fit pill names the fit in use and is pressed while the view is at one
+  (`fitInUse`, the zoom within 0.001 of a fit's, however it was reached); it and F go to the other fit, or from any
+  other zoom back to the fit the item had. ⇧1 is Fit width, ⇧2 Fit page. − and + stop on each fit they would pass
+  (`stepTarget`).
+- **Fill** (an HTML page's opening view, in the % menu and the pill): the window is the whole stage and the page
+  scrolls itself. Zoom there lays the page out again at the stage's size divided by the zoom, as the browser's ⌘ + / ⌘ −
+  do, 25% to 500%; − and + stop at 100%. A fit leaves Fill for the page's saved size, and Back returns to Fill.
+- **The floor** (`floorRule`), where zooming out stops:
+
+  | Shown | Floor |
+  |---|---|
+  | A window of a fixed size (an image, a chosen Window size) | All of it in sight: Fit page's zoom, at most 100% |
+  | A document at the stage's size, which scrolls itself | Its opening fit |
+  | A filled page | 100% |
+  | Expanded | The expanded size, past 100% if need be (a filled page: 100%) |
+
+  An item at the floor is centred and stays there as the stage changes (`toFloor`). `lowest()` is the end of the %
+  slider and the limit of the preset rows: the floor, except that a filled page can be chosen smaller, down to 25%,
+  which only the % menu does. From there zooming out leaves for the board, as from the floor, and zooming in goes back
+  up. A preset row below `lowest()` (Zoom to 50% on an item whose floor is 90%) is unavailable: its toolbar part is
+  disabled, so it says `aria-disabled` and stays reachable, and the popover opens on the first row that can act.
 - **The threshold, shown as it builds** (§ The leave band, below). At the floor, a pinch or trackpad scroll fills the
   leave band and leaves when the item would be a third smaller (`LEAVE_FILL` = ln 1.5); a step (−, the pill's −, a
-  mouse-wheel notch) fills half, so the first step at fit shows the band and the second leaves. Every input runs
+  mouse-wheel notch) fills half, so the first step at the floor shows the band and the second leaves. Every input runs
   through `zoomBy(factor, x, y, {source, repeat})`; `source` is `step` (a key or button), `notch` (a mouse-wheel click,
   `wheelSource`) or `wheel` / `pinch` (a gesture: events with no gap of `GESTURE_GAP`, 300 ms).
-- **Resistance.** A gesture (or wheel spin) that reaches fit from above stops there and shows nothing; only a new
-  gesture started at the floor fills the band. A press of − that reaches fit stops there. A held − (key repeat) never
-  fills or leaves. Nothing moves while a gesture is held at the floor and nothing springs back after it: below the
-  threshold the view stays fitted (the owner's rule: nothing moves unless the user moved it).
+- **Resistance.** A gesture (or wheel spin) that reaches the floor from above stops there and shows nothing; only a new
+  gesture started at the floor fills the band. A press of − that reaches a fit or the floor stops there. A held − (key
+  repeat) never fills or leaves. Nothing moves while a gesture is held at the floor and nothing springs back after it:
+  below the threshold the view stays at the floor (the owner's rule: nothing moves unless the user moved it).
 - **The landing** (`landOnCard`). The reader closes onto the board view the user opened it from, its zoom and position, as
   Up and Escape do, with the item's card selected (`graph.selectOnly`) and focused (`focusBoardItem`), whatever
   opened the reader, so Enter opens it again (and Escape then returns to the same view); the announcement says so. If
@@ -772,11 +804,12 @@ board's 2%, the window a speck on an empty stage) was "the in-between behavior �
   is shown; § Top bars), icon and the label "Expand" (the label drops below 1100 px wide, as Find's does). Pressed state
   through `setPressed` / `onPress`. Key: Shift+F (`aria-keyshortcuts="Shift+F"`; F is Fit, and Shift+F is free on the
   board and in the reader). Expanded:
-  - The window fills the stage above the zoom pill (`fitMax()` lifts Fit's 100% cap; `insets()` reserves
-    `reserveBottom`, the pill and its gap, so the pill never covers a corner): contain, never crop, never reflow. An image or HTML
+  - The window fills the stage above the zoom pill (`floorRule` lifts the 100% cap; `insets()` reserves `reserveBottom`,
+    the pill and its gap, so the pill never covers a corner): contain, never crop, never reflow. An image or HTML
     resource at its authored viewport, and a Compact, Standard, Wide or custom window, magnify to the stage's width or
-    height; a document at Fit already fills the stage edge to edge and stays so; a resource larger than the stage fits
-    as before. Exact 100% (0, ⇧0, Zoom to 100%) is the floor when the floor is above it.
+    height; a filled page, or a document at the stage's size, already fills the stage edge to edge and stays so; a
+    resource larger than the stage shows whole. Exact 100% (0, ⇧0, Zoom to 100%) is the floor when the floor is above
+    it.
   - The floor is a wall: zooming out stops at the expanded size and never leaves. There − (the pill's, with its toolbar
     part disabled) is `aria-disabled` with the disabled look and the hint "Zoom out · turn off Expand first"; the −
     key, wheel and pinch do nothing (− announces "Expanded: zoom out is off"). Zooming in still works, and − comes back
@@ -959,7 +992,7 @@ Board (the Keyboard shortcuts sheet, `keyboardShortcuts()`; handlers in `workspa
 | ] / [ | Bring the selection (or focused item) to the front / send it to the back |
 | ⌘/Ctrl A, D, G | Select all; duplicate (nothing selected: the focused item); group / ungroup (only when there is something to group) |
 | ⌘/Ctrl I | Inspector for the selected item (nothing selected: the focused one) or the board (`canvas.js`) |
-| ⌘/Ctrl K or / | Navigator |
+| ⌘/Ctrl K or / | Navigator, focus in its field |
 | ⌘/Ctrl Z, Shift ⌘/Ctrl Z | Undo, Redo |
 | ⌘/Ctrl C, X, V; Shift ⌘/Ctrl C | Copy, Cut, Paste; copy the board's notes as Markdown |
 | Delete / Backspace | Remove the selection (only what is selected) |
@@ -967,7 +1000,7 @@ Board (the Keyboard shortcuts sheet, `keyboardShortcuts()`; handlers in `workspa
 | ⇧1, ⇧2, ⇧0 | Fit the canvas, fit the selection, 100% |
 | + / =, −, 0 | Zoom in, out, 100% (canvas or an item focused; `canvas.js`). Never below the board's floor (all of it in view, 100% at most); at the floor − shows the leave band and a second − goes up to the parent board, or Home; + empties the band |
 | ⌘/Ctrl-scroll, pinch | Zoom about the pointer, never below the floor; at the floor a new zoom-out gesture fills the leave band and, a third smaller, goes up to the parent board, or Home; a mouse-wheel notch is a step, like − |
-| M, A, V, H | Board map, edit tools, Pointer, Pan |
+| M, A, V, H | Board map; keep the canvas tools open, or tuck them behind their handle; Pointer; Pan |
 | T, S, D | Add Text, a Sticky note, a Markdown Document at the pointer |
 | E | Edit the selected (or focused) Markdown document |
 | C, ⇧C | Comment tool (Enter or Space on a focused item drops the pin), show or hide comments |
@@ -985,14 +1018,15 @@ Opened item (`reader-keys.js` `readerCommand`, `canvas.js`):
 | Keys | Action |
 |---|---|
 | ⌥ ← / → (Ctrl elsewhere), [ / ], K / J | Previous / next item |
-| Plain ← / → | Previous / next, while focus is on fribblr's own chrome or canvas (`readerTinkaFocus`; not in a toolbar, toggle group, segmented control, the Navigator, the Inspector or the notes) and all of the item is in view |
-| Plain arrows, Shift + arrows | Pan, while zoomed in past fit (part of the item out of view, `ReaderCanvas.overflows`): 80 px a press, a screenful (87.5% of the stage) with Shift; held, they keep panning. They never step while zoomed, not even at an edge |
+| Plain ← / → | Previous / next, while focus is on fribblr's own chrome or canvas (`readerTinkaFocus`; not in a toolbar, toggle group, segmented control, the Navigator, the Inspector or the notes) and the item is at Fit width, Fit page or the size it opened at (`ReaderCanvas.atFit`), or wholly in view |
+| Plain arrows, Shift + arrows | Pan, while part of the item is out of view (`ReaderCanvas.overflows`): 80 px a press, a screenful (87.5% of the stage) with Shift; held, they keep panning. At a fit plain ← / → step instead; at any other zoom they never do, not even at an edge |
 | ⌥ ↑ (Ctrl elsewhere), Escape | Up to the board (Escape after the ladder) |
 | ⌥ ↓ (Ctrl elsewhere) | Down into the item's own board |
-| F, ⇧1; 0, ⇧0; + / − | Fit; 100%; zoom (announced in `#reader-view-announce`). Never below fit; at fit − shows the leave band and a second − goes back to the board, landed on the card |
+| F; ⇧1, ⇧2 | The other fit, or back to the fit from any other zoom; Fit width, Fit page |
+| 0, ⇧0; + / − | 100%; zoom, stopping on each fit it would pass (announced in `#reader-view-announce`). Never below the floor (all of the item in view, 100% at most; a filled page: 100%); there − shows the leave band and a second − goes back to the board, landed on the card |
 | ⇧F | Expand: fill the stage; zoom out stops at that size and never leaves. Again (or Escape, or the path) turns it off |
 | ⌘/Ctrl I | Toggle the Inspector |
-| ⌘/Ctrl-scroll, pinch | Zoom about the pointer, never below fit; at fit a new zoom-out gesture fills the leave band and, a third smaller, goes back to the board |
+| ⌘/Ctrl-scroll, pinch | Zoom about the pointer, never below the floor; there a new zoom-out gesture fills the leave band and, a third smaller, goes back to the board |
 | Space-drag | Pan a magnified resource with the pointer |
 | ? | Shortcuts |
 
@@ -1000,10 +1034,10 @@ Same-origin content forwards the step, up and down chords. Text fields keep ever
 declare them per platform: Up `Escape Alt+ArrowUp`, Previous `Alt+ArrowLeft [ K`, Next `Alt+ArrowRight ] J` (Control
 in place of Alt off a Mac).
 
-Home, Navigator, popups and lists: § 4 entries (Home board grid, Navigator, Sticker picker, Comparison order). Every
-menu: typeahead, wrap, Home/End, Escape one layer, focus in on open and back on close, Tab closes it and moves on from
-the opener. Every popover: Tab walks its controls and out to the trigger's next control, arrows belong to the focused
-control.
+Home, Navigator, popups and lists: § 4 entries (Home board grid, Home canvas, Navigator, Sticker picker, Comparison
+order). Every menu: typeahead, wrap, Home/End, Escape one layer, focus in on open and back on close, Tab closes it and
+moves on from the opener. Every popover: Tab walks its controls and out to the trigger's next control, arrows belong to
+the focused control.
 
 ### Decisions that differ from upstream Tinka's keys
 
@@ -1052,59 +1086,108 @@ Each entry: files, SDK parts, and what is not obvious. Everything not said follo
   and Ctrl/⌘+Home/End go to the first/last board. Typing finds a board by title (the SDK's 500 ms runs). Space
   toggles, Shift+Space selects the range; Shift+arrows and Shift+Home/End extend from the anchor; plain moves carry the
   anchor along (core.md § Ranges and Select All). ⌘A selects all and again clears (also with focus outside the grid,
-  not in a field). Enter opens (native link). Escape clears (not in a field). `/` goes to find.
+  not in a field). Enter opens (native link). Escape clears (not in a field). `/` opens the Navigator. On the canvas
+  layout an arrow goes to the nearest board that way (`nearestInDirection`), as on a board (§ Home canvas).
 - Pointer: a click opens the board; ⌘/Ctrl-click (and macOS Ctrl-click's context menu) toggle one; Shift-click selects
   the range from the anchor in grid order (with no anchor it starts there); the circle toggles. A press moves focus to
   its board without scrolling.
+- A card says what its board holds by kind (`kindsLine`); the count of items is then for screen readers only (`sr-only`,
+  in the option's description), so the number never stands there twice.
 - Not `ui-listbox`: its arrows wrap and its plain click toggles in multiple mode. Escape clearing the selection is the
   app's (the SDK's selection helper maps no Escape).
 
-**Home toolbars.** `workspace-home.js`. The Favorites/Archive row (`.workspace-home-toolbar`) and the floating selection
-bar are `ui-toolbar`s of `ui-toolbar-button`s. The bar is built once on the first selection and updated in place
-(count, Archive/Restore label), so a focused action keeps focus; `followVisibility` keeps it out of the Tab order while
-hidden. Its Clear button has `data-tip` and `aria-keyshortcuts="Escape"`.
+**Home toolbar and selection bar.** `workspace-home.js`, `selection-actions.js`. The Favorites/Archive row
+(`.workspace-home-toolbar`) and the floating selection bar are `ui-toolbar`s of `ui-toolbar-button`s. The bar is a
+board's (§ Selection bar): the count, Arrange, Move…, More, and Clear (`data-tip`, `aria-keyshortcuts="Escape"`). More
+holds Add reference…, Archive everywhere… (in the Archive, Restore everywhere…) and Remove from home…. Arrange shows
+from two selected boards up, never in the Archive, and from the grid it changes Home to the canvas, where the
+arrangement is. The bar is built once on the first selection and updated in place, so a focused action keeps focus;
+`followVisibility` keeps what is hidden out of the arrow order.
 
-**Home Find.** `home.js`. `/` focuses it. Escape clears its text, and a second Escape leaves the field: focus goes back
-to where it was before Find (a click or Tab there), else to the boards' one Tab stop, never to `<body>`.
+**Home canvas.** `home-canvas.js`, `home-canvas.css`, `arrange.js`. The boards placed by hand instead of in the grid:
+the same `fr-board-list`, so one Tab stop, selection, typeahead and focus are Home's own in both layouts.
+- Layout: a segmented control, Grid or Canvas, before the toolbar in `.home-organize`, not in it (a segmented control's
+  arrows change the choice, a toolbar's move along it). The choice is remembered per workspace in this browser; the
+  positions are the workspace's (`homeLayout`). A board without a position takes the grid's, or, once some have one, a
+  place below them.
+- Undo and Redo show at the end of the toolbar on the canvas only, off through `setButtonOff` with nothing to undo.
+  ⌘Z and ⇧⌘Z (Ctrl off a Mac) do the same, and wait for a move still being saved. An arrangement changed elsewhere since
+  is not undone over: a toast says so.
+- Keys: plain arrows move focus; ⌥ + arrow moves the focused board, with the selection when it is part of it, 1 px, 10
+  with Shift; with no board focused, the selection. A run of presses shows at once and is one save and one undo step
+  (`nudge`, `settle`: when ⌥ comes up, or 400 ms after the last press); presses during a save go on from where it left
+  the board.
+- Pointer: a drag starts after 6 px and carries the selection when the board is in it; a click still opens the board.
+  Escape, a lost pointer or leaving the window puts the boards back.
+- Arrange is the shared menu (§ Arrange menu), opened above the bar. Tidy keeps the grid's own gaps, 24 px across and 46
+  down.
+- While a drag, a run of keys or an open Arrange menu holds the positions (`holding`), changes made elsewhere wait, and
+  land when it ends (`drainLive`).
+- The page scrolls down as it does for the grid; the viewport round the boards scrolls only sideways, when a board
+  stands past the right edge.
 
-**Home sort and Appearance.** `home.js`/`home.html` (Sort: segmented control), `appearance.js`. Appearance is a
-`ui-menu-trigger` menu of two radio groups, Mode and Background; radio items stay open; Background items are disabled
-(focusable, inert, with a hint) while the page is dark. An overview capture's forced appearance
-(`?overview&appearance=…`) is not saved, and the menu shows the stored choice.
+**Home Find, sort and Appearance.** `home.js`/`home.html`, `appearance.js`. Find a board or item is a button: it, `/`
+and ⌘K open the Navigator with focus in its field (`tinka:navigator-open`). Sort is a segmented control, Last changed,
+Newest created or Name, remembered per workspace. On the canvas it is off with the hint "Choose Grid to sort boards",
+and the line under the heading says "your arrangement" where it names the order. The project's location stands in the
+footer (`#project-location`). Appearance is a `ui-menu-trigger` menu of two radio groups, Mode and Background; radio
+items stay open; Background items are disabled (focusable, inert, with a hint) while the page is dark. An overview
+capture's forced appearance (`?overview&appearance=…`) is not saved, and the menu shows the stored choice.
 
 **Navigator** (⌘K, `/`, the header toggle, Find boards and items, the reader's toggle). `navigator.js`,
-`navigator.css`; openers in `canvas.js` (`#chrome-search`, `#reader-search`, `#reader-navigator` pass themselves as the
-opener; `tinka:navigator-open` takes `detail.opener`). Dialog, Command, Tree, Select.
+`navigator-rows.js` (the rows' markup), `navigator-pictures.js`, `navigator-graph.js`, `navigator.css`; openers
+`#project-navigator-toggle`, `#chrome-search`, `#reader-search` and `#reader-navigator` (`tinka:navigator-open` takes
+`detail.opener`). Dialog, Command, Segmented Control, Tree. Tests `tests/navigator-browser.mjs`.
 - Panel: `ui-dialog modal="false" close-on-outside-press`, content `#project-navigator` with `inline` (keeps its place,
-  z-index and float look). Opened from code; focus to the field (`initial-focus`, or `none` when the docked panel opens
-  on page load), back to the opener on close (`final-focus="#id"`, else the SDK's rule). Escape closes only while focus
-  is inside; Tab can leave and it stays open. Docked ("Keep open"): `dismissible="false"`, so Escape and click-away are
-  refused, and the `dismissattempt` for Escape moves focus to the toggle. A press on a toggle or Find button is not a
-  click-away (its `outside-press` is cancelled; its own click toggles or focuses the field). Close also un-docks. The
-  slide-in animation is finished on close.
+  z-index and float look), in one of four states (`data-state`):
+
+  | State | Opened by | Closed by |
+  |---|---|---|
+  | `closed` | | |
+  | `peek` | Resting the pointer on the toggle (160 ms) | The pointer leaving the panel and the way to it; Escape from anywhere |
+  | `held` | ⌘K, `/`, a click on the toggle, Find, typing, or a press in the field of a peek | Escape, a press outside, choosing a row, the toggle |
+  | docked | Keep open (the pin), remembered in this browser | Its toggle, which also lets go of the pin |
+
+- A peek never takes focus and never opens over a gesture, an open menu or a dialog (`blocked`); a press in it leaves
+  focus where it was. Typing over it with nothing else to type into goes to the field from the first letter (`typed`, a
+  `window` capture listener that runs before the board's shortcuts), and no plain key reaches the board underneath. A
+  click on the toggle holds it.
+- Docked, the board makes room (400 px; not under 720 px wide, nor inside an opened item). `dismissible="false"`, so
+  Escape and click-away are refused, and the `dismissattempt` for Escape moves focus to the toggle. Letting go of the
+  pin with the pointer leaves a peek, with the keyboard or with words in the field a held panel. From page to page a
+  docked panel keeps its view, words and scroll.
+- Focus goes to the field on open (`initial-focus`; `none` for a peek and for a docked panel as the page loads), and
+  back to the opener on close (`final-focus="#id"`, else the SDK's rule). Tab can leave, and it stays open. A press on a
+  toggle or Find button is not a click-away (its `outside-press` is cancelled; its own click acts). The slide-in
+  animation is finished on close.
+- Inside an opened item the panel moves into the reader's dialog (`host()`), with the reader's own toggle, and floats
+  there; the board's docked panel comes back as the item closes.
 - The field's keycap prints Find's shortcut as the header's keycaps do (`capLabel` with `isMacPlatform`): ⌘K on Apple
   platforms, Ctrl+K elsewhere.
-- Field and results: `ui-command filter="false"`. The server filters: the query goes to `/api/search` after 150 ms,
-  stale requests aborted, previous results kept until the next arrive (status line and `status="loading"` say
-  "Searching…"). The caret never leaves the field: arrows move the highlight (`aria-activedescendant`), Home/End move
-  the caret, Enter runs the highlighted result (or, typed before results arrive, the first fresh one), Escape empties
-  the field and then closes. Each result is a `ui-command-group` (title, kind, description as its label) holding one
-  `ui-command-item as-child` link per place it can open. Links navigate through the panel's click handler (`follow()`,
-  which saves feedback first); the SDK's Enter clicks the link, so both paths meet there. `command.announcement`
-  returns null (our status line announces counts). Marks ignore case and accents (`fold()`); the server's matching
-  (`lib/discovery.mjs`) ignores case only.
-- Recent boards are command items while the field is empty: ↓ and Enter reach them from the field; the highlight shows
-  only while the field has focus. Recent and result links carry `tabindex=-1`: the field is the list's one stop
-  (command.md). Tab goes field → scope → trees.
-- Boards and On this board: two `ui-tree`s, one Tab stop each; the section band is the root item, so → / ← open and
-  close a section (its open state is saved). Boards is `mode="none"` with `current` (`aria-current="page"`); rows are
-  links (`ui-tree-item-label as-child`). On this board is `mode="multiple"` and mirrors the board's selection
-  (`tree.value` from `tinka:selection`); every `valuechange` is cancelled, and choosing a row (`action`) selects it on
-  the board through `reveal`. Regions are branches. Both use `expand-on-press="false"` and toggle in `action`. The SDK
-  manages a tree item's `style` (`--tree-level`): set nothing else inline on `ui-tree-item`. The browse container stops
-  keydown from reaching the Command root around it.
-- Scope: `ui-select` with a `tk-menu` list (press, drag to a choice, release; typing on the closed trigger changes the
-  value). Hidden on Home.
+- Views: one segmented control under the field, Recent, This board (not on Home) and All boards. While there are words
+  in the field it says what to show of the matches instead, All, Boards, Items or This board, each with its count, those
+  with none disabled. Its arrows are its own: the Command round it does not hear them.
+- Field and lists: `ui-command filter="false"`. The server searches: the query goes to `/api/search` after 140 ms, a
+  slower answer to an older question is dropped, and the rows on screen stay until the next arrive (`status="loading"`).
+  The caret never leaves the field: ↑ and ↓ move the highlight (`aria-activedescendant`), which starts on the first row;
+  Home and End move the caret; Enter opens the highlighted row, or, before the matches have come, the first of them when
+  they do; Escape empties the field and then closes. Only the list that shows is in the Command (`place`).
+  `command.announcement` returns null (our status line announces counts). Marks ignore case and accents.
+- Rows: a `ui-command-item as-child` link for whatever opens a board or an item, `tabindex=-1` because the field is the
+  list's one stop (command.md). Links go through the panel's click handler (`follow()`, which saves feedback first); the
+  SDK's Enter clicks the link, so both paths meet there, and ⌘-click opens a tab. The other rows are commands: a
+  folded month, more matches, Try again, and in Recent the control that opens a board's list of changes. With the field
+  empty, → and ← open and close that list for the highlighted board.
+- This board: pointing at a row, or moving the highlight to it, outlines its card on the board (`.is-pointed`), and
+  searching it dims the cards that don't match. The board's selection lights its rows (`tinka:selection`). A row chosen
+  is revealed on the board.
+- All boards: a `ui-tree mode="none"` with `current` (`aria-current="page"`), every board by name, its rows links
+  (`ui-tree-item-label as-child`), `expand-on-press="false"`. ↓ in the field goes into it and ↑ on its first row comes
+  back. It is built again only when the boards themselves change, so it keeps its own open branches. The SDK manages a
+  tree item's `style` (`--tree-level`): set nothing else inline on `ui-tree-item`.
+- Pictures: images and text are drawn directly; a page's picture is its sandboxed cover frame, loaded once its row is
+  in view and the panel has finished opening, two at a time, twelve alive at most.
+- Changes elsewhere wait while the pointer or focus is on the rows, so no row moves under either.
 
 **Top bars.** `header-toolbar.js`, `board.html` (`#chrome-actions` and the reader's `.chrome-actions` are
 `ui-toolbar`), `canvas.js` (one `headerToolbar` call per bar), `workspace-board.js` (Undo/Redo through
@@ -1117,31 +1200,54 @@ one toolbar, ↓ opens Add's menu. Undo/Redo with nothing to undo and the reader
 `aria-disabled` and stay reachable. The board title is a heading, not a field. In the reader, `[` / `]` and ⌥ ← / →
 still step from the toolbar; plain ←/→ step from the stepper and the canvas.
 
-**Board selection bar.** `workspace-board.js` `selectionMenu`: `ui-toolbar#workspace-selection`, built once and updated
-in place (count, the Group/Ungroup label, Archive/Restore, which of Arrange, Edit document, Details… and the actions a
-drawn group excludes show), so a focused action keeps focus. `followVisibility`. Arrange is a menu button (↓ opens it).
-Escape inside it clears the selection (§ Board canvas).
+**Selection bar.** `workspace-board.js` `selectionMenu`, `moreSelectionActions`; `selection-actions.js`
+(`SelectionActionsMenu`, shared with Home); `placeSelectionBar` in `canvas.js`. `ui-toolbar#workspace-selection`: the
+count, Arrange, Move…, More and Clear, nothing else, so it stays one short row over the board. Built once and updated in
+place (the count, whether Arrange and Move… show), so a focused action keeps focus. `followVisibility`. Escape inside it
+clears the selection (§ Board canvas).
+- Arrange and More are menu buttons (↓ opens them, `openOnArrowDown`). Arrange shows on Canvas with two or more things
+  to arrange; Move… steps aside for a group that holds drawn elements, which stays whole.
+- More is `#selection-actions-menu`, one `sharedMenu` filled as it opens: with one card selected Edit document (E, a
+  Markdown document) and Details… (⌘I); Group or Ungroup (⌘G); Show on parent…, Add reference…, New board around
+  selection…; then Archive here (Restore here in the Archive) and Remove from board…. Rows that would take only some of
+  a drawn group are left out, and with drawn elements selected too, Move… and the rows that take only the cards say how
+  many ("Move 2 cards…", "Add reference to 2 cards…"). `returnTo` finds the button again if the bar re-renders while the
+  menu is open.
+- Tests reach a row through `tests/tile-test-helpers.mjs`, which opens More first.
 
-**Canvas tools rail.** `workspace-board.js` `installEditTools`: `ui-toolbar#edit-tools` ("Canvas tools", a horizontal bar at the bottom of the board).
-Navigation (Pointer, Pan) and Feedback (Comment) are `ui-toggle-group`s (`data-edit-choice`, `onChoose`/`setChoice`);
-Draw is a `ui-toolbar-group` of buttons. The rail and map toggles are `ui-toggle` items of the view pill.
+**Canvas tools rail.** `workspace-board.js` `installEditTools`, `expandEditTools`, `tuckEditTools`, `positionEditTools`:
+`ui-toolbar#edit-tools` ("Canvas tools"), a horizontal bar at the bottom of the board, tucked behind a small handle
+until it is wanted.
+- The rail: Navigation (Pointer, Pan) and Feedback (Comment) are `ui-toggle-group`s (`data-edit-choice`,
+  `onChoose`/`setChoice`); Draw is a `ui-toolbar-group` of buttons.
+- The handle (`#edit-tools-handle`, "Tools", `aria-expanded`) stands in the footer's row, between the legend and the
+  view pill, where it covers nothing the footer does not; without room there, above the row, where the rail opens. The
+  pointer on it, or a press, opens the rail in its place. From the keyboard, focus goes on into the rail, onto its Tab
+  stop.
+- The rail tucks away once a drawing tool or Comment has been used, on a press elsewhere, and 1.2 s after the pointer
+  has left (2.5 s after a press on the handle that the pointer never followed). Never while the pointer or keyboard
+  focus is in it, or its sticker picker is open. Escape in it tucks it, and focus goes to the handle. A handle that
+  comes back under a resting pointer waits for the pointer to leave it first.
+- A, or Keep canvas tools open in the view pill (`#edit-tools-toggle`, a `ui-toggle`), keeps the rail open; the choice
+  is remembered per workspace in this browser. Pinned, there is no handle and nothing tucks it.
+- Canvas only, and not view-only. It stands above the selection bar and, on phones, above an open map.
 
 **Zoom pills and popovers.** `board.html` (`#zoom-popover`, `#reader-zoom-popover`), `canvas.js` (`setZoomMenuOpen`,
 `setReaderMenuOpen`), `comment-pins.js` (the comment bar in the pill). The pills are `ui-toolbar`s; % is a
-`ui-popover-trigger for=`. The popovers (sliders, the Pattern / Window / Light segmented controls, the version list)
-sit outside their pills; the reader's inside the reader dialog. ↓ on % opens them (`openOnArrowDown`). The preset rows
-(Zoom to 50 / 100 / 125 % or 200 %, Fit board and Fit selection, or Fit this item) look like menu rows, so they are one
-vertical `ui-toolbar.zoom-presets` ("Zoom presets"), as the item Inspector's actions are: one Tab stop, ↑/↓ with wrap,
-Home/End, Enter or a click chooses. The slider follows the rows as its own Tab stop (on the board after Fit board, in
-the reader after Fit this item), so ↓ never walks onto it; its arrows change the zoom. Fit selection is hidden and out
-of the toolbar's order with nothing selected (`disabled` + `focusable-when-disabled="false"` on its part, written as the
-popover opens: `followVisibility` can't serve a toolbar inside a closed popover, whose items aren't rendered when the SDK
-picks the first focus). Focus opens on the rows' stop; the other controls keep their own arrows, Tab walks through and
-out to the next pill control; Escape and a choice return to %; an outside press closes them and reaches its target. A click
-into the experiment frame closes the reader's; switching windows leaves it open. The pill's 44 px rows and slider theme
-reach them by naming `.board-zoom-popover` / `.reader-zoom-popover` / `.zoom-menu` in the theme's own selectors
-(`calm.css`, `canvas.css`, `ui-sdk.css`) at the same specificity. Placement matches the old `right: -40px` (`align="end"
-align-offset="-40"`).
+`ui-popover-trigger for=`. The popovers (sliders, the Pattern / Window / Light segmented controls, the version list) sit
+outside their pills; the reader's inside the reader dialog. ↓ on % opens them (`openOnArrowDown`). The preset rows (Zoom
+to 50 / 100 / 125 % or 200 %; Fit board and Fit selection, or Fit width and Fit page, each with its zoom, and for a page
+Fill the window) look like menu rows, so they are one vertical `ui-toolbar.zoom-presets` ("Zoom presets"), as the item
+Inspector's actions are: one Tab stop, ↑/↓ with wrap, Home/End, Enter or a click chooses. The slider follows the rows as
+its own Tab stop (on the board after Fit board, in the reader after the last fit), so ↓ never walks onto it; its arrows
+change the zoom. Fit selection is hidden and out of the toolbar's order with nothing selected (`disabled` +
+`focusable-when-disabled="false"` on its part, written as the popover opens: `followVisibility` can't serve a toolbar
+inside a closed popover, whose items aren't rendered when the SDK picks the first focus). Focus opens on the rows' stop;
+the other controls keep their own arrows, Tab walks through and out to the next pill control; Escape and a choice return
+to %; an outside press closes them and reaches its target. A click into the experiment frame closes the reader's;
+switching windows leaves it open. The pill's 44 px rows and slider theme reach them by naming `.board-zoom-popover` /
+`.reader-zoom-popover` / `.zoom-menu` in the theme's own selectors (`calm.css`, `canvas.css`, `ui-sdk.css`) at the same
+specificity. Placement matches the old `right: -40px` (`align="end" align-offset="-40"`).
 
 **Card menu (⋯ and right-click).** `workspace-board.js` `tileMenuElement`, `tileMenu`, `runTileMenu`, `menuKey`:
 one `ui-menu#workspace-tile-menu`. ⋯ opens it under the button (right edges aligned), right-click at the pointer
@@ -1162,11 +1268,17 @@ elements, so a right-click never marks Add expanded. T, S and D print as keycaps
 them as `#workspace-add-menu [data-add=…]`. `whiteboard.css` hides the drawn-object bar while an Add menu is open
 (`.workspace-add-menu[data-open]`).
 
-**Arrange.** `workspace-board.js` `arrangeMenuElement`, `arrangeMenu`, `positionArrangeMenu`: `#arrange-menu`, opened
-from the selection bar's Arrange or the drawn-object bar's. A vertical menu with Align and Distribute groups whose items
-carry their names (typeahead: "d" finds Distribute); Distribute is disabled (still focusable) below three objects. It
-opens on the side of its bar away from the selection, and `positionArrangeMenu` re-reads that side when the view moves.
-`arrangeMenu` writes the trigger's `aria-haspopup="menu"` and `aria-expanded`, whoever builds the button.
+**Arrange menu.** `arrange.js` (`ArrangeMenu`, `arrangeMenuMarkup`, `arrangePositions`), shared by a board
+(`workspace-board.js` `arrangeMenu`, `arrange`, `positionArrangeMenu`) and Home's canvas (§ Home canvas):
+`#arrange-menu`, one menu opened from code against the pressed button, the selection bar's Arrange or the drawn-object
+bar's. A vertical menu with Align and Distribute groups and Tidy into grid, whose items carry their names beside their
+icons (typeahead: "d" finds Distribute); Distribute is disabled (still focusable) below three objects.
+- The host names the side and does the arranging (`run(kind)`). On a board it opens on the side of its bar away from the
+  selection, so the objects stay in view while they move, and `positionArrangeMenu` re-reads that side when the view
+  moves. On Home it opens above the bar.
+- `open` writes the trigger's `aria-haspopup="menu"` and `aria-expanded`, whoever builds the button; `returnTo` finds
+  the button again if its bar re-renders while the menu is open.
+- `arrangePositions` is pure (boxes in, top-left points out). An arrangement is one write and one undo step.
 
 **Version stacks.** `workspace-board.js` `versionMenuElement`, `versionMenu`; `canvas.js` `#reader-version-menu` (with
 `guardMenu`). The version name on a stack's card and in the reader's strip is a menu button listing every version as
@@ -1276,19 +1388,29 @@ the item. While armed, the focused item is marked as the target ("On Card B"). E
   `api.open({anchor})`. The anchor's `getBoundingClientRect()` follows the pin while the board pans to it, then
   freezes. `side=right align=start side-offset=12 align-offset=-40 collision-padding=8`, flipping left, below, above;
   it never covers the pin. At ≤ 760 px, `presentation="sheet"` (the SDK's bottom sheet; it dims the page) styled
-  `.ct-sheet`. `.ct-card` resets the global popover padding and overflow. Tab out closes it; the draft is kept.
+  `.ct-sheet`: the SDK places it, so its CSS sets no insets. `.ct-card` resets the global popover padding and overflow.
+  Tab out closes it; the draft is kept.
+- An open card stays live: a status, a reply or a re-pinned target that changes elsewhere is put into it in place,
+  around whatever is being typed. The composer and an open edit are never rebuilt under the caret.
+- A message is posted once. It gets its ID before it is sent and the draft carries it (`sending`), so a post whose
+  answer never came is looked for on the server under that ID before anything is sent again, also by a card opened
+  later. Words typed while it was on its way stay as the next draft. Drafts are kept for the session per thread, and per
+  place for a new comment, and come back as the card opens.
 - Escape peels one layer: `openchange` with `escape-key` is cancelled while the @ list is open (the card compares
-  `detail.event` with the keydown it saw), then while editing or confirming a delete.
+  `detail.event` with the keydown it saw), then while editing (focus goes back to that message's Edit) or confirming a
+  delete (back to Delete).
 - Focus goes into the composer on open (retried each frame until shown). On close it returns to the element focused
   before, else the thread's pin, only when focus was lost and no other card opened meanwhile. Done in code
   (`final-focus="none"`): the pin is not a trigger. `content.tabTrigger` names the pin for Tab out.
-- @ picker: a `ui-trigger-menu` around each composer (and the edit box), bound through an editor adapter
-  (`menu.editor`) for the contenteditable: the text is the composer's with each chip as U+FFFC; `textBefore`,
-  `selection`, `rectAt`, `replace`, `subscribe` are implemented there. The menu's content is created before the menu is
-  connected (otherwise it makes its own). Items are `ui-trigger-menu-item`s in groups Items / Drawn / Boards, filtered
-  by the SDK; empty groups are hidden in CSS. `itemselect` is cancelled and the existing chip insertion runs. Focus
-  stays in the composer, which carries `aria-controls` and `aria-activedescendant`. The menu is nested in the card's
-  popover, so a press in the list is not an outside press.
+- @ picker, `attachPicker(el, board, {onChange, first, host})`: a `ui-trigger-menu` around each composer (and the edit
+  box), or in `host` when the field must stay where it is (pointing's bar); `first()` puts a group of its own at the
+  head of the list. It is bound through an editor adapter (`menu.editor`) for the contenteditable: the text is the
+  composer's with each chip as U+FFFC; `textBefore`, `selection`, `rectAt`, `replace`, `subscribe` are implemented
+  there. The menu's content is created before the menu is connected (otherwise it makes its own). Items are
+  `ui-trigger-menu-item`s in groups Items / Drawn / Boards, filtered by the SDK; empty groups are hidden in CSS.
+  `itemselect` is cancelled and the existing chip insertion runs. Focus stays in the composer, which carries
+  `aria-controls` and `aria-activedescendant`. The menu is nested in the card's popover, so a press in the list is not
+  an outside press.
 - The card stops keydown (except Escape) from reaching the board; ⌘↩ posts or saves.
 
 **Comments panel.** `feedback.js`, `feedback.css`. ⋯ Conversation options is a shared Menu (`#feedback-options-menu`,
@@ -1363,23 +1485,39 @@ focus returns to Notes, Tab moves on and it stays open, × closes it (§ 5).
 **Resource surface.** `reader-resource-surface.js`, `reader-canvas.js`. No new controls; Window and zoom are the % popover
 and pill. Keys follow the viewport norms (`+` / `−` / `0` / F, announced in `#reader-view-announce`).
 
-**Keyboard pan of a zoomed item** (the rule, `canvas.js` `READER_PAN`, `ReaderCanvas.overflows`). Plain ← / → step to the
-previous / next item (approved), so the arrows have two jobs, and the view decides which, as in macOS Preview and Photos
-and Windows Photos: while all of the item is in view (at fit, or zoomed out, or zoomed in on something small that still
-fits), ← / → step; once part of it is out of view, every arrow pans towards the part it points at, 80 px a press (the
-board's arrow pan) and a screenful with Shift, and a held arrow keeps panning. While zoomed they never step, not even
-at an edge: a pan run to the edge that then jumped to another item would move something the user didn't ask to move, and
-a held arrow would race past it. Stepping stays at any zoom on [ ] / J K / ⌥ ← →, and F (or zooming out until it fits)
-gives ← / → their step back. Keys only on fribblr's own canvas and chrome (`readerTinkaFocus`); content, fields and
-toolbars keep their arrows. The canvas's `aria-label` and the Keyboard shortcuts sheet say so. Fit's window has no
-hint; a chosen Window size keeps its resize hint.
+**Keyboard pan of a zoomed item** (the rule, `canvas.js` `READER_PAN`; `ReaderCanvas.overflows`, `atFit`). Plain ← /
+→ step to the previous / next item (approved), so the arrows have two jobs, and the view decides which:
 
-**Board map.** `board-map.js` (`mapHeadToolbar`, Escape and `0`), `canvas.js` (`actualSize`, announced zoom),
-`calm.css` (`.board-map-head .board-map-tools { display: contents }`). The head ("Map": Fit selected, Fit board, Close)
-is a `headerToolbar`, gathered as the module loads, before tooltips wrap the buttons; no keycaps in the head. The stage
-stays `role="application"` (§ 5); its keys are the SDK viewport's: arrows pan, + / − zoom, 0 shows 100%, each zoom
-announced ("Zoom 100%"). Escape anywhere in the map closes it and focus goes to its toggle; a tooltip showing takes the
-first Escape. The board's key handler steps aside for the whole map.
+| The view | ← / → | ↑ / ↓, and Shift + any arrow |
+|---|---|---|
+| All of the item in view | Step | Nothing to pan to |
+| At Fit width, Fit page or the size it opened at, part of it out of view | Step | Pan |
+| At any other zoom, part of it out of view on any side | Pan where there is something to pan to; never step | Pan |
+
+A pan goes towards the part the arrow points at, 80 px a press (the board's arrow pan) and a screenful with Shift, and a
+held arrow keeps panning. Between the fits ← / → never step, not even at an edge, nor when nothing is out of view to the
+sides: a pan run to the edge that then jumped to another item would move something the user didn't ask to move, and a
+held arrow would race past it. The fit is read from the zoom (`atFit`), not kept as a state, so a fit reached with −
+or the slider counts. Stepping stays at any zoom on [ ] / J K / ⌥ ← →, and F gives ← / → their step back. A filled page,
+or a document at the stage's size, scrolls itself, so ← / → step at its opening view. Keys only on fribblr's own canvas
+and chrome (`readerTinkaFocus`); content, fields and toolbars keep their arrows. The canvas's `aria-label` and the
+Keyboard shortcuts sheet say so. Fit's window has no hint; a chosen Window size keeps its resize hint.
+
+**Board map.** `board-map.js` (`mapHeadToolbar`, Escape and `0`), `canvas.js` (`actualSize`, announced zoom), `calm.css`
+(`.board-map-head .board-map-tools { display: contents }`). The head ("Map": Fit selected, Fit board, Keep the map
+solid, Close) is a `headerToolbar`, gathered as the module loads, before tooltips wrap the buttons; no keycaps in the
+head. The stage stays `role="application"` (§ 5); its keys are the SDK viewport's: arrows pan, + / − zoom, 0 shows 100%,
+each zoom announced ("Zoom 100%"). Escape anywhere in the map closes it and focus goes to its toggle; a tooltip showing
+takes the first Escape. The board's key handler steps aside for the whole map.
+- At rest an open map is faint (`data-state="rest"`, 22%) and takes no pointer: presses go through it to the board, and
+  only its marks and the window frame lie over the work. It turns solid (`open`) when the pointer comes within 16 px of
+  it with no button held, while it has keyboard focus and while it is dragged, and fades half a second after the pointer
+  has left. While the view moves it shows at 70% (`moving`). The states are `mapStateFor`'s.
+- Keep the map solid (`[data-map-pin]`, `aria-pressed`; pressed, its hint is "Let the map fade when you are away from
+  it") holds it solid, remembered per workspace in this browser. On touch screens and phone widths, where nothing can
+  approach it, the map is always solid and the button is hidden.
+- It opens by itself on a board of two or more things that would need less than 75% to fit, until it has been opened or
+  closed by hand there; that choice is remembered per board, at desktop widths.
 
 **Kind legend.** `kind-legend.js`: a `ui-toggle-group` (not `multiple`: one family lit at a time) of `ui-toggle` around
 the entry buttons. Space or Enter presses, arrows move focus, Escape lets go (unless a tooltip is open).
@@ -1664,7 +1802,10 @@ state (compatible, review, failed). The SDK supplies Escape, outside press, focu
 flipping above; width capped to the window). The chip is focused as it opens; `openchangecomplete` focuses
 `.update-chip` again after Escape or a code close (not after a press elsewhere), since it may be a new element.
 `content.tabTrigger` names the chip. The content keeps `workspace-popover` so the board Inspector stays open while it is
-used. The major-update consent is a hand-built `ui-dialog` starting on Later; the policy control is segmented.
+used. The major-update consent is a hand-built `ui-dialog` starting on Later; the policy control is segmented. While an
+update is installed, writes from the page and the frames in it wait on one gate (`update-hold.js`) and go on when the
+new server answers. A copy installed from a checkout never checks for updates and shows no chip or policy: the board
+Inspector says "installed from a checkout" with its commit, and where that checkout is.
 
 **Other dialogs.** `agent-prompt.js` (hand-built `ui-dialog.agent-dialog`, focus in its text), `home.html`/`home.js`
 (the legacy `#new-dialog`; the organized Home's New board is `newBoardDialog`, compact, keeping its draft),
@@ -1882,6 +2023,7 @@ When `vendor/ui-sdk/` changes version:
     without a primitive) may retire a deliberate exception.
 11. Run `npm test` and every browser test headless, including `tests/toolbars-browser.mjs`,
     `tests/tooltips-browser.mjs`, `tests/board-fixes-browser.mjs`, `tests/sticker-picker-browser.mjs`,
-    `tests/navigator-browser.mjs`, `tests/feedback-browser.mjs`, `tests/document-browser.mjs`,
+    `tests/navigator-browser.mjs`, `tests/home-layout-browser.mjs`, `tests/home-selection-browser.mjs`,
+    `tests/reader-wheel-browser.mjs`, `tests/feedback-browser.mjs`, `tests/document-browser.mjs`,
     `tests/inspector-commands-browser.mjs`, `tests/version-sheets-browser.mjs`.
 12. Re-run the performance probes on `showcase-dense` (render, wheel pan, Ctrl-wheel zoom, drag) and compare with § 6.

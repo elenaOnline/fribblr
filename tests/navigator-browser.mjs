@@ -37,14 +37,14 @@ try{
  const icon=async(target=toggle)=>{const b=await target.boundingBox();return [b.x+b.width/2,b.y+b.height/2];};
  const peek=async()=>{await page.mouse.move(...await icon());await page.waitForFunction(()=>document.getElementById('project-navigator').dataset.state==='peek');await page.locator('.navigator-row:visible').first().waitFor();};
  const closed=()=>page.waitForFunction(()=>document.getElementById('project-navigator').hidden,null,{timeout:2000});
- const find=async text=>{await query.fill(text);await page.waitForFunction(()=>!document.getElementById('project-navigator').hasAttribute('aria-busy'));await page.waitForTimeout(220);await page.waitForFunction(()=>!document.getElementById('project-navigator').hasAttribute('aria-busy'));};
+ const find=async text=>{await query.fill(text);await page.waitForTimeout(260);await page.waitForFunction(()=>document.querySelector('.navigator-command').getAttribute('status')!=='loading');await page.waitForTimeout(60);};
  const titles=()=>page.locator('.navigator-go:visible').evaluateAll(list=>list.map(el=>el.firstChild.nodeType===3&&!el.querySelector('mark')?el.firstChild.nodeValue:[...el.childNodes].filter(n=>!n.classList?.contains('sr-only')).map(n=>n.textContent).join('')));
 
  // Hover opens after the delay, never sooner, and never takes the typing focus.
  await go('slides');await page.locator('#viewport').focus();
  await page.mouse.move(...await icon());await page.waitForTimeout(60);assert.equal(await panel.isVisible(),false,'not at once');await page.mouse.move(300,26);await page.waitForTimeout(260);assert.equal(await panel.isVisible(),false,'sweeping past does not open it');
- await peek();assert.equal(await focused(),'viewport','focus stays where it was');assert.equal(await toggle.getAttribute('aria-expanded'),'true');assert.equal(await toggle.getAttribute('aria-label'),'Recent and find');assert.equal(await panel.getAttribute('aria-modal'),'false');
- assert.deepEqual(await page.locator('.navigator-views button').allTextContents(),['Recent','This board','All boards']);assert.equal(await view('recent').getAttribute('aria-pressed'),'true');
+ await peek();assert.equal(await focused(),'viewport','focus stays where it was');assert.equal(await toggle.getAttribute('aria-expanded'),'true');assert.equal(await toggle.getAttribute('aria-label'),'Recent and find');assert.notEqual(await panel.getAttribute('aria-modal'),'true');
+ assert.deepEqual(await page.locator('.navigator-views [role=radio]').allTextContents(),['Recent','This board','All boards']);assert.equal(await view('recent').getAttribute('aria-checked'),'true');
  // Leaving closes it; the diagonal from the icon to the panel, and the strip by the window's edge, do not.
  await page.mouse.move(900,600,{steps:3});await closed();
  await peek();const [ix,iy]=await icon();const box=await panel.boundingBox();
@@ -54,10 +54,10 @@ try{
  await page.mouse.move(200,300);const run=page.locator('[data-nav-open=slides]');const runBox=await run.boundingBox();assert.ok(runBox.height>=32,`the run control is ${runBox.height}px tall`);
  // A run opened at the bottom edge scrolls just enough to be seen, and its own row stays in view.
  await page.setViewportSize({width:1440,height:420});await page.waitForTimeout(100);await page.locator('.navigator-content').evaluate(el=>{const row=el.querySelector('[data-nav-key=recent-slides]').getBoundingClientRect(),box=el.getBoundingClientRect();el.scrollTop=0;el.style.paddingTop=`${Math.max(0,box.bottom-row.bottom)}px`;el.scrollTop+=el.querySelector('[data-nav-key=recent-slides]').getBoundingClientRect().bottom-box.bottom;});
- const low=await run.boundingBox();await page.mouse.click(low.x+8,low.y+low.height/2);await page.locator('#navigator-run-slides a').first().waitFor();await page.waitForTimeout(100);
- const runView=await page.locator('.navigator-content').evaluate(el=>{const b=el.getBoundingClientRect(),r=el.querySelector('#navigator-run-slides').getBoundingClientRect(),t=el.querySelector('[data-nav-open=slides]').getBoundingClientRect();return {gap:r.bottom-b.bottom,top:t.top-b.top,height:b.height};});assert.ok(runView.gap<=1,`the opened run is in view: ${JSON.stringify(runView)}`);assert.ok(runView.top>=0,'the control stays in view');
+ const low=await run.boundingBox();await page.mouse.click(low.x+8,low.y+low.height/2);await page.locator('[data-nav-key=recent-slides] .navigator-run-row').first().waitFor();await page.waitForTimeout(100);
+ const runView=await page.locator('.navigator-content').evaluate(el=>{const b=el.getBoundingClientRect(),r=el.querySelector('[data-nav-key=recent-slides] .navigator-run').getBoundingClientRect(),t=el.querySelector('[data-nav-open=slides]').getBoundingClientRect();return {gap:r.bottom-b.bottom,top:t.top-b.top,height:b.height};});assert.ok(runView.gap<=1,`the opened run is in view: ${JSON.stringify(runView)}`);assert.ok(runView.top>=0,'the control stays in view');
  await run.click();await page.locator('.navigator-content').evaluate(el=>{el.style.paddingTop='';});await page.setViewportSize({width:1440,height:960});await page.mouse.move(200,300);
- await run.click();await page.locator('#navigator-run-slides a').first().waitFor();assert.equal(await page.locator('#navigator-run-slides li').count(),3);assert.equal(page.url(),base+'/boards/slides/');
+ await run.click();await page.locator('[data-nav-key=recent-slides] .navigator-run-row').first().waitFor();assert.equal(await page.locator('[data-nav-key=recent-slides] .navigator-run-row').count(),3);assert.equal(page.url(),base+'/boards/slides/');
  await view('here').click();await page.locator('[data-nav-list=here] .navigator-row').first().waitFor();assert.equal(await state(),'peek');assert.equal(await focused(),'viewport');
  await page.mouse.move(1000,600,{steps:3});await closed();
  // Never with a button held, and a button pressed while waiting cancels it.
@@ -96,11 +96,11 @@ try{
  await page.mouse.move(900,600);await peek();await page.mouse.move(900,600);await closed();
  // Keyboard: Control/Command-K and / open it in search, arrows walk the rows, Escape clears and then closes and gives focus back.
  await page.locator('#viewport').focus();await page.keyboard.press('/');await page.locator('.navigator-row').first().waitFor();assert.equal(await focused(),'navigator-query');
- await page.keyboard.press('ArrowDown');assert.equal(await page.evaluate(()=>document.activeElement.hasAttribute('data-nav-row')),true);await page.keyboard.press('ArrowUp');assert.equal(await focused(),'navigator-query');
+ const lit=()=>page.locator('.navigator-list [data-highlighted]').textContent();await page.locator('.navigator-list [data-highlighted]').waitFor();const firstRow=await lit();await page.keyboard.press('ArrowDown');assert.notEqual(await lit(),firstRow,'the next row is highlighted');assert.equal(await focused(),'navigator-query','the caret stays in the field');await page.keyboard.press('ArrowUp');assert.equal(await lit(),firstRow);
  await page.keyboard.type('zz-no-such-thing');await page.locator('.navigator-none').waitFor();await page.keyboard.press('Escape');assert.equal(await query.inputValue(),'');assert.equal(await panel.isVisible(),true);
  await page.keyboard.press('Escape');await closed();assert.equal(await focused(),'viewport');
  await toggle.focus();await page.waitForTimeout(300);assert.equal(await panel.isVisible(),false,'tabbing to the icon does not open it');await page.keyboard.press('Enter');await page.locator('#project-navigator').waitFor();assert.equal(await focused(),'navigator-query');
- await page.locator('#viewport').dispatchEvent('pointerdown');await closed();
+ await page.mouse.click(1250,880);await closed();
  await page.keyboard.press('Control+k');await page.locator('#project-navigator').waitFor();assert.equal(await focused(),'navigator-query');await page.keyboard.press('Escape');await closed();
 
  // This board: newest first, a row outlines its card, and the board's selection lights its row.
@@ -109,16 +109,16 @@ try{
  await page.evaluate(id=>document.dispatchEvent(new CustomEvent('tinka:selection',{detail:{boardId:'slides',placementIds:[id]}})),(await getBoardSnapshot(config,'slides')).placements[1].id);assert.equal(await page.locator('.navigator-row.is-selected').count(),1);
  // Every board by name, with the current one marked where you came in, and dates.
  await go('slides','?from=research');await peek();await view('tree').click();await page.locator('.navigator-tree').waitFor();
- assert.deepEqual(await page.locator('.navigator-tree > li .navigator-name').allTextContents(),['Inside the Cell','Production desk','Research and references','Presentation slides']);assert.equal(await page.locator('.navigator-tree [aria-current=page][data-nav-board=slides]').count(),1);assert.equal(await page.locator('.navigator-tree time').count(),4);
- await page.locator('[data-nav-expand=production]').click();assert.equal(await page.locator('.navigator-tree a[data-nav-board=slides]').count(),2);assert.equal(await page.locator('.navigator-tree [aria-current=page]').count(),1,'marked once');
+ assert.deepEqual(await page.locator('.navigator-tree .navigator-name:visible').allTextContents(),['Inside the Cell','Production desk','Research and references','Presentation slides']);assert.equal(await page.locator('.navigator-tree [data-current][data-nav-board=slides]').count(),1);assert.equal(await page.locator('.navigator-tree time:visible').count(),4);
+ await page.locator('.navigator-tree [data-nav-board=production] .navigator-disc').click();await page.waitForTimeout(300);assert.equal(await page.locator('.navigator-tree a[data-nav-board=slides]:visible').count(),2);assert.equal(await page.locator('.navigator-tree [aria-current]').count(),1,'marked once');
  await page.screenshot({path:path.join(evidence,'panel-boards-wide.png')});await page.mouse.move(1000,700);await closed();
 
  // Search: any word order, name first, then what is only mentioned; the filters carry counts.
  await go('research');await page.keyboard.press('Control+k');await find('cycle');assert.deepEqual((await titles()).sort(),['Cycle notes','Cycle team diagram','Director pattern — slide 07']);assert.equal((await titles()).at(-1),'Director pattern — slide 07');
  assert.equal(await page.locator('.navigator-heading-line:visible').textContent(),'Not in the name, but mentioned here');assert.match(await page.locator('.navigator-line.is-wrap').textContent(),/temporary cycle team/);
- assert.deepEqual(await page.locator('.navigator-views button').allTextContents(),['All3','Boards0','Tinkas3','This board0']);
- await find('team cycle');assert.ok((await titles()).includes('Cycle team diagram'));await find('nov 19 cycle zebra');assert.deepEqual(await page.locator('[data-nav-try]').allTextContents(),['cycle · 3'],'one useful word, never a date in pieces');
- await page.locator('[data-nav-try]').click();await page.locator('.navigator-row:visible').first().waitFor();assert.equal(await query.inputValue(),'cycle');await find('nothing-at-all');await page.locator('[data-nav-clear]').click();await page.locator('[data-nav-list=recent] .navigator-row').first().waitFor();
+ assert.deepEqual(await page.locator('.navigator-views [role=radio]').allTextContents(),['All3','Boards0','Items3','This board0']);
+ await find('team cycle');assert.ok((await titles()).includes('Cycle team diagram'));await find('nov 19 cycle zebra');assert.deepEqual(await page.locator('ui-command-item[value^="try:"]').allTextContents(),['cycle · 3'],'one useful word, never a date in pieces');
+ await page.locator('ui-command-item[value^="try:"]').click();await page.locator('.navigator-row:visible').first().waitFor();assert.equal(await query.inputValue(),'cycle');await find('nothing-at-all');await page.locator('ui-command-item[value="nav:clear"]').click();await page.locator('[data-nav-list=recent] .navigator-row').first().waitFor();
  // A pick on another board lands on a framed, ringed, focused card; the date is in its name.
  await page.keyboard.press('Escape');await page.keyboard.press('Escape');await closed();const place=()=>page.locator('#world').evaluate(el=>{const b=el.getBoundingClientRect();return [el.style.transform,Math.round(b.left),Math.round(b.top)].join();}),rested=await place();await page.mouse.move(900,600);await page.mouse.wheel(70,110);await page.waitForTimeout(500);const leftAt=await place();assert.notEqual(leftAt,rested);await page.keyboard.press('Control+k');
  await find('slide 07');await page.locator('.navigator-go:visible').first().click();await page.waitForURL(/slides\/\?reveal=/);await page.locator('.navigator-revealed').waitFor();
@@ -135,7 +135,7 @@ try{
  await page.keyboard.press('Control+k');await find('studio lighting');assert.match(await page.locator('.navigator-line.is-wrap').textContent(),/Text on the board: Lighting checklist/);await page.locator('.navigator-go:visible').first().click();await page.waitForURL(/production/);await page.waitForFunction(()=>{const b=document.querySelector('[data-decoration=drawn-words]')?.getBoundingClientRect();return b&&b.left>=0&&b.right<=innerWidth&&b.bottom<=innerHeight;});
  // "This board" dims what does not match and hides or moves nothing.
  await go('slides');const placed=()=>page.locator('.workspace-card').evaluateAll(list=>list.map(el=>[el.dataset.placement,el.style.left,el.style.top,el.offsetWidth>0]));const wasPlaced=await placed();
- await peek();await view('here').click();await query.click();await find('diagram');assert.equal(await filter('here').getAttribute('aria-pressed'),'true','typing from This board searches it');
+ await peek();await view('here').click();await query.click();await find('diagram');assert.equal(await filter('here').getAttribute('aria-checked'),'true','typing from This board searches it');
  await page.waitForFunction(()=>document.querySelector('#world').classList.contains('is-dimming'));assert.deepEqual(await page.locator('.workspace-card').evaluateAll(list=>list.map(el=>Number(getComputedStyle(el).opacity)).sort()),[.22,.22,1]);assert.deepEqual(await placed(),wasPlaced);
  await page.screenshot({path:path.join(evidence,'panel-dims-board.png')});await page.keyboard.press('Escape');assert.equal(await page.locator('#world.is-dimming').count(),0);await page.keyboard.press('Escape');await closed();
  // The pin docks it; it keeps its place across a reload; unpinned, leaving closes it again.
@@ -155,7 +155,7 @@ try{
  await page.keyboard.press('Escape');await closed();assert.equal(await page.locator('#reader-dialog[open]').count(),1,'Escape closes the panel first');await page.locator('#close-reader').click();
  // Home: the find button, / and Command-K all open the same search; there is no This board.
  await page.goto(base+'/');await page.locator('.board-card').first().waitFor();await page.mouse.move(900,600);await page.evaluate(()=>document.activeElement?.blur());await peek();await page.keyboard.press(' ');assert.equal(await state(),'peek','Space first is ignored');await page.keyboard.type('design note',{delay:25});assert.equal(await query.inputValue(),'design note');assert.equal(await state(),'held');await page.keyboard.press('Escape');await page.keyboard.press('Escape');await closed();await page.mouse.move(900,600);
- await page.locator('#home-find').click();await page.locator('.navigator-row').first().waitFor();assert.equal(await focused(),'navigator-query');assert.deepEqual(await page.locator('.navigator-views button').allTextContents(),['Recent','All boards']);await page.keyboard.press('Escape');await closed();
+ await page.locator('#home-find').click();await page.locator('.navigator-row').first().waitFor();assert.equal(await focused(),'navigator-query');assert.deepEqual(await page.locator('.navigator-views [role=radio]').allTextContents(),['Recent','All boards']);await page.keyboard.press('Escape');await closed();
  await page.evaluate(()=>document.activeElement.blur());await page.keyboard.press('/');await page.locator('#project-navigator').waitFor();await find('cycle notes');await page.keyboard.press('Enter');await page.waitForURL(/slides\/\?reveal=/);await page.locator('.navigator-revealed').waitFor();
  // Touch: a tap opens it without the keyboard, there is no pin, a tap outside closes it.
  const phone=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true}),touch=await phone.newPage();touch.on('pageerror',error=>errors.push(error.message));await touch.goto(base+'/boards/slides/');await touch.locator('.workspace-card').first().waitFor();

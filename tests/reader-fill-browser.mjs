@@ -73,7 +73,7 @@ try{
  await inner().locator('h1').filter({hasText:'Fill page'}).waitFor();
 
  // (1) Fill by default: the whole stage below the header, at 100%, and the page lays out at that size.
- const stage=await filled('An HTML Tinka opens filling the window below the header');
+ const stage=await filled('An HTML item opens filling the window below the header');
  eq(await laidOut(),stage,'The page sees the window\'s real width and height');
  eq(await pressed(),['true','true'],'Fill is on in the pill and in the % menu');
  ok(await page.locator('#reader-fill').isVisible()&&await page.locator('#reader-fit').isVisible(),'Fill sits beside Fit in the pill');
@@ -99,14 +99,15 @@ try{
  ok(Math.abs(covered.width-stage[0])<=2&&Math.abs(covered.height-stage[1])<=2,`The zoomed page still covers the window from its top left: ${covered.width} × ${covered.height}`);
  await page.screenshot({path:path.join(evidence,'reader-fill-zoomed-1920.png')});
  await page.keyboard.press('Shift+Digit0');await filled('Actual size (⇧0) returns the filled page to 100%');
- await page.keyboard.press('-');await frames();
- eq([await mode(),await size()],['fill',[Math.round(stage[0]/.8),Math.round(stage[1]/.8)]],'Zooming out gives the page a wider layout, like ⌘−');
+ await page.keyboard.press('-');await frames();eq([await mode(),await size()],['fill',stage],'100% is as far as − goes: another goes to the board (reader-pinch, zoom-out)');
+ await page.locator('#reader-zoom-toggle').click();await page.locator('#reader-zoom-menu [data-reader-zoom="0.5"]').click();await frames();
+ eq([await mode(),await size()],['fill',stage.map(side=>side*2)],'50%, chosen in the % menu, gives the page a wider layout, like ⌘−');
  await page.locator('#reader-fill').click();await filled('Fill returns to 100%');
  // Fill the window, beside Fit this Tinka in the % menu, works too; Window keeps its four sizes.
  await page.locator('#reader-fit').click();await page.locator('#reader-zoom-toggle').click();
  eq(await page.locator('#size-menu [data-size]:visible').evaluateAll(b=>b.map(x=>x.dataset.size)),['fit','compact','standard','wide'],'Window keeps its 1.4 choices');
  await page.locator('#reader-zoom-menu').screenshot({path:path.join(evidence,'reader-fill-menu.png')});
- await page.locator('#reader-fill-item').click();ok(await page.locator('#reader-zoom-menu').isHidden(),'Choosing Fill closes the menu, like Fit this Tinka');await filled('% menu → Fill the window');
+ await page.locator('#reader-fill-item').click();ok(await page.locator('#reader-zoom-menu').isHidden(),'Choosing Fill closes the menu, like Fit width');await filled('% menu → Fill the window');
 
  // (3) It follows the Inspector, notes and window size.
  await page.locator('#reader-info-toggle').click();await page.locator('#reader-info').waitFor({state:'visible'});await frames();
@@ -129,7 +130,7 @@ try{
  // (4) Stepping and file versions: every HTML Tinka and version opens filled; images and documents keep their view.
  await page.locator('#reader-fit').click();
  await page.locator('#reader-next').click();await inner().locator('h1').filter({hasText:'Opening, second'}).waitFor();
- const versioned=await filled('The next HTML Tinka fills the window even after Fit on the last');
+ const versioned=await filled('The next HTML item fills the window even after Fit on the last');
  await page.locator('#reader-fit').click();await page.locator('#reader-older-file').click();await inner().locator('h1').filter({hasText:'Opening, first'}).waitFor();
  await filled('An older file version opens filled');eq(await laidOut(),versioned,'The version lays out at the window size');
  await page.locator('#reader-next').click();await page.waitForFunction(()=>document.querySelector('#reader-window').offsetWidth===800);
@@ -143,7 +144,7 @@ try{
  // A chosen Window size carries over while stepping, as before.
  await page.locator('#reader-zoom-toggle').click();await page.locator('#size-menu [data-size="compact"]').click();await page.keyboard.press('Escape');
  await page.locator('#reader-previous').click();await inner().locator('h1').filter({hasText:'Fill page'}).waitFor();
- eq([await mode(),await size()],['compact',[440,620]],'Compact carries over to the next Tinka');
+ eq([await mode(),await size()],['compact',[440,620]],'Compact carries over to the next item');
  eq(await getBoardSnapshot(config,'fill'),before,'View changes write no board or item metadata');
 
  // (5) Legacy concepts open from their round/concept hash filled too.

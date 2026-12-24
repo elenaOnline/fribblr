@@ -58,7 +58,7 @@ try{
  const gesture=async scales=>{await (await content()).evaluate(scales=>{const at=document.elementFromPoint(600,400)||document.body;for(const [type,scale] of [['gesturestart',1],...scales.map(s=>['gesturechange',s]),['gestureend',scales.at(-1)]])at.dispatchEvent(Object.assign(new Event(type,{bubbles:true,cancelable:true}),{scale,clientX:600,clientY:400}));},scales);await page.waitForTimeout(80);};
  const near=(a,b,within=.02)=>Math.abs(a/b-1)<within,show=s=>JSON.stringify(s);
  const kept=(s,what)=>ok(s.own>1.2&&s.tinka===1&&s.browser===1,`${what}: the page's own zoom moves, alone: ${show(s)}`);
- const zoomed=(s,what)=>ok(s.own===1&&s.tinka>1.2&&s.browser===1,`${what}: Tinka zooms the opened page: ${show(s)}`);
+ const zoomed=(s,what)=>ok(s.own===1&&s.tinka>1.2&&s.browser===1,`${what}: fribblr zooms the opened page: ${show(s)}`);
 
  // (1) A page with a zoom of its own keeps ⌘/Ctrl-scroll and pinch, wherever it listens and however late.
  for(const [name,ready] of [['own'],['document'],['late','window.ready'],['outer']]){
@@ -75,7 +75,7 @@ try{
  await open('limited');await pinch(4);const limited=await state();ok(limited.own===2&&limited.tinka===1&&limited.browser===1,`A pinch past the page's own limit stays the page's: ${show(limited)}`);
  // (5) A page that takes every wheel without zooming: the header, the pill and the keys still zoom it.
  await open('swallows');await pinch(1.5);const held=await state();ok(held.tinka===1&&held.browser===1,`A page that takes every wheel keeps the pinch: ${show(held)}`);
- await pinch(1.5,700,20);const header=await state();ok(near(header.tinka,1.5,.05)&&header.browser===1,`A pinch over Tinka's header zooms it: ${show(header)}`);
+ await pinch(1.5,700,20);const header=await state();ok(near(header.tinka,1.5,.05)&&header.browser===1,`A pinch over fribblr's header zooms it: ${show(header)}`);
  await page.locator('#reader-zoom-minus').click();await page.waitForTimeout(60);const pill=await state();ok(pill.tinka<header.tinka,`So does the pill: ${show(pill)}`);
  await page.locator('#reader-stage').focus();await page.keyboard.press('+');await page.waitForTimeout(60);ok((await state()).tinka>pill.tinka,'So does the + key');
  // (6) A page still loading (a picture that never arrives) is covered too.
@@ -84,9 +84,9 @@ try{
  await open('gestures');await gesture([1.2,1.5]);kept(await state(),'gestures, Safari pinch');
  await open('plain');await gesture([1.2,1.5]);const safari=await state();ok(near(safari.tinka,1.5),`A Safari pinch over a plain page zooms it: ${show(safari)}`);
  // (8) An open dialog leaves a pinch to the browser; once it closes, pinching out brings the page back.
- await open('plain');await page.locator('#reader-stage').focus();await page.keyboard.press('?');await page.locator('dialog.workspace-dialog[open]').waitFor();
+ await open('plain');await page.locator('#reader-stage').focus();await page.keyboard.press('?');await page.locator('.workspace-dialog:is([open],[data-open])').waitFor();
  await pinch(1.5,700,450);ok((await state()).browser>1.4,'A pinch over an open dialog is the browser\'s');
- await page.keyboard.press('Escape');await page.locator('dialog.workspace-dialog[open]').waitFor({state:'detached'});
+ await page.keyboard.press('Escape');await page.locator('.workspace-dialog:is([open],[data-open])').waitFor({state:'detached'});
  await pinch(.5,500,400);const back=await state();ok(near(back.browser,1,.001)&&back.tinka===1,`Pinching out over the opened page undoes it, and only that: ${show(back)}`);
  await pinch(1.5,500,400);ok(near((await state()).tinka,1.5,.05),'The next pinch zooms the opened page again');
  assert.deepEqual(errors,[],'No page errors');checks++;

@@ -65,7 +65,7 @@ try {
   await move.click();await page.getByRole('dialog',{name:'Move to a board',exact:true}).waitFor();await page.keyboard.press('Escape');
   await more.click();const menu=page.getByRole('menu',{name:'More selection actions',exact:true});await menu.waitFor();
   const popup=await menu.boundingBox();assert(popup.x>=0&&popup.y>=0&&popup.x+popup.width<=width&&popup.y+popup.height<=850,`${surface} More stays in viewport`);
-  assert(await menu.getByRole('menuitem').evaluateAll(items=>items.every(item=>item.getBoundingClientRect().height>=44)),'More menu rows have touch-sized targets');
+  assert(await menu.getByRole('menuitem').evaluateAll(items=>items.every(item=>item.getBoundingClientRect().height>=28)),'More menu rows are at least the UI SDK menu row');
   const revision=(await (await fetch(base+'/api/workspace')).json()).revision;
   await page.keyboard.press('End');assert.match(await page.locator(':focus').textContent(),/Remove from/);
   await page.keyboard.press('Home');await page.keyboard.press('ArrowDown');assert.match(await page.locator(':focus').textContent(),surface==='home'?/Archive everywhere/:/Show on parent/);

@@ -18,7 +18,7 @@
 // layout the page has instead, so what the user has pointed at stays where it was.
 //
 // Zooming out stops at a floor (`floorRule`). A fresh zoom-out from the floor (− presses, wheel notches or a pinch,
-// shown by the leave band) goes back to the board the Tinka lives on (onLeave; canvas.js lands on its card), as pinching
+// shown by the leave band) goes back to the board the item lives on (onLeave; canvas.js lands on its card), as pinching
 // in on a fitted photo returns to the grid in Photos. Expanded, the window fills the stage, past 100% if need be, and
 // the floor is a wall: zooming out stops there and never leaves (ui-sdk.md § Zoom floor).
 import {clampZoom, sameView, wheelZoomFactor, wheelSource, zoomOutGate, LEAVE_RATIO, GESTURE_GAP} from './canvas-zoom.js';
@@ -255,6 +255,11 @@ export class ReaderCanvas {
     if (near(z.width) && near(z.page)) return this.currentFit();
     return near(z.width) ? 'width' : near(z.page) ? 'page' : null;
   }
+  // Whether the item shows as a fit does: a fit is in use, or it is at the size it opens at (its fit, never past 100%).
+  atFit() {
+    if (this.fill) return false;
+    return !!this.fitInUse() || Math.abs(this.view.zoom - Math.min(this.fitZooms()[this.defaultFit()], READER_FIT_MAX_ZOOM)) < 1e-3;
+  }
   // The pill and F: in a fit, switch to the other one; otherwise go back to the fit to show.
   toggleFit() {
     const used = this.fitInUse();
@@ -472,8 +477,9 @@ export class ReaderCanvas {
     const sx = Math.max(0, Math.min(r.width, clientX - r.left)), sy = Math.max(0, Math.min(r.height, clientY - r.top));
     return this.zoomBy(factor, sx, sy, options);
   }
-  // Part of the window is out of view (zoomed in past what fits): there is something to pan to. The arrow keys pan then,
-  // and step to another Tinka only while it all fits (canvas.js, ui-sdk.md § Opened item). A filled page scrolls itself.
+  // Part of the window is out of view, on any side: there is something to pan to, and the arrow keys pan. ← and → step
+  // to another item while it is all in view, or at one of its fits (atFit): canvas.js, ui-sdk.md § Shortcut map. A
+  // filled page scrolls itself.
   overflows() {
     if (this.pinned()) return false;
     const { width } = this.area(), height = this.area().height - (this.insets?.().bottom ?? 0), zoom = this.view.zoom;

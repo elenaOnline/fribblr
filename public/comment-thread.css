@@ -55,8 +55,8 @@
 .ct-composer:empty::before{content:attr(data-placeholder);color:var(--ink-2);pointer-events:none}
 .ct-edit{margin-top:4px;min-height:44px}
 .ct-loading{margin:0;padding:18px 14px;color:var(--ink-2)}
-/* Bottom sheet on narrow screens */
-.ct-card.ct-sheet{left:0;right:0;bottom:0;top:auto;width:auto;max-width:none;max-height:70dvh;border-radius:var(--shape-float) var(--shape-float) 0 0;--float-cast: var(--cast-dialog);}
+/* Bottom sheet on narrow screens. The SDK places it (its insets would fight the swipe track a touch screen gets). */
+.ct-card.ct-sheet{width:100%;max-width:none;max-height:70dvh;border-radius:var(--shape-float) var(--shape-float) 0 0;--float-cast: var(--cast-dialog);}
 .ct-card.ct-sheet .ct-foot{padding-bottom:max(12px,env(safe-area-inset-bottom))}
 /* Reference chips (in messages, the composer and "Changed") */
 .cref{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:0 7px 0 5px;margin:0 1px;border-radius:var(--shape-cap);background:var(--surface-paper);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line-seam);font:400 var(--type-meta)/1.6 var(--type-sans);vertical-align:baseline;cursor:pointer;white-space:nowrap;user-select:none}

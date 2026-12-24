@@ -79,7 +79,7 @@ try{
  ok(await page.locator('#reader-view-back').isHidden(),'Back is hidden before any fit');
  eq(await page.evaluate(()=>document.activeElement?.id),'reader-stage','Opening leaves focus on fribblr, not inside the content');
  const fitted=await plane();
- eq([fitted,await page.locator('#reader-window').getAttribute('data-size')],[{zoom:1,x:0,y:0},'fill'],'An HTML Tinka opens filling its window at 100%');
+ eq([fitted,await page.locator('#reader-window').getAttribute('data-size')],[{zoom:1,x:0,y:0},'fill'],'An HTML item opens filling its window at 100%');
  const winBox=await page.locator('#reader-window').boundingBox(),pillBox=await page.locator('#reader-dialog .zoom-pill').boundingBox();
  ok(winBox.x>=0&&pillBox.y+pillBox.height<=900,'The resource fits the canvas and its floating pill remains reachable');
  eq(await page.locator('#reader-window').evaluate(e=>getComputedStyle(e).resize),'none','The resource surface has no outer resize corner in Fit');
@@ -224,11 +224,11 @@ try{
  await page.locator('#reader-stage').focus();
  await page.keyboard.press(`${chord}+ArrowUp`);await page.locator('#reader-dialog').waitFor({state:'hidden'});checks++;
  ok(/^(#round-|$)/.test(new URL(page.url()).hash),'Up returns to the board');
- eq(await historyLength(),h0+1,'Up adds one entry, so browser Back reopens the last item');
+ eq(await historyLength(),h0+2,'Choosing a version (6) and going up each add one entry, so browser Back reopens the last item');
  await page.goBack();await page.locator('#reader-dialog[open]').waitFor();await waitName('Starter kit');checks++;
  await page.locator('#reader-stage').focus();
  await page.keyboard.press(`${chord}+ArrowDown`);await page.waitForURL(/\/boards\/kit-parts\/\?from=lab/);checks++;
- eq(boardHistory+3,await historyLength(),'Opening, up and down are the only history entries');
+ eq(boardHistory+3,await historyLength(),'Opening, choosing a version and going down are the only history entries (Back dropped the way up)');
 
  // (8) The path goes up a level and to an ancestor.
  await openLab();await openItem(bold.placementIds[0]);
@@ -279,7 +279,8 @@ try{
  const stepperX=()=>page.evaluate(()=>['reader-previous','reader-count','reader-next'].map(id=>Math.round(document.getElementById(id).getBoundingClientRect().x)));
  const x0=await stepperX();
  // A ring is an outline or the canvas's inset shadow.
- const ring=selector=>page.evaluate(sel=>{const e=document.querySelector(sel),c=getComputedStyle(e);return (c.outlineStyle!=='none'&&parseFloat(c.outlineWidth)>0)||c.boxShadow!=='none';},selector);
+ // A ring is an outline, or an inner line in the focus blue; a key's own edges are shadows too.
+ const ring=selector=>page.evaluate(sel=>{const e=document.querySelector(sel),c=getComputedStyle(e),probe=document.createElement('i');probe.style.color='var(--mark-blue)';e.append(probe);const blue=getComputedStyle(probe).color;probe.remove();return (c.outlineStyle!=='none'&&parseFloat(c.outlineWidth)>0)||c.boxShadow.includes(blue);},selector);
  eq(await page.evaluate(()=>getComputedStyle(document.getElementById('reader-stage')).backgroundImage),'none','The opened item\'s canvas is Plain, like a board nobody chose a background for');
  const titleOf=i=>grabby[i]&&(i%2?`Step ${i+1}`:`Step ${i+1}: a much longer title that keeps going and going so the header has to truncate it somewhere`);
  ok(!(await contentFocused()),'Opening keeps focus with fribblr although the content focuses itself');
@@ -330,7 +331,7 @@ try{
  {const count=await page.locator('#reader-count').textContent();await page.locator('#reader-path').click();await page.keyboard.press(`${chord}+ArrowLeft`);await page.waitForTimeout(200);
  ok(await popOpen()&&await page.locator('#reader-count').textContent()===count,'While the path (a menu) is open its keys stay with it: the step chord does not step');}
  await page.keyboard.press('Escape');
- ok(!(await ring('#reader-stage'))&&!(await ring('#reader-path')),'No ring on the canvas or title after the path closes');
+ ok(!(await ring('#reader-stage'))&&await ring('#reader-path'),'After an arrow key the title it returned to shows the ring, and the canvas none');
  // A board given Dots shows the same quiet dots in its opened Tinka.
  await page.locator('#reader-stage').focus();await page.keyboard.press('Escape');await page.locator('#reader-dialog').waitFor({state:'hidden'});
  await page.locator('#zoom-menu-toggle').click();await page.locator('#zoom-menu [data-canvas-pattern="dots"]').click();await page.keyboard.press('Escape');

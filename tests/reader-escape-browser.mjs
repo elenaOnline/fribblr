@@ -63,7 +63,7 @@ try {
     await inner.evaluate(()=>document.querySelector('#tip').showPopover());await page.locator('#reader-stage').focus();await esc();assert.equal(await tip(),false,'popover, keys on the bar');assert.equal(await dialog.isVisible(),true);
     await esc();assert.equal(await dialog.isVisible(),false,'then the reader');
   });
-  await run('a page that keeps every Escape is left with Tinka\'s own button, at every width','keeps',async({page,dialog,esc})=>{
+  await run('a page that keeps every Escape is left with fribblr\'s own button, at every width','keeps',async({page,dialog,esc})=>{
     for(let i=0;i<3;i++)await esc();assert.equal(await dialog.isVisible(),true);
     const up=page.locator('#close-reader');
     for(const width of [1440,768,390,320]){await page.setViewportSize({width,height:800});await page.waitForTimeout(250);const r=await up.boundingBox();
@@ -87,14 +87,15 @@ try {
     await inner.evaluate(()=>{window.undos=0;addEventListener('keydown',e=>{if(e.key==='z'&&(e.metaKey||e.ctrlKey))window.undos++;});});
     const undos=()=>inner.evaluate(()=>window.undos),press=async()=>{await page.waitForTimeout(80);await page.keyboard.press('ControlOrMeta+z');};
     await zoomIn(page);await press();assert.equal(await undos(),1,'after zoom');
-    const bar=await page.locator('#reader-dialog header').first().boundingBox();await page.mouse.click(bar.x+bar.width/2,bar.y+bar.height/2);await press();assert.equal(await undos(),2,'after the empty bar');
+    // The header's middle can hold a control: click a spot of the bar itself.
+    const spot=await page.locator('#reader-header').evaluate(header=>{const b=header.getBoundingClientRect(),y=b.top+b.height/2;for(let x=b.right-4;x>b.left;x-=4)if(document.elementFromPoint(x,y)===header)return {x,y};return null;});assert.ok(spot,'an empty spot on the bar');await page.mouse.click(spot.x,spot.y);await press();assert.equal(await undos(),2,'after the empty bar');
     await page.locator('#reader-zoom-toggle').click();await press();assert.equal(await undos(),2,'a menu keeps the keyboard');
   });
   await run('after a click on the bar a field in the page has its caret back','peek',async({page,inner})=>{
     await inner.evaluate(()=>document.body.append(Object.assign(document.createElement('textarea'),{id:'field'})));await inner.locator('#field').click();await page.keyboard.type('one');
     await zoomIn(page);await page.waitForTimeout(150);await page.keyboard.type(' two');assert.equal(await inner.locator('#field').inputValue(),'one two');
   });
-  await run('a click on the empty canvas keeps the keys with Tinka','peek',async({page})=>{
+  await run('a click on the empty canvas keeps the keys with fribblr','peek',async({page})=>{
     const stage=await page.locator('#reader-stage').boundingBox(),content=await page.locator('#active-reader').boundingBox();
     const point=content.x-stage.x>20?{x:stage.x+8,y:stage.y+stage.height/2}:stage.x+stage.width-content.x-content.width>20?{x:stage.x+stage.width-8,y:stage.y+stage.height/2}:null;
     if(!point){await page.evaluate(()=>{const frame=document.querySelector('#active-reader');frame.style.marginLeft='120px';});}

@@ -75,7 +75,7 @@ try{
  await page.mouse.move(cx,cy);await wheel(60,240);const down=await plane();ok(down.y<wider.y-100&&down.x===wider.x,`A mostly-down scroll moves only down: ${JSON.stringify([wider,down])}`);
  await page.waitForTimeout(260);await wheel(-240,20);const across=await plane();ok(across.x>down.x+50&&across.y===down.y,`A new sideways gesture moves only sideways: ${JSON.stringify([down,across])}`);
  await page.waitForTimeout(260);await wheel(0,200,'Shift');ok((await plane()).x<across.x-50,'Shift-scroll pans sideways');
- // (3c) Keyboard pan, as in Preview and Photos: at fit, ← / → step to another Tinka; zoomed in past fit, the arrows pan
+ // (3c) Keyboard pan, as in Preview and Photos: at a fit, ← / → step to another item; at another zoom, the arrows pan
  // (Shift a screenful) and never step, even at the edge; [ ] still step; F gives ←/→ back their step.
  const count=()=>page.locator('#reader-count').textContent().then(t=>t.trim());
  await page.locator('#reader-stage').focus();
@@ -94,6 +94,14 @@ try{
  await page.keyboard.press('f');await page.waitForTimeout(60);
  await page.keyboard.press('ArrowRight');await page.waitForFunction(c=>document.querySelector('#reader-count').textContent.trim()!==c,startCount);checks++;
  await page.keyboard.press('ArrowLeft');await page.waitForFunction(c=>document.querySelector('#reader-count').textContent.trim()===c,startCount);checks++;
+
+ // Between the fits nothing is out of view sideways, but part of it is below: ← / → still never step, and ↓ pans.
+ await page.locator('#reader-zoom-toggle').click();await page.locator('#reader-zoom-menu [data-reader-fit=width]').click();await page.waitForTimeout(60);
+ const wide=await plane();await page.mouse.move(cx,cy);await wheel(0,20,'Control');await page.waitForTimeout(60);const between=await plane();
+ ok(between.zoom<wide.zoom*.99&&between.zoom>fitted.zoom*1.01,`Between Fit width and Fit page: ${fitted.zoom} < ${between.zoom} < ${wide.zoom}`);
+ await page.locator('#reader-stage').focus();await page.keyboard.press('ArrowRight');await page.waitForTimeout(200);
+ ok(await count()===startCount&&(await plane()).x===between.x,'Between the fits, → neither steps nor moves the view');
+ for(let i=0;i<8;i++)await page.keyboard.press('ArrowUp');ok((await plane()).y===0,'…↑ pans to its top');await page.keyboard.press('ArrowDown');ok((await plane()).y===-80,'…and ↓ pans down');
 
  // (4) A long Markdown document scrolls itself; the canvas stays still.
  await open(doc.placementIds[0],new Function(`return ${inner}?.querySelector('.markdown p')`));
@@ -121,7 +129,8 @@ try{
  ok(await scrolled('#no-such-element')===0&&(await plane()).y===0,`Scrolling up reaches the page's top, then the window's: ${JSON.stringify(await plane())}`);
  for(let i=0;i<30;i++)await wheel(0,600);
  const stageBox=await page.locator('#reader-stage').boundingBox(),bottom=await page.locator('#reader-window').boundingBox();
- ok(Math.abs(bottom.y+bottom.height-(stageBox.y+stageBox.height))<=1,`Scrolling down reaches the window's bottom edge: ${bottom.y+bottom.height} vs ${stageBox.y+stageBox.height}`);
+ // The slab's side stands in a strip of its own under the window.
+ const under=stageBox.y+stageBox.height-bottom.y-bottom.height;ok(under>=-1&&under<=16,`Scrolling down reaches the window's bottom edge: ${bottom.y+bottom.height} vs ${stageBox.y+stageBox.height}`);
  assert.deepEqual(errors,[],'No page errors');checks++;
  console.log(`Reader wheel browser checks passed: ${checks}`);
 }finally{await browser?.close();if(server)await closeAppServer(server);await rm(root,{recursive:true,force:true});}

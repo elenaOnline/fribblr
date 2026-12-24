@@ -1,3 +1,4 @@
+import {operationOf} from './helpers/operations.mjs';
 import {openItemDetails} from './tile-test-helpers.mjs';
 // Focused, external-fixture QA; synthetic clipboard events never touch the OS clipboard.
 import assert from 'node:assert/strict';
@@ -60,7 +61,7 @@ try {
   const page = await context.newPage(), observer = await context.newPage();
   for (const p of [page,observer]) p.on('pageerror',e=>errors.push(e.message));
   const writes = [], key = `tinka/${cfg.workspaceId}/movement-history`;
-  page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/api/operations')writes.push(r.postDataJSON());});
+  page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/api/operations')writes.push(operationOf(r));});
   const state = async()=>page.evaluate(key=>JSON.parse(sessionStorage.getItem(key)||'{"undo":[],"redo":[]}'),key);
   const ready = async p => {
     await p.waitForFunction(()=>document.getElementById('workspace-paste')?.disabled===false);
@@ -77,7 +78,7 @@ try {
   };
   const commit = async(action,type='remove')=>{
     const before=await snapshot(),count=writes.length,previous=await state();
-    const response=page.waitForResponse(r=>r.url()===base+'/api/operations'&&r.request().postDataJSON()?.type===type);
+    const response=page.waitForResponse(r=>r.url()===base+'/api/operations'&&operationOf(r.request())?.type===type);
     await action();const reply=await response,body=await reply.json();assert.equal(reply.status(),200,JSON.stringify(body));assert(body.history);
     await page.waitForFunction(({key,receipt})=>{const s=JSON.parse(sessionStorage.getItem(key)||'{}');return [...s.undo||[],...s.redo||[]].some(e=>JSON.stringify(e.history)===JSON.stringify(receipt));},{key,receipt:body.history});
     await ready(page);const after=await snapshot();assert.equal(after.revision,before.revision+1);assert.deepEqual(writes.slice(count).map(w=>w.type),[type]);
@@ -130,15 +131,15 @@ try {
   const title=await card(ids[0]).locator('.workspace-panel-title').boundingBox();await page.mouse.move(title.x+30,title.y+8);await page.mouse.down();await page.mouse.move(title.x+50,title.y+20,{steps:6});await noWrite('active drag',()=>page.keyboard.press('Delete'));await page.keyboard.press('Escape');await page.mouse.up();
   // Failed requests retain cut/history/placements; real stale mixed batches are atomic.
   await select([ids[0],ids[1]]);assert.equal((await cut()).prevented,true);const beforeFailure=await snapshot(),historyFailure=await state(),pendingFailure=await cutValue();
-  await page.route('**/api/operations',route=>route.request().postDataJSON()?.type==='remove'?route.fulfill({status:409,contentType:'application/json',body:'{"error":"QA stale removal"}'}):route.continue());
-  let response=page.waitForResponse(r=>r.request().postDataJSON()?.type==='remove');await page.keyboard.press('Delete');assert.equal((await response).status(),409);await ready(page);
+  await page.route('**/api/operations',route=>operationOf(route.request())?.type==='remove'?route.fulfill({status:409,contentType:'application/json',body:'{"error":"QA stale removal"}'}):route.continue());
+  let response=page.waitForResponse(r=>operationOf(r.request())?.type==='remove');await page.keyboard.press('Delete');assert.equal((await response).status(),409);await ready(page);
   assert.deepEqual(arrange(await snapshot(),source.boardId),arrange(beforeFailure,source.boardId));assert.deepEqual(await state(),historyFailure);assert.equal(await cutValue(),pendingFailure);await page.locator('.workspace-dialog:is([open],[data-open])').waitFor();await page.keyboard.press('Escape');await page.locator('.workspace-dialog:is([open],[data-open])').waitFor({state:'detached'});await page.unroute('**/api/operations');
   for(const data of [{placementIds:[ids[0],'missing-placement']},{placementIds:[ids[0]],expectedRevision:0}]){const before=await snapshot(),result=await post({type:'remove',boardId:source.boardId,expectedRevision:before.revision,operationId:crypto.randomUUID(),...data});assert(result.status>=400);assert.deepEqual(await snapshot(),before,'Rejected batch changes no metadata');}
   // While one removal is blocked in flight, a second key cannot submit another write.
   // A newer cut from another tab must survive completion of the captured older intent.
   const peer=await context.newPage();await show(peer,source.boardId);await peer.locator(`[data-placement="${survivor.placementIds[0]}"] [data-placement-select]`).click();
   let release,seen;const held=new Promise(r=>release=r),entered=new Promise(r=>seen=r);
-  await page.route('**/api/operations',async route=>{if(route.request().postDataJSON()?.type==='remove'){seen();await held;}await route.continue();});
+  await page.route('**/api/operations',async route=>{if(operationOf(route.request())?.type==='remove'){seen();await held;}await route.continue();});
   await select([ids[0]]);let completion=commit(async()=>{await page.keyboard.press('Delete');await entered;await noWrite('inflight duplicate key',()=>page.keyboard.press('Backspace'));assert.equal((await cut(peer)).prevented,true);release();});await completion;const newerCut=await cutValue();assert(newerCut);assert.notEqual(newerCut,pendingFailure);await page.unroute('**/api/operations');await peer.close();
   // Cancel the newer intent explicitly so Undo addresses this completed removal.
   await page.keyboard.press('Escape');await replay(false);

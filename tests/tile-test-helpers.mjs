@@ -3,6 +3,15 @@ export async function openItemDetails(control) {
   await control.click();
   await control.page().locator('.workspace-tile-menu [data-tile-menu="details"]').click();
 }
+// The board selection bar keeps the rest of its actions in one More menu (ui-sdk.md § Selection bar).
+export async function openSelectionMore(page) {
+  const menu=page.locator('.selection-actions-menu');
+  if(!await menu.isVisible())await page.locator('#workspace-selection [data-selection-more]').click();
+  await menu.waitFor();return menu;
+}
+export async function selectionMore(page,action) {
+  await (await openSelectionMore(page)).locator(`[data-selection-action="${action}"]`).click();
+}
 export async function legacyNote(page,key) {
   const field=page.locator('.tile-notes textarea');
   if(!await field.count())await page.locator(`[data-tile-notes="${key}"]`).click();

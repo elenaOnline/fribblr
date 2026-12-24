@@ -44,6 +44,8 @@ try{
   const op=async(type,data)=>(await applyOperation(config,{type,...data})).result,item=async(boardId,title,x,y)=>(await op('createItem',{boardId,item:{title,content:{kind:'note',text:title}},placement:{x,y,width:300,height:200}}));
   await op('createBoard',{id:'twelve',title:'Look-alikes'});const names=['Delta','Alpha','Charlie','Bravo','Echo','Golf','Foxtrot'],made=[];for(const [i,name] of names.entries())made.push(await item('twelve',name,40+(i%4)*340,60+Math.floor(i/4)*300));
   const nested=await op('createBoard',{id:'inner',title:'Inner board',parentBoardId:'twelve'});await op('createDecoration',{boardId:'inner',decoration:{id:'line',type:'text',text:'Only drawn',x:0,y:0}});
+  // A board zooms out no farther than all of it fits: something drawn far off lets this one go to a tenth.
+  await op('createDecoration',{boardId:'twelve',decoration:{id:'far',type:'text',text:'Far off',x:15000,y:60}});
   await op('createBoard',{id:'level',title:'All alike'});await item('level','One',40,60);await item('level','Two',400,60);
   await op('createBoard',{id:'aside',title:'Zebra'});
   server=await listen(config,{port:0});const base=`http://127.0.0.1:${server.address().port}`;browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_EXECUTABLE?{executablePath:process.env.CHROMIUM_EXECUTABLE}:{})});
@@ -73,10 +75,10 @@ try{
   // Grid keeps the board's own order until someone asks for another, and a sort is only a view.
   await page.locator('#board-info-toggle').click();await page.locator('[data-mode=grid]').click();await page.keyboard.press('Escape');await page.locator('[data-grid-sort]').first().waitFor();
   const order=()=>page.locator('.workspace-card').evaluateAll((cards,names)=>cards.map(c=>names.find(n=>c.textContent.includes(n))).filter(Boolean),[...names,'Inner board']);
-  assert.equal(await page.locator('[data-grid-sort=board]').getAttribute('aria-pressed'),'true');assert.deepEqual(await order(),[...names,'Inner board']);const seen=await covered();assert.deepEqual(seen.out,[]);assert.equal(seen.count,8);
+  assert.equal(await page.locator('[data-grid-sort=board]').getAttribute('aria-checked'),'true');assert.deepEqual(await order(),[...names,'Inner board']);const seen=await covered();assert.deepEqual(seen.out,[]);assert.equal(seen.count,8);
   await page.locator('[data-grid-sort=changed]').click();assert.deepEqual(await order(),['Echo','Charlie','Alpha','Delta','Bravo','Golf','Foxtrot','Inner board']);
   await page.locator('[data-grid-sort=name]').click();assert.deepEqual(await order(),['Alpha','Bravo','Charlie','Delta','Echo','Foxtrot','Golf','Inner board']);await page.screenshot({path:path.join(evidence,'dates-grid.png')});
-  await open('twelve');assert.equal(await page.locator('[data-grid-sort=name]').getAttribute('aria-pressed'),'true','the choice is remembered');assert.deepEqual(await order(),['Alpha','Bravo','Charlie','Delta','Echo','Foxtrot','Golf','Inner board']);await page.locator('[data-grid-sort=board]').click();assert.deepEqual(await order(),[...names,'Inner board']);
+  await open('twelve');assert.equal(await page.locator('[data-grid-sort=name]').getAttribute('aria-checked'),'true','the choice is remembered');assert.deepEqual(await order(),['Alpha','Bravo','Charlie','Delta','Echo','Foxtrot','Golf','Inner board']);await page.locator('[data-grid-sort=board]').click();assert.deepEqual(await order(),[...names,'Inner board']);
   assert.match(await card('Inner board').textContent(),/Drawings only/);
   // Every card the same: no tags, and the board says it once.
   await open('level');assert.equal(await page.locator('.age-tag:visible').count(),0);assert.equal(await page.locator('[data-age-summary]').filter({visible:true}).first().textContent(),'All changed Oct 20, 7:04 AM');
@@ -92,7 +94,7 @@ try{
   withDates=false;await open('twelve',false);assert.equal(await page.locator('.age-tag:visible').count(),0);assert.doesNotMatch(await card('Echo').locator('[data-open],.workspace-preview-launch').first().getAttribute('aria-label'),/changed/);
   // Home: last changed first, then newest created, then name; the words match the panel's.
   await page.goto(base+'/');await page.locator('.board-card').first().waitFor();const home=()=>page.locator('.board-card h2,.board-card h3').allTextContents().then(list=>list.map(t=>t.trim()).filter(t=>/^(Look-alikes|All alike|Zebra)/.test(t)).map(t=>t.replace(/\s*New$/,'')));
-  assert.deepEqual(await home(),['Look-alikes','Zebra','All alike']);assert.equal(await page.locator('[data-sort=updated]').getAttribute('aria-pressed'),'true');assert.deepEqual(await page.locator('.board-card .age-tag').allTextContents(),['Newest · Nov 22','Nov 1','Oct 20']);
+  assert.deepEqual(await home(),['Look-alikes','Zebra','All alike']);assert.equal(await page.locator('[data-sort=updated]').getAttribute('aria-checked'),'true');assert.deepEqual(await page.locator('.board-card .age-tag').allTextContents(),['Newest · Nov 22','Nov 1','Oct 20']);
   await page.locator('[data-sort=created]').click();assert.deepEqual(await home(),['Zebra','All alike','Look-alikes']);await page.locator('[data-sort=az]').click();assert.deepEqual(await home(),['All alike','Look-alikes','Zebra']);await page.screenshot({path:path.join(evidence,'dates-home.png')});
   assert.equal(await page.locator('#home-find').count(),1);assert.equal(await page.locator('.board-card').filter({hasText:/Created |edited /}).count(),0);
   assert.deepEqual(writes,[],'looking, zooming and sorting write nothing');assert.deepEqual(errors,[]);

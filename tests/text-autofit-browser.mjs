@@ -323,6 +323,9 @@ try {
   assert.ok(narrowerMetrics.scrollHeight<=narrowerMetrics.clientHeight,JSON.stringify(narrowerMetrics));
 
   await idle();
+  // A preset under the zoom at which all of the board fits is disabled: something far off lets this small one go to 50%.
+  await create({id:"far",type:"text",text:"Far off",x:9000,y:0,width:235,height:62});
+  await element("far").waitFor({state:"attached"});
   await page.locator("#zoom-menu-toggle").click();
   await page.locator('#zoom-menu [data-zoom-to="0.5"]').click();
   await page.locator("#zoom-minus").click();

@@ -43,7 +43,7 @@ try {
     catch(error){failed++;console.log(`FAIL ${name}: ${error.message.split('\n').slice(0,4).join(' | ')}`);}
     await context.close();
   };
-  const toast=page=>page.locator('#workspace-toast');
+  const toast=page=>page.locator('.workspace-toast');
 
   await run('sticky, reload, undo',async({open,type,text})=>{
     const page=await open();await type(page,'After');assert.equal(await text(),'Before','nothing is saved per key');
@@ -154,7 +154,7 @@ try {
   await run('typing while words wait: a notice, then Bring back',async({op,url,context,open,type,text})=>{
     await op('createDecoration',{decoration:{id:'other',type:'region',shape:'rectangle',text:'Other',color:'palette:gold',x:400,y:40,width:200,height:160}});
     const a=await open();await type(a,'Waiting');const item=(await op('createItem',{item:{title:'Text',content:{kind:'text',text:'hello'}},placement:{x:700,y:40,width:300,height:240}})).result.placementIds[0];await a.close();
-    const page=await context.newPage();await page.goto(`${url}#items/${item}`);await page.locator('#reader-dialog').waitFor();await page.waitForTimeout(2200);assert.equal(await text(),'Before','nothing behind an open Tinka');
+    const page=await context.newPage();await page.goto(`${url}#items/${item}`);await page.locator('#reader-dialog').waitFor();await page.waitForTimeout(2200);assert.equal(await text(),'Before','nothing behind an open item');
     await page.keyboard.press('Escape');await toast(page).getByRole('button',{name:'Bring back'}).click();await until(async()=>await text()==='Waiting','brought back');
   });
   await run('a box opened in a tab at work has the words',async({id,open,type,text})=>{

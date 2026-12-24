@@ -162,7 +162,7 @@ export class ProjectNavigator {
   setDocked(value) {
     this.docked = !!value; write(localStorage, this.dockKey, this.docked || null);
     if (this.docked) { if (!this.isOpen) void this.open({focus:false}); else this.setState('held'); }
-    else if (this.isOpen) this.setState(this.query.value || this.panel.contains(document.activeElement) ? 'held' : 'peek');
+    else if (this.isOpen) this.setState(this.query.value || this.panel.querySelector(':focus-visible') ? 'held' : 'peek');  // with the pointer, leaving closes it again
     this.applyDock();
   }
   applyDock() {

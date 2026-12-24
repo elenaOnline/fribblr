@@ -30,8 +30,11 @@
 
 /* With the legend in the foot, the routine status ("Saved", the live dot) steps
    back; anything that needs the user (a save problem, new work to load, a lost
-   connection, an app update) still shows. */
-.canvas-footer:has(> .kind-legend:not([hidden])) .status-line:not(:has(#save-status:is([data-state="error"], [data-state="local"]), #live-refresh:not([hidden]), #live-status[data-connection="offline"], .update-chip, .update-refresh)) { display: none; }
+   connection, an app update) still shows, and so does the one line that dates the whole
+   board (workspace-board.js sayAge) where the foot is wide enough for it. */
+.canvas-footer:has(> .kind-legend:not([hidden])) .status-line:not(:has(#save-status:is([data-state="error"], [data-state="local"]), #live-refresh:not([hidden]), #live-status[data-connection="offline"], .update-chip, .update-refresh)) > :not(#age-status, :has(> #age-status)) { display: none; }
+.canvas-footer:has(> .kind-legend:not([hidden])) .status-line { flex: 1 1 auto; justify-content: flex-start; padding-left: 14px; }
+@media (max-width: 1280px) { .canvas-footer:has(> .kind-legend:not([hidden])) .status-line:not(:has(#save-status:is([data-state="error"], [data-state="local"]), #live-refresh:not([hidden]), #live-status[data-connection="offline"], .update-chip, .update-refresh)) { display: none; } }
 
 /* Narrower, or beside an open Inspector: the names stay (they are what say which colour is which kind) and the counts
    step back (still read out by assistive tech); the entries pack closer. */
@@ -42,6 +45,15 @@
 body:has(#workspace-item-controls, #board-info:not([hidden])) .kind-legend-count { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 body:has(#workspace-item-controls, #board-info:not([hidden])) .kind-legend-entry { gap: 6px; padding: 0 8px 0 7px; }
 @media (max-width: 720px) { .kind-legend { display: none; } }
+.canvas-footer > .zoom-pill { margin-left: auto; }   /* at the right with nothing beside it too */
+/* A side panel leaves the foot too little room for both bars: the zoom controls stay whole and the legend steps back. */
+@media (max-width: 1180px) {
+  body:has(#workspace-item-controls, #board-info:not([hidden])) .kind-legend, body.navigator-docked .kind-legend,
+  body:has(#project-navigator:not([hidden], [data-state="peek"])) .kind-legend { display: none; }
+}
+@media (max-width: 1560px) {
+  body:has(#workspace-item-controls, #board-info:not([hidden])):is(.navigator-docked, :has(#project-navigator:not([hidden], [data-state="peek"]))) .kind-legend { display: none; }
+}
 
 /* ---------- lighting one kind: every other card and drawn element dims ----------
    Opacity only, so nothing on the board moves. #world carries data-lit. */

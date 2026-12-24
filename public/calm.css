@@ -663,6 +663,10 @@ body :is(.canvas-footer, .reader-footer) .zoom-pill .board-map-toggle[aria-press
 .board-map[data-state="moving"] { opacity: .7; }
 .board-map:is([data-state="rest"], [data-state="moving"]) { background: transparent; box-shadow: none; pointer-events: none; }
 .board-map:is([data-state="rest"], [data-state="moving"]) .board-map-head { opacity: 0; }
+/* Only its marks and the window frame lie over the board then: a ground, an edge or the veil round the frame would cut a
+   patch out of the work underneath. */
+.board-map:is([data-state="rest"], [data-state="moving"]) .board-map-stage { background: transparent; box-shadow: none; }
+.board-map:is([data-state="rest"], [data-state="moving"]) .board-map-frame { box-shadow: 0 0 0 1.5px var(--mark-blue); }
 .board-map-head [data-map-pin][aria-pressed="true"] { background: var(--surface-chosen); color: var(--mark-blue); }
 @keyframes calm-map-in { from { opacity: 0; transform: translateY(6px); } }
 .board-map-head { display: flex; align-items: center; gap: 2px; padding: 0 0 6px 6px; }
@@ -703,6 +707,9 @@ body:is(.workspace-box-fit, .workspace-box-zoom) #workspace-marquee { border-sty
 @container tinka-card (min-width: 180px) {
   #world .workspace-card:not(.workspace-place-only):not(.workspace-icon):has(> .workspace-tile-toolbar) .workspace-preview-launch span { display: none; }
 }
+
+/* A toast stands above the selection bar, never on it: what it says is often about that selection. */
+body:has(#workspace-selection:not([hidden])) .workspace-toasts { bottom: 122px; }
 
 /* The compact selection bar: a finger still gets full-size keys, and a phone gives up the divider first. */
 @media (pointer: coarse) {

@@ -123,6 +123,7 @@ export class HomeCanvas {
     if(this.busy)return false;
     const source=copy(this.host.workspace),before=copy(source.homeLayout);
     if(same(before,layout)){this.paint();return false;}
+    let done;this.saving=new Promise(resolve=>{done=resolve;});
     this.busy=true;this.positions={...this.positions,...copy(layout)};this.paint();
     try{
       // updateWorkspace deliberately uses the strict revision captured from the
@@ -132,7 +133,7 @@ export class HomeCanvas {
       await this.host.refresh();return true;
     }catch(error){this.queued=[];showFailure(error);await this.host.refresh().catch(()=>{});return false;}
     finally{
-      this.busy=false;this.paint();
+      this.busy=false;this.paint();done();
       // Keys pressed while the move was being saved go on from where it left the board.
       for(const [ids,dx,dy] of this.queued.splice(0))this.nudge(ids,dx,dy);
       this.host.drainLive();
@@ -150,7 +151,8 @@ export class HomeCanvas {
   }
   settle(){const moving=this.moving;if(!moving)return;clearTimeout(moving.timer);this.moving=null;return this.save(copy(this.positions));}
   async replay(redo){
-    await this.settle();
+    // ⌘Z right after a move waits for that move to be saved.
+    this.settle();await this.saving;
     if(this.busy || this.drag || this.host.client.pendingWrites)return;
     const from=redo?this.redo:this.undo,to=redo?this.undo:this.redo,entry=from.at(-1);if(!entry)return;
     await this.host.refresh();

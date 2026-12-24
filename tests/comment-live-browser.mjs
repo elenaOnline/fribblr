@@ -61,7 +61,7 @@ try{
     },size);
     add(`${at}: a half-typed reply keeps its text, reference, caret and focus, then sends`,async t=>{
       const id=await t.post('Make it warmer');
-      await t.page.keyboard.type('Like @post');await t.page.locator('.cref-picker').waitFor();await t.page.keyboard.press('Enter');await t.page.keyboard.type('but softer');
+      await t.page.keyboard.type('Like @post');await t.page.locator('.cref-picker[data-open]').waitFor();await t.page.keyboard.press('Enter');await t.page.keyboard.type('but softer');
       for(let i=0;i<4;i++)await t.page.keyboard.press('ArrowLeft');for(let i=0;i<2;i++)await t.page.keyboard.press('Shift+ArrowLeft');
       const before=await t.typing();assert.equal(before.chips,1);assert.equal(before.selected.length,2);
       await op('setCommentStatus',{threadId:id,actor:AGENT,status:'working'});await t.add('Warm poster');await t.agent(id,'Added a warm version.','addressed');
@@ -99,7 +99,7 @@ try{
   add('a new comment not yet posted: the board stays live and the text stays',async t=>{
     await t.compose('Not posted yet');const before=await t.typing().catch(()=>null);await t.add('Meanwhile');await until('new item',()=>t.onBoard('Meanwhile'));assert.deepEqual(await t.typing(),before);
     // An open @ list stays open and usable.
-    await t.page.keyboard.type(' @seco');const list=t.page.locator('.cref-picker');await list.waitFor();await t.add('Later');await until('later item',()=>t.onBoard('Later'));assert.equal(await list.isVisible(),true);
+    await t.page.keyboard.type(' @seco');const list=t.page.locator('.cref-picker[data-open]');await list.waitFor();await t.add('Later');await until('later item',()=>t.onBoard('Later'));assert.equal(await list.isVisible(),true);
     await t.page.keyboard.press('Enter');const typed=await t.typing();assert.equal(typed.chips,1);assert.match(typed.text,/^Not posted yet .*Second/);
     await t.card.locator('[data-act=post]').click();await t.card.locator('.ct-state').waitFor();assert.equal((await t.msgs()),1);
   });
@@ -128,7 +128,7 @@ try{
     await t.agent(id,`New at the end. ${'words '.repeat(120)}`,'question');await until('new reply',async()=>await t.msgs()===7);await t.page.waitForTimeout(200);assert.ok(Math.abs(await top()-before)<=1,`edit box moved ${before} -> ${await top()}`);
   });
   add('an open @ list in a message edit follows its box',async t=>{
-    const id=await t.post('Edit me');await t.card.locator('.ct-msg').first().hover();await t.card.locator('[data-act=edit]').click();await t.page.keyboard.type(' @seco');const list=t.page.locator('.cref-picker');await list.waitFor();
+    const id=await t.post('Edit me');await t.card.locator('.ct-msg').first().hover();await t.card.locator('[data-act=edit]').click();await t.page.keyboard.type(' @seco');const list=t.page.locator('.cref-picker[data-open]');await list.waitFor();
     const y=async()=>(await t.card.locator('.ct-edit').boundingBox()).y,gap=async()=>Math.round((await list.boundingBox()).y-await y()),was=await gap(),from=await y();
     await op('setCommentStatus',{threadId:id,actor:AGENT,status:'working'});await until('status',async()=>await t.chip()==='Agent working');assert.ok(Math.abs(await y()-from)>5,'the box moved');assert.ok(Math.abs(await gap()-was)<=1,`list ${was} -> ${await gap()} from its box`);
     await t.page.keyboard.press('Enter');assert.equal(await t.card.locator('.ct-edit .cref').count(),1);

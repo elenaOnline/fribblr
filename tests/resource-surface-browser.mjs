@@ -73,7 +73,7 @@ try{
  eq(await size(),filled,'HTML fills the stage by default');eq(await plane(),{zoom:1,x:0,y:0},'Fill is 100% at the stage origin');
  eq(await page.locator('#reader-fill').getAttribute('aria-pressed'),'true','Fill is on in the pill');
  eq(await inner().locator('body').evaluate(()=>[innerWidth,innerHeight]),filled,'The page sees the window\'s real size');
- eq(await page.locator('#reader-window').evaluate(e=>{const s=getComputedStyle(e);return [s.borderTopWidth,s.paddingBottom,s.boxShadow,s.resize];}),['0px','0px','none','none'],'No outer card or resize control in Fill');
+ eq(await page.locator('#reader-window').evaluate(e=>{const s=getComputedStyle(e);return [s.borderTopWidth,s.paddingBottom,s.boxShadow,s.resize,s.borderRadius];}),['0px','0px','none','none','0px'],'No outer card or resize control in Fill');
  // The wide chart scrolls itself natively in Fill; the canvas stays put.
  await page.mouse.move(stage.x+stage.width/2,stage.y+stage.height/2);await page.mouse.wheel(0,300);await page.waitForTimeout(120);
  ok(await inner().locator('body').evaluate(()=>scrollY)>0,'A filled page scrolls natively');eq(await plane(),{zoom:1,x:0,y:0},'Scrolling a filled page never pans the canvas');
@@ -94,7 +94,8 @@ try{
  ok(Math.abs(chartPage.zoom-Math.min(1,stage.width/2360,stage.height/1822))<.001,`The pill switches to Fit page: ${chartPage.zoom}`);eq(await fitLabel(),'Fit page','and names it');
  await page.locator('#reader-fit').click();eq(await plane(),fit,'Clicked again, it returns to the top of the width');
  for(const id of ['reader-header','reader-path','reader-stepper','reader-file-versions','reader-fit','reader-fill'])ok(await page.locator('#'+id).isVisible(),id+' remains native');
- eq(await page.locator('#reader-window').evaluate(e=>{const s=getComputedStyle(e);return [s.borderTopWidth,s.paddingBottom,s.boxShadow,s.resize];}),['0px','0px','none','none'],'No outer card or resize control in resource Fit');
+ eq(await page.locator('#reader-window').evaluate(e=>{const s=getComputedStyle(e);return [s.borderTopWidth,s.paddingBottom,s.resize];}),['0px','0px','none'],'No outer card or resize control in resource Fit');
+ ok(await page.locator('#reader-window').evaluate(e=>getComputedStyle(e).boxShadow!=='none'),'fribblr: the resource itself is the slab');
  eq(await inner().locator('body').evaluate(e=>[document.scrollingElement.scrollWidth,innerHeight,document.scrollingElement.scrollHeight]),[2360,1822,1822],'Authored chart has no nested overflow');
  await inner().locator('#counter').click();eq(await inner().locator('#counter').textContent(),'Count 1','HTML remains interactive');
  await inner().locator('#field').fill('Still editing');
@@ -189,8 +190,9 @@ try{
  if(process.env.TINKA_FIT_VERIFY_SHOT)await page.screenshot({path:process.env.TINKA_FIT_VERIFY_SHOT});
  await page.screenshot({path:path.join(evidence,'resource-card-1160-fit-width-1920.png')});
  await page.locator('#reader-fit').click();await page.waitForTimeout(40);
- const cardFitP=await plane();
- ok(Math.abs(cardFitP.zoom-Math.min(cardStage.width/1160,cardStage.height/880))<.001&&cardFitP.zoom>1,`Toggling switches to uncapped Fit page: ${cardFitP.zoom}`);
+ // The strip under the item that its slab's side stands in (reader-canvas.js ownInsets).
+ const cardFitP=await plane(),slabRoom=13;
+ ok(Math.abs(cardFitP.zoom-Math.min(cardStage.width/1160,(cardStage.height-slabRoom)/880))<.001&&cardFitP.zoom>1,`Toggling switches to uncapped Fit page: ${cardFitP.zoom}`);
  eq([await fitLabel(),await page.locator('#reader-fit').getAttribute('aria-pressed')],['Fit page','true'],'Pill shows Fit page active');
  await page.keyboard.press('Shift+Digit0');await page.waitForTimeout(40);
  eq((await plane()).zoom,1,'⇧0 zooms to actual 100%');
@@ -205,7 +207,7 @@ try{
  eq([await page.locator('#reader-fit').getAttribute('aria-pressed'),await fitMenu()],['false',[['Fit width⇧1','false'],['Fit page⇧2','false']]],'Neither fit is highlighted when auto-open caps below explicit fits');
  await page.locator('#reader-fit').click();await page.waitForTimeout(40);
  const narrowPage=await plane();
- ok(Math.abs(narrowPage.zoom-narrowStage.height/800)<.001&&narrowPage.zoom>1,`Clicking Fit scales narrow image to Fit page past 100%: ${narrowPage.zoom}`);
+ ok(Math.abs(narrowPage.zoom-(narrowStage.height-slabRoom)/800)<.001&&narrowPage.zoom>1,`Clicking Fit scales narrow image to Fit page past 100%: ${narrowPage.zoom}`);
  eq([await fitLabel(),await page.locator('#reader-fit').getAttribute('aria-pressed')],['Fit page','true'],'Fit page is active');
  await page.locator('#reader-fit').click();await page.waitForTimeout(40);
  const narrowWidth=await plane();
