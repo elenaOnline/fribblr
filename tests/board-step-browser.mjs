@@ -185,7 +185,7 @@ try{
  assert.equal(await walk(),asSeen,'J follows the board as seen');checks++;
  await page.locator(`.workspace-card[data-placement="${s.a2}"] [data-open]`).first().evaluate(b=>b.click());await page.locator('#reader-dialog[open]').waitFor();
  await page.waitForFunction(()=>document.getElementById('reader-count').textContent.trim()==='2 / 8');
- ok((await page.locator('#reader-next').getAttribute('data-tip')).startsWith('Next: Seen a3'),'Next in an opened Tinka names the one seen next');
+ ok((await page.locator('#reader-next').getAttribute('data-tip')).startsWith('Next: Seen a3'),'Next in an opened item names the one seen next');
  await page.keyboard.press('Escape');await page.locator('#reader-dialog').waitFor({state:'hidden'});
  // The Grid lays Tinkas out in the saved order: stepping there goes card by card, on the board and in an opened Tinka.
  await page.locator('#board-info-toggle').click();await page.locator('[data-mode="grid"]').click();await page.keyboard.press('Escape');await page.waitForTimeout(150);

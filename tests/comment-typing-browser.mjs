@@ -290,7 +290,7 @@ try{
       await t.open(made.id);assert.equal((await t.box()).text,'more');await t.send();await until('the rest',async()=>(await bodies(made.id)).length===2);await until('an empty box',async()=>(await t.box()).text==='');await t.page.waitForTimeout(300);assert.deepEqual(await bodies(made.id),['Seen.','more']);assert.equal((await threads(t.id)).length,1);
     });
   }
-  add('a draft saved by Tinka 1.21 while it was sending is still understood',async t=>{
+  add('a draft saved by release 1.21 while it was sending is still understood',async t=>{
     const id=await t.start();await t.page.keyboard.type('Old words');await t.lose();await t.page.keyboard.type(' more');await t.closeCard();
     await t.page.evaluate(()=>{const key=Object.keys(sessionStorage).find(k=>k.endsWith('/comment-card-drafts')),all=JSON.parse(sessionStorage.getItem(key));for(const d of Object.values(all))d.sending={id:d.sending.id,text:'Old words'};sessionStorage.setItem(key,JSON.stringify(all));});
     await t.open(id);assert.equal((await t.box()).text,'more');
