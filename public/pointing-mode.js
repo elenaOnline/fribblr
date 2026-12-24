@@ -486,8 +486,8 @@ class PointingMode {
       this.sheet = r.sheet; this.ctx = r.ctx; this.sheet.hidden = false; this.sheet.dataset.tool = this.tool;
       // Zooming out never leaves the item while pointing (as on the board); leaving the mode gives it back.
       if (!this.savedReader || this.savedReader.key !== r.key) this.savedReader = {key: r.key, frame: info.frame, view: {...info.canvas.view}, fitted: info.canvas.fitted, expanded: !!info.canvas.expanded, scroll: r.scroll()};
-      // The composer now floats over the stage's foot: fit keeps the item above it (reader-canvas.js coverBottom), and
-      // the item can be moved up from under it.
+      // The composer now floats over the stage's foot: the item keeps its size and place, and can be moved up from
+      // under it (reader-canvas.js coverBottom).
       info.canvas.locked = true; info.canvas.gate?.reset?.(); if (info.canvas.resize) info.canvas.resize(); else info.canvas.apply?.();
     } else {
       const footer = document.querySelector('.canvas-footer');
@@ -525,7 +525,7 @@ class PointingMode {
     this.picker?.close();
     this.gallery.close(); this.pickMark(null);
     this.active = false;
-    clearTimeout(this.holdTimer); this.holding = null; this.board.drawnCards?.release();
+    clearTimeout(this.cardHoldTimer); this.holding = null; this.board.drawnCards?.release();
     pointingGuard.handler = null;
     this.readerKey?.setAttribute('aria-pressed', 'false');
     document.body.classList.remove('pointing-on');
@@ -725,7 +725,7 @@ class PointingMode {
       if (g.moved) {
         const dx = e.clientX - g.lastX, dy = e.clientY - g.lastY;
         // In the opened item a drag moves the content under the hand (its scroll), then the window (the reader's pan).
-        if (this.reader) { const left = this.reader.scrollBy(e.clientX, e.clientY, -dx, -dy); if (left.dx || left.dy) this.reader.info.canvas.panBy(-left.dx, -left.dy); this.schedule(); }
+        if (this.reader) { this.reader.move(e.clientX, e.clientY, -dx, -dy); this.schedule(); }
         else this.board.hooks.shiftViewport?.(dx, dy);
       }
       g.lastX = e.clientX; g.lastY = e.clientY;
@@ -1306,10 +1306,10 @@ class PointingMode {
   holdCard(c, wait = 0) {
     const id = !this.reader && c?.kind === 'placement' ? c.id : null;
     if (id === this.holding) return;
-    clearTimeout(this.holdTimer); this.holding = id;
+    clearTimeout(this.cardHoldTimer); this.holding = id;
     if (!id) return;
     const hold = () => this.board.drawnCards?.hold(id, () => { if (!this.active) return; this.prepareFor({...c, el: this.world.querySelector(`.workspace-card[data-placement="${CSS.escape(id)}"]`) || c.el}); this.refreshSnap(); });
-    if (wait) this.holdTimer = setTimeout(hold, wait); else hold();
+    if (wait) this.cardHoldTimer = setTimeout(hold, wait); else hold();
   }
   // Each source's request for a gesture on one card (or inside the opened item), with the way back to board units.
   innerRequests(tool, hits, field, g = this.gestureGeometry(tool, field), {hover = false} = {}) {

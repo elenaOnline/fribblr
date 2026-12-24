@@ -271,6 +271,15 @@ try{
     assert.ok(Math.abs(rec[0].targets[0].region.w-0.5)<0.02&&Math.abs(rec[0].targets[0].region.h-0.5)<0.02,`region follows the snap: ${JSON.stringify(rec[0].targets[0].region)}`);
     await page.keyboard.press(`${MOD}+a`);await page.keyboard.press('Backspace');
   });
+  await check('a wand mark made after a marquee is on the board too, not left on the sheet: it moves with a pan',async()=>{
+    await page.keyboard.press('Alt+KeyM');const a=await box(card('Login mock'));await page.keyboard.type('one ');
+    await page.mouse.move(a.x+20,a.y-14);await page.mouse.down();await page.mouse.move(a.x+a.width+15,a.y+a.height+12,{steps:8});await page.waitForTimeout(200);await page.mouse.up();
+    await page.keyboard.press('Alt+KeyW');await page.keyboard.type(' two ');await wave(await box(card('Hero B')));
+    const swath=page.locator('.pointing-marks .pointing-swath');assert.equal(await until(async()=>await swath.count()===1),true,'its canvas is made');
+    const x=(await swath.boundingBox()).x,at=(await box(card('Hero B'))).x;await page.mouse.wheel(60,0);await page.waitForTimeout(300);
+    const moved=(await box(card('Hero B'))).x-at;assert.ok(Math.abs(moved)>20&&Math.abs((await swath.boundingBox()).x-x-moved)<1.5,`moved with its card: ${moved}`);
+    await page.keyboard.press(`${MOD}+a`);await page.keyboard.press('Backspace');
+  });
   assert.deepEqual(errors,[],'page errors');
   await context.close();
 
