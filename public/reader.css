@@ -91,6 +91,10 @@
 
 /* The canvas: the window is a sheet that pans and zooms; the page never zooms. */
 #reader-dialog .reader-main { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; }
+/* A pan changes these on every step and only the stage's own background reads them. Inheriting them
+   would restyle everything in the opened Tinka each time. */
+@property --reader-pattern-x { syntax: "*"; inherits: false; }
+@property --reader-pattern-y { syntax: "*"; inherits: false; }
 #reader-dialog .reader-stage {
   position: relative; flex: 1; min-width: 0; min-height: 0; display: block; padding: 0; overflow: hidden; outline: none; touch-action: none;
   background-color: var(--bg-canvas); background-image: none;
