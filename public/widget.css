@@ -127,7 +127,7 @@ body:has(.reader-title-row[data-family="widget"]) #reader-window { --side: var(-
 .w-td:has(> :is(input, textarea, .w-tags > input, .w-link-cell > input, .w-share > input):focus), .w-line .w-slot:has(:is(input, textarea):focus) { border-radius: 7px; background: var(--surface-paper); box-shadow: inset 0 0 0 1px var(--line-seam), inset 0 -2px 0 var(--mark-blue); }
 .w-td > .w-choice { display: flex; width: 100%; height: 20px; }
 .w-col-number { text-align: right; } .w-col-number .w-th { margin-left: auto; padding: 0 8px 0 4px; } .w-col-number .w-number { text-align: right; }
-.w-col-check { text-align: center; } .w-td.w-col-check { padding: 7px 0 0; } .w-col-check .w-th { margin: 0 auto; padding: 0; } :is(.w-td, .w-slot).w-col-check .w-check { vertical-align: top; }
+.w-col-check { text-align: center; } .w-td.w-col-check { padding: 7px 0 0; } .w-col-check .w-th { margin: 0 auto; padding: 0; } :is(.w-td, .w-slot).w-col-check .w-check { vertical-align: top; } .w-col-check .w-th { position: relative; } .w-col-check .w-th > span { overflow: visible; } .w-col-check .w-th svg { position: absolute; left: 100%; }
 :is(.w-grip, .w-remove) { display: flex; align-items: center; justify-content: center; height: 33px; padding: 0; border: 0; background: transparent; color: var(--ink-2) !important; opacity: 0; }
 .w-grip { width: 18px; cursor: grab; } .w-grip svg { stroke-width: 2; } .w-remove { width: 26px; }
 :is(.w-tr, .w-line, .w-card):is(:hover, :focus-within) :is(.w-grip, .w-remove) { opacity: 1; } :is(.w-grip, .w-remove):hover { color: var(--ink) !important; }
@@ -188,6 +188,7 @@ body.widget-page { margin: 0; background: var(--surface-paper); } .widget-page m
 /* The card's own buttons stay in its header line: never over a control. Zoomed out they grow upwards, off the card. */
 #world .workspace-card[data-family="widget"] > .workspace-tile-toolbar { top: 4px; right: 34px; bottom: auto; transform-origin: bottom right; padding: 0; } #world .workspace-card[data-family="widget"] > .workspace-tile-toolbar button { height: 28px; }
 /* The dialogs that write, edit and save one. */
-.widget-dialog .widget-source { min-height: 220px; font: 13px/1.5 var(--font-mono, ui-monospace, monospace); white-space: pre; overflow-x: auto; tab-size: 2; }
+.workspace-dialog.widget-dialog:not(.workspace-dialog-compact) { width: min(660px, calc(100vw - 24px)); }
+.widget-dialog .widget-source { height: 19lh; max-height: max(120px, calc(100dvh - 430px)); min-height: 0; font: 12.5px/1.5 var(--type-mono); white-space: pre; overflow-x: auto; tab-size: 2; }
 .widget-dialog .workspace-hint { margin: 0; color: var(--ink-2); font-size: 13px; }
 .widget-dialog .widget-tick { display: flex; align-items: center; gap: 8px; } .widget-dialog .widget-tick[hidden] { display: none; } .widget-dialog .widget-tick input { width: auto; margin: 0; }
