@@ -57,6 +57,12 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement.textContent), "Stop", "The focus goes on to the button that took its place"); const far = () => timer.innerText(); assert.match(await far(), /So far\s+0/); await page.clock.runFor(185000); await until(async () => /So far\s+3/.test(await far()), true, "Three minutes on"); assert.equal(await fits("timer"), true);
   await timer.locator(".w-button:visible", {hasText: "Stop"}).click(); await until(async () => (await data("timer")).log.map(r => r.minutes), [3]); assert.equal(await timer.locator(":visible", {hasText: "So far"}).count(), 0);
 
+  step("renaming a person by hand renames them where they were chosen; one undo");
+  await tool("widget.make", {boardId: "b", x: 0, y: 700, widget: "# Hours\nprojects(name)\n- Thesis\n- Garden\nlog(project projects.name, on date = 2026-01-05, hours number, next date = on + 1 week)\n- Thesis | 2026-01-05 | 3\n- Garden | 2026-01-06 | 1\n---\ntable projects\ntable log\ncalendar log by next"});
+  const hours = w("hours"), chosen = async () => (await data("hours")).log.map(r => r.project); await hours.locator(".w-tr").first().waitFor({state: "attached"}); await hours.scrollIntoViewIfNeeded();
+  const first = hours.locator(".w-table").first().locator("textarea").first(); await first.focus(); await first.fill("Dissertation"); await page.keyboard.press("Enter"); await until(chosen, ["Dissertation", "Garden"]);
+  assert.match(await hours.locator(".w-table").nth(1).innerText(), /Dissertation/); await page.keyboard.press("Escape"); await page.keyboard.press("Meta+z"); await until(chosen, ["Thesis", "Garden"]); assert.equal((await data("hours")).projects[0].name, "Thesis");
+
   step("a new width refits the height, by hand and undone"); await until(() => fits("timer"), true); const wide = await place("timer");
   await op("updatePlacement", {boardId: "b", placementId: wide.id, patch: {width: 260}}); const narrow = await place("timer"); assert.ok(narrow.height > wide.height, `${wide.height} → ${narrow.height}`); await page.clock.runFor(4000); await until(async () => Math.round((await timer.boundingBox()).width) < 300, true); await until(() => fits("timer"), true, "Nothing is cut off");
   assert.deepEqual(errors, []); console.log("Widget rows have their own buttons, timers count once started, titles keep their order, and cards refit.");

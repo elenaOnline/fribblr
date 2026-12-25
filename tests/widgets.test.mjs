@@ -37,7 +37,7 @@ async function fixture(t) {
 
 // Every fenced description in the guide. The parts it names that are not built yet fail here until they are.
 test('every example description in the guide compiles and can be put on a board', async t => {
-  assert.equal(examples.length, 3);
+  assert.equal(examples.length, 2);
   const f = await fixture(t);
   for (const text of examples) {
     const spec = compile(text);
@@ -182,7 +182,7 @@ test('the CLI: make on standard input, read, set, add, remove, edit, save, libra
   const ok = (args, input) => { const out = run(args, input); assert.equal(out.status, 0, `${args.join(' ')}\n${out.stderr}${out.stdout}`); return out.stdout; };
   const config = ['--config', f.file];
   assert.match(ok(['make', 'home', ...config], examples[0]), /itemId: weekly-chores/);
-  assert.match(ok(['make', 'home', ...config], examples[2]), /itemId: time-log/);
+  assert.match(ok(['make', 'home', ...config], examples[1]), /itemId: time-log/);
   const commands = blocks('sh').flatMap(block => block.split('\n')).filter(line => /^node cli\.mjs widget (?!make BOARD --config PATH <<)/.test(line));
   assert(commands.length >= 7);
   for (const line of commands) {
@@ -191,7 +191,7 @@ test('the CLI: make on standard input, read, set, add, remove, edit, save, libra
   }
   assert.match(ok(['read', 'weekly-chores', ...config]), /r1 \| Dishes \| Ana \| .* \| x/);
   assert.match(ok(['library', 'chores', ...config]), /chores\(name/);
-  ok(['edit', 'weekly-chores', '--old', 'sort due', '--new', 'sort -due', ...config]);
+  ok(['edit', 'weekly-chores', '--old', 'sort done, due', '--new', 'sort -due', ...config]);
   assert.match((await f.content('weekly-chores')).widget, /table chores sort -due/);
   ok(['edit', 'weekly-chores', '--title', 'Renamed', ...config]);
   assert.equal((await getItemSnapshot(f.config, 'weekly-chores')).title, 'Renamed');

@@ -628,11 +628,11 @@ export class WidgetView {
   }
   calendar(node, prefix, key) {
     const calendar = newCalendar(this.months.get(key) || today()), body = h("div", "w-lines w-day-rows", {role: "list"}), title = h("span", "w-day"), el = h("div", "w-calendar", {role: "group", "aria-label": node.label || node.def.label}); calendar.setAttribute("data-w", "");
-    const day = () => this.months.get(key) || today(), shown = node.show ? node : {...node, show: node.def.columns.filter(c => c.name !== node.by).map(c => c.name)};
-    const rows = this.rows(shown, prefix, key, {holder: body, order: s => shownRows(shown, s).filter(({row}) => row[node.by] === day()), build: id => this.line(shown, prefix, id, body)});
-    const add = node.fixed ? null : this.adder(node, prefix, {preset: () => ({[node.by]: day()})}); let scope;
+    const by = node.def.columns.find(c => c.name === node.by), dated = (row, s) => rowValue(node.def, by, row, s), day = () => this.months.get(key) || today(), shown = node.show ? node : {...node, show: node.def.columns.filter(c => c.name !== node.by).map(c => c.name)};
+    const rows = this.rows(shown, prefix, key, {holder: body, order: s => shownRows(shown, s).filter(({row}) => dated(row, s) === day()), build: id => this.line(shown, prefix, id, body)});
+    const add = node.fixed || by.expr ? null : this.adder(node, prefix, {preset: () => ({[node.by]: day()})}); let scope;
     el.append(calendar, title, body, ...(add ? [add.el] : []));
-    const mark = () => { if (!scope) return; const dates = new Map(); for (const {row} of shownRows(node, scope)) if (row[node.by]) dates.set(row[node.by], (dates.get(row[node.by]) || 0) + 1); for (const d of calendar.querySelectorAll("ui-calendar-day")) { const n = dates.get(d.getAttribute("value")) || 0; if ((d.dataset.count || "") !== (n ? String(Math.min(n, 3)) : "")) n ? d.dataset.count = Math.min(n, 3) : delete d.dataset.count; } };
+    const mark = () => { if (!scope) return; const dates = new Map(); for (const {row} of shownRows(node, scope)) { const on = dated(row, scope); if (on) dates.set(on, (dates.get(on) || 0) + 1); } for (const d of calendar.querySelectorAll("ui-calendar-day")) { const n = dates.get(d.getAttribute("value")) || 0; if ((d.dataset.count || "") !== (n ? String(Math.min(n, 3)) : "")) n ? d.dataset.count = Math.min(n, 3) : delete d.dataset.count; } };
     calendar.addEventListener("valuechange", e => { if (e.detail.value) { this.months.set(key, e.detail.value); this.update(); } });
     calendar.addEventListener("monthchange", () => requestAnimationFrame(mark));
     new MutationObserver(mark).observe(calendar, {childList: true, subtree: true});

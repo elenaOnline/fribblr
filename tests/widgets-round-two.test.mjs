@@ -196,3 +196,69 @@ test('check reads a description, tries a button, and places nothing', async t =>
   assert.equal((await getBoardSnapshot(f.config, 'home')).placements.length, 0);
   await assert.rejects(f.call('check', {widget: 'a(n)\n---\ntabel a'}), /Did you mean table/);
 });
+
+// ---- What the first fresh agents wrote and expected ----
+
+test('quotes inside braces, a quoted option in a row, and a day by its own name', () => {
+  const {spec, data} = read(`n number = 2
+bags(date = today, bag Suitcase|"Wash bag")
+- today-1 | "Wash bag"
+- | Suitcase
+---
+text "{if(n > 1, "It is a tie", "No")}"
+table bags`);
+  assert.match(outline(spec, data), /^text: It is a tie/); assert.deepEqual(data.bags.map(r => [r.date, r.bag]), [[day(-1), 'Wash bag'], [day(0), 'Suitcase']]);
+  assert.match(spec.text, /text "\{if\(n > 1, "It is a tie", "No"\)\}"/, 'the description stays as it was written');
+});
+
+test('spans, weeks and months', () => {
+  const {spec, data} = read(`renews date = 2026-01-31
+next date = renews + 1 month
+later date = renews + 2 weeks
+start time = 9:00
+end time = start + 30 minutes
+long number h = 1.5
+over check = long > 80 minutes
+under check = long > 2 hours
+start_of_week = week(2026-12-25)
+first_day = month(2026-12-25)
+named = weekday(2026-12-25)
+friday check = weekday(2026-12-25) = Friday
+step = choose(3, 1, 3, 7, 14)
+bags = ceil(2.1)
+l(d date)
+- 2026-01-01
+- 2026-02-01
+---
+timeline l by d`);
+  const said = outline(spec, data); assert.ok(said);
+  const values = compile(`${spec.text.split('---')[0]}---\n${'next later end over under start_of_week first_day named friday step bags'.split(' ').map(n => `stat ${n}`).join('\n')}`);
+  assert.deepEqual(values.errors, []);
+  const lines = outline(values, startingData(values)).split('\n').map(l => l.split(': ')[1]);
+  assert.match(lines[0], /^28 Feb/); assert.match(lines[1], /^14 Feb/); assert.deepEqual([lines[2], lines[3], lines[4]], ['09:30', 'Yes', 'No']);
+  assert.match(lines[5], /^21 Dec/); assert.match(lines[6], /^1 Dec/); assert.deepEqual(lines.slice(7), ['Fri', 'Yes', '7', '3']);
+  assert.match(compile('minutes number\nx check = minutes > 2 hours\n---\nstat x').errors[0].message, /minutes has no unit/);
+});
+
+test('renaming a person renames them where their name is chosen, and one undo takes it all back', () => {
+  const {spec, data} = read('projects(name)\n- Thesis\n- Garden\nlog(project projects.name, hours number)\n- Thesis | 3\n- Garden | 1\ncurrent projects.name = Thesis\n---\ntable log');
+  const set = value => applyChanges(spec, data, [{set: 'projects.r1.name', value}]), done = set('Essay');
+  assert.deepEqual([done.data.log.map(r => r.project), done.data.current], [['Essay', 'Garden'], 'Essay']);
+  assert.deepEqual(applyChanges(spec, done.data, done.inverse).data, data);
+  assert.deepEqual(set('Garden').data.log.map(r => r.project), ['Thesis', 'Garden'], 'two of one name are not made into one');
+  assert.deepEqual(set('').data.log.map(r => r.project), ['Thesis', 'Garden']);
+});
+
+test('nobody presses a button that is not shown; blank clears; a timeline and a calendar go by a worked-out date', async t => {
+  const f = await fixture(t), id = await f.make('# T\nstarted datetime\ndue date = 2026-01-05\nlog(on date, next date = on + 7)\n- 2026-01-01\n---\nrow when started\n  button "Stop" add log 2026-02-02; set started = blank\ntimeline log by next\ncalendar log by next');
+  await assert.rejects(f.call('data', {itemId: id, press: 'Stop'}), /not shown now/);
+  await f.call('data', {itemId: id, set: {started: 'now'}}); await f.call('data', {itemId: id, press: 'Stop'}); assert.equal((await f.data(id)).log.length, 2);
+  await f.call('data', {itemId: id, set: {due: 'blank'}}); assert.equal((await f.data(id)).due, null);
+  assert.match(String((await f.call('read', {itemId: id, what: 'outline'})).outline), /timeline log: 2 rows; next[^]*8 Jan[^]*calendar log by next: 2 dated/);
+});
+
+test('adding from another list adds a row for each of its rows', () => {
+  const w = read('habits(name, times number, goal number = 3)\n- Read | 4\n- Run | 1\npast(week date, habit, times number, met check)\n---\ntable habits\nbutton "File" add past {week(today)} | {habits.name} | {habits.times} | {habits.times >= habits.goal}; set habits.times = 0\nbutton "File some" add past today | {habits.name} where habits.times > 2');
+  const filed = press(w, 'File'); assert.deepEqual(filed.past.map(r => [r.id, r.habit, r.times, r.met]), [['r1', 'Read', 4, true], ['r2', 'Run', 1, false]]); assert.deepEqual(filed.habits.map(r => r.times), [0, 0]);
+  assert.deepEqual(press(w, 'File some').past.map(r => r.habit), ['Read']);
+});

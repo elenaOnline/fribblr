@@ -238,7 +238,9 @@ export function applyChanges(spec, before, changes, {lenient = false} = {}) {
       if (!column) refuse(`${hit.list} has no column ${name}. Its columns: ${hit.def.columns.filter(c => !c.expr).map(c => c.name).join(", ")}.`);
       if (column.expr) refuse(`${path} is worked out; change what it is made of.`);
       const row = hit.rows[hit.index];
-      write(row, name, row[name], named(path, () => toValue(column.type, flat(change.value))), change, path);
+      const old = row[name], value = named(path, () => toValue(column.type, flat(change.value)));
+      write(row, name, old, value, change, path);
+      if (!Object.hasOwn(change, "was") && row[name] === value) follow(hit.list, name, old, value, hit.rows);
     } else if (change.add !== undefined) {
       const path = String(change.add), def = findDef(spec, path);
       if (def?.kind !== "list") refuse(`${path} is not a list. Lists here: ${listPaths(spec).join(", ") || "none"}.`);
@@ -254,6 +256,15 @@ export function applyChanges(spec, before, changes, {lenient = false} = {}) {
       const [row] = hit.rows.splice(hit.index, 1), at = change.before ? hit.rows.findIndex(r => r.id === change.before) : hit.rows.length;
       hit.rows.splice(at, 0, row); inverse.push({move: path, before: after});
     } else refuse("A change is set, add, remove or move.");
+  }
+  /** Renaming what a people.name column names renames it there too, or its rows would be nobody's. Not when two rows share the name, or it was another's already. */
+  function follow(list, name, old, value, rows) {
+    if (typeof old !== "string" || typeof value !== "string" || !old || !value || old === value || rows.filter(r => r[name] === value).length > 1 || rows.some(r => r[name] === old)) return;
+    for (const {def, path} of eachDef(spec)) {
+      const home = path.slice(0, path.length - def.name.length), names = c => c?.type?.from && `${home}${c.type.from.list}` === list && c.type.from.column === name;
+      if (def.kind === "value" && names(def)) { const [at, key] = container(data, path); if (at[key] === old) write(at, key, old, value, {}, path); }
+      if (def.kind === "list") for (const c of def.columns.filter(names)) for (const row of readAt(data, path)) if (row[c.name] === old) write(row, c.name, old, value, {}, `${path}.${row.id}.${c.name}`);
+    }
   }
   /** Puts a row in. It gets the id it asks for when that is new to the list, or its own and it comes `back`. */
   function put(def, path, {row: cells, id: asked, back, before}) {
@@ -312,12 +323,13 @@ export function actionChanges(spec, data, actions, prefix = "", row = null) {
     } else if (action.do === "set") { for (const {row: on} of each) if (!gone.has(`${action.list}.${on.id}`)) changes.push({set: `${action.list}.${on.id}.${action.column}`, value: run(action.expr, {...scope, rows: action.row ? rows : [...rows, {$row: on}]})}); }
     else if (action.do === "remove") { for (const {row: on} of each) if (!gone.has(`${action.list}.${on.id}`)) { gone.add(`${action.list}.${on.id}`); changes.push({remove: `${action.list}.${on.id}`}); } }
     else if (action.do === "add") {
-      const def = findDef(spec, action.list), cells = Object.fromEntries(Object.entries(action.cells).map(([key, value]) => {
+      const def = findDef(spec, action.list), top = nextId(now, action.list), sources = action.from ? rowsOf(scope, action.from, action).map(({row: on}) => ({...scope, rows: [...rows, {$row: on}]})) : [scope];
+      sources.forEach((scope, i) => { const cells = Object.fromEntries(Object.entries(action.cells).map(([key, value]) => {
         const {type} = def.columns.find(c => c.name === key), only = value?.words?.filter(w => typeof w !== "string" || w.trim());
         const given = !value?.words ? value : only.length === 1 && typeof only[0] !== "string" ? run(only[0], scope) : sayWords(value.words, scope);
         return [key, ["date", "time", "datetime"].includes(type.t) && given !== null ? named(`${action.list}.${key}`, () => toValue(type, given)) : given];   // "now" is this minute, here and on the server
       }));
-      changes.push({add: action.list, row: cells, id: nextId(now, action.list)});
+      changes.push({add: action.list, row: cells, id: `r${Number(top.slice(1)) + i}`}); });
     }
     if (spent(scope)) refuse("This button has too much to work out at once. Nothing was changed.");   // blanks would be written over what is there
     all.push(...changes); if (!changes.length) idle.push(action.text);
@@ -330,8 +342,10 @@ function withValue(data, path, value) { const [head, ...rest] = path.split(".");
 /** Every button, used widgets' included: {label, prefix, node, spec}, and `list` when it is on every row of one. */
 export function buttonsOf(spec, prefix = "") {
   const one = (node, list) => ({label: node.label, prefix, node, spec, ...(list ? {list} : {})});
-  const walk = nodes => nodes.flatMap(node => node.part === "button" ? [one(node)] : node.part === "use" ? buttonsOf(node.def.spec, `${prefix}${node.name}.`) : [...(node.buttons || []).map(b => one(b, node.list)), ...walk(node.children || [])]);
-  return walk(spec.view);
+  // `under`: the conditions of the parts it is in, each with the data it reads. Nobody can press what they hide.
+  const walk = (nodes, over) => nodes.flatMap(node => { const under = node.when && node.part !== "button" ? [...over, {when: node.when, spec, prefix}] : over;
+    return node.part === "button" ? [{...one(node), under}] : node.part === "use" ? buttonsOf(node.def.spec, `${prefix}${node.name}.`).map(b => ({...b, under: [...under, ...b.under]})) : [...(node.buttons || []).map(b => ({...one(b, node.list), under})), ...walk(node.children || [], under)]; });
+  return walk(spec.view, []);
 }
 /** What pressing the button with this label changes, as actionChanges says it. One inside a used widget may be named by it too: "before.Reset". `row`: "topics.r2", for a button on every row. */
 export function pressChanges(spec, data, label, row) {
@@ -343,10 +357,12 @@ export function pressChanges(spec, data, label, row) {
   if (row !== undefined && hits.some(b => b.list)) { const cut = row.lastIndexOf("."), of = hits.filter(b => b.list && (cut < 0 || `${b.prefix}${b.list}` === row.slice(0, cut))); if (!of.length) refuse(`${JSON.stringify(wanted)} is on the rows of ${[...new Set(hits.filter(b => b.list).map(b => b.prefix + b.list))].join(", ")}, not of ${row.slice(0, cut)}.`); hits = of; }
   const does = b => `${full(b)}\n${b.list || ""}\n${b.node.actions.map(a => a.text).join(";")}`;
   if (new Set(hits.map(does)).size > 1) refuse(`${hits.length} buttons are labelled ${JSON.stringify(wanted)}: ${hits.map(b => JSON.stringify(full(b))).join(", ")}.${new Set(hits.map(full)).size < hits.length ? " Give them labels of their own with widget.edit." : " Give one as written here."}`);
-  const [{prefix, node, spec: own, list}] = hits, mine = prefix ? readAt(data, prefix.slice(0, -1)) : data;
+  const seen = b => b.under.every(({when, spec: s, prefix: at}) => holds(when, scopeOf(s, at ? readAt(data, at.slice(0, -1)) : data)));
+  const [{prefix, node, spec: own, list}, there = true] = [hits.find(seen) || hits[0], hits.some(seen)], mine = prefix ? readAt(data, prefix.slice(0, -1)) : data;
   if (list && row === undefined) refuse(`${JSON.stringify(wanted)} is on every row of ${prefix}${list}. Name the row too: ${prefix}${list}.${readAt(mine, list)[0]?.id || "r1"}.`);
   if (!list && row !== undefined) refuse(`${JSON.stringify(wanted)} is not on a row; press it alone.`);
   const on = list ? needRow(rowAt(own, mine, `${list}.${row.split(".").at(-1)}`), row) : null, pressed = on && on.rows[on.index];
+  if (!there) refuse(`${JSON.stringify(wanted)} is not shown now, so nobody could press it.`);
   if (node.when && !holds(node.when, {...scopeOf(own, mine), rows: pressed ? [{$row: pressed}] : []})) refuse(`${JSON.stringify(wanted)} is not shown ${pressed ? "on that row " : ""}now, so nobody could press it.`);
   return actionChanges(own, mine, node.actions, prefix, pressed);
 }
@@ -690,7 +706,7 @@ export function outline(spec, data, {rows: most = 5} = {}) {
       }
       case "board": { const rows = shownRows(node, scope), {lead} = leadOf(node);
         say(`board ${node.list}${named} by ${node.by}: ${optionsOf(columnOf(node, node.by).type, scope).map(o => { const list = rows.filter(({row}) => row[node.by] === o.value); return `${o.value} (${list.length})${list.length ? ` ${list.slice(0, 3).map(({row}) => show(rowValue(node.def, lead, row, scope))).join(", ")}${list.length > 3 ? ", …" : ""}` : ""}`; }).join(" / ")}`); onRows(); break; }
-      case "calendar": { const rows = shownRows(node, scope).filter(({row}) => row[node.by]); say(`calendar ${node.list}${named} by ${node.by}: ${rows.length} dated`); onRows(); break; }
+      case "calendar": { const rows = shownRows(node, scope).filter(({row}) => rowValue(node.def, columnOf(node, node.by), row, scope)); say(`calendar ${node.list}${named} by ${node.by}: ${rows.length} dated`); onRows(); break; }
       case "progress": { const {value, max, text} = progressOf(node, scope); say(`progress${node.labelled ? ` "${label}"` : ""}: ${text} (${max ? Math.round(value / max * 100) : 0}%)${tone(node, scope)}`); break; }
       case "stat": say(`stat${label ? ` "${label}"` : ""}: ${figureOf(node, scope)}${tone(node, scope)}`); break;
       case "chart": { const {line, points, more, name, say: read} = chartOf(node, scope), of = line && points.length > 6 ? [...points.slice(0, 2), null, ...points.slice(-2)] : points;
