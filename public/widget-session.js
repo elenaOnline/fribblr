@@ -36,24 +36,28 @@ export class WidgetSession {
     void this.flush();
     return done.added;
   }
+  /** Once the change on its way has been answered, either way. */
+  settled() { return this.onWay?.then(() => {}, () => {}); }
   get busy() { return !!this.sending || this.queue.length > 0; }
   async flush() {
     if (this.sending || !this.queue.length) return;
     // Several quick changes with one label (a slider's steps) travel and undo together.
-    const label = this.queue[0].label, batch = {label, changes: []};
-    while (this.queue[0]?.label === label) batch.changes.push(...this.queue.shift().changes);
+    // One already sent goes again as it was, under its own operation id: the server may have saved it before it went away.
+    const batch = this.queue.shift(), {label} = batch;
+    if (!batch.operationId) { while (this.queue[0]?.label === label && !this.queue[0].operationId) batch.changes.push(...this.queue.shift().changes); batch.operationId = crypto.randomUUID(); }
     this.sending = batch;
     let response;
-    try { response = await this.send(this.itemId, {changes: batch.changes, lenient: true}); }
+    try { response = await (this.onWay = this.send(this.itemId, {changes: batch.changes, lenient: true, operationId: batch.operationId})); }
     catch (error) {
       this.sending = null;
-      if (error.status) { this.failed(error.message); this.refresh(); return this.flush(); }   // refused: what the server holds stands
+      // A server in trouble (5xx) is asked again a few times; one that says no (4xx) is not.
+      if (error.status && (error.status < 500 || (this.tries = (this.tries || 0) + 1) > 4)) { this.tries = 0; this.failed(error.message); this.refresh(); return this.flush(); }   // refused: what the server holds stands
       this.queue.unshift(batch);                                       // not reached: keep it and try again
       if (!this.offline) { this.offline = true; this.failed("Not saved yet. Trying again."); }
       clearTimeout(this.retry); this.retry = setTimeout(() => void this.flush(), RETRY);
       return;
     }
-    this.offline = false; this.sending = null;
+    this.offline = false; this.tries = 0; this.sending = null;
     const {result, revision} = response;
     // Another window may have taken the row id meanwhile: later changes follow the id the server gave.
     const asked = batch.changes.filter(c => c.add !== undefined).map(c => `${c.add}.${c.id}`);
