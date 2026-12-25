@@ -5056,7 +5056,7 @@
     },
     {
       "name": "widget.data",
-      "description": "Change single values and rows. set {\"tasks.r2.status\": \"done\", \"budget\": 900}; add {\"tasks\": [\"Dishes | Ana\"]}; remove [\"tasks.r2\"]; move {\"tasks.r2\": \"r1\"} puts r2 before r1 (null: last).",
+      "description": "Change single values and rows. set {\"tasks.r2.status\": \"done\", \"budget\": 900}; add {\"tasks\": [\"Dishes | Ana\"]}; remove [\"tasks.r2\"]; move {\"tasks.r2\": \"r1\"} puts r2 before r1 (null: last); press \"Log today\" does what that button does.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -5081,6 +5081,9 @@
           },
           "move": {
             "type": "object"
+          },
+          "press": {
+            "type": "string"
           }
         },
         "required": [
@@ -5123,6 +5126,10 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 1000
+          },
+          "undo": {
+            "type": "boolean",
+            "description": "Also return the updateWidget change that takes this back."
           }
         },
         "required": [

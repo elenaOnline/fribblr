@@ -120,6 +120,14 @@ try {
   await frame.locator(".w-tr").nth(0).locator("ui-checkbox").click(); await until(async () => (await rows("weekly-chores")).chores[0].done ?? false, false, "A check in the opened view saves");
   await page.waitForFunction(() => document.querySelector('#world [data-widget="weekly-chores"] .w-progress-text').textContent === "2 of 5"); await page.keyboard.press("Escape"); await page.locator("#reader-dialog").waitFor({state: "hidden"});
 
+  step("undo of a changed description keeps the row an agent added after it");
+  const stored = async () => (await getBoardSnapshot(config, "home-board")).items["weekly-chores"].content, had = await stored();
+  await face.hover(); await face.locator("[data-item-controls]").click(); await page.getByRole("menuitem", {name: /Edit description/}).click();
+  await page.locator(".widget-source").fill("# Weekly chores\nchores(name)\n---\ntable chores"); await page.locator(".widget-dialog [type=submit]").click(); await page.locator(".widget-dialog").waitFor({state: "hidden"});
+  await page.getByText(/Cleared, .* Undo brings it back\./).first().waitFor(); await tool("widget.data", {itemId: "weekly-chores", add: {chores: ["Late"]}}); await face.locator(".w-tr").nth(had.data.chores.length).waitFor();
+  await page.locator("#viewport").focus(); await page.keyboard.press("Meta+z"); for (let i = 0; i < 60 && (await stored()).widget !== had.widget; i++) await page.waitForTimeout(50);
+  const back = await stored(); assert.deepEqual(back.data.chores.slice(0, -1), had.data.chores); assert.equal(back.data.chores.at(-1).name, "Late"); await tool("widget.data", {itemId: "weekly-chores", remove: [`chores.${back.data.chores.at(-1).id}`]});
+
   step("save to the library and place a copy on another board, by hand");
   await face.hover(); await face.locator("[data-item-controls]").click(); await page.getByRole("menuitem", {name: /Save to library/}).click();
   await page.locator(".widget-dialog [name=name]").fill("chores"); await page.locator(".widget-dialog [type=submit]").click(); await page.locator(".widget-dialog").waitFor({state: "hidden"});

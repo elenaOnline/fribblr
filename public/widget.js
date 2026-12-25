@@ -12,7 +12,7 @@ import "./vendor/ui-sdk/web/tabs.js";
 import "./vendor/ui-sdk/web/collapsible.js";
 import "./vendor/ui-sdk/web/progress.js";
 import "./vendor/ui-sdk/web/calendar.js";
-import {Mistake, holds, linkOf, optionsOf, rowValue, run, sayWords, scopeOf, show, showDay, today, toValue, findDef} from "./widget-language.js";
+import {Mistake, holds, linkOf, optionsOf, rowValue, run, sayWords, scopeOf, show, showDay, spent, SPENT, today, toValue, findDef} from "./widget-language.js";
 import {SIZE, actionChanges, cardLines, chartOf, foldKey, foldOpen, inner, keyOf, leadOf, matching, partGroups, progressOf, readAt, rowTone, shownColumns, shownRows, tableWidths, totalOf, wantedBy, widthIn, widthOf} from "./widget-data.js";
 import {menuRadioGroup, menuSeparator, menuItem, openMenu, openOnChecked, sharedMenu, sharedPopover} from "./popups.js";
 import {onSegmented, segmentedHTML, setSegmented} from "./ui-segmented.js";
@@ -229,6 +229,7 @@ export class WidgetView {
       this.host.replaceChildren(...this.parts.map(p => p.el));
     }
     const scope = scopeOf(spec, data); for (const part of this.parts) part.update(scope);
+    if (spent(scope)) this.host.prepend(this.spent ||= h("p", "w-note", {}, SPENT)); else this.spent?.remove();
   }
   // `prefix` is where the part's data lives ("before." inside a used widget); `key` names the part in this view.
   part(node, spec, prefix, key) {
@@ -335,10 +336,9 @@ export class WidgetView {
   }
   button(node, prefix) {
     const el = h("button", "w-key w-button", {type: "button", "data-w": true, "data-height": "raised"}, node.label);
-    const at = path => prefix + path;
     let scope; el.addEventListener("click", () => {
-      const changes = actionChanges(scope.spec, scope.data, node.actions).map(c => Object.fromEntries(Object.entries(c).map(([k, v]) => [k, ["set", "add", "remove"].includes(k) ? at(v) : v])));
-      if (changes.length) this.change(changes, node.label);
+      try { const changes = actionChanges(scope.spec, scope.data, node.actions, prefix); if (changes.length) this.change(changes, node.label); }
+      catch (error) { if (!(error instanceof Mistake)) throw error; this.session.failed(error.message); }
     });
     return {el, update: s => { scope = s; }};
   }

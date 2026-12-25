@@ -2,8 +2,9 @@
 // Used by the server and the page alike (no DOM), beside widget-language.js.
 //
 // Data is plain JSON on the item: {tasks: [{id: "r1", name: "…"}], budget: 1200, before: {items: […]}}. Rows have
-// short ids, so a change names one cell ("tasks.r2.status") and two writers only meet when they change the same one.
-import {compile, findDef, initialValue, fullRow, parseRow, toValue, show, cell, scopeOf, rowsOf, rowValue, overRows, order, words, optionsOf, run, holds, sayWords, Mistake} from "./widget-language.js";
+// short ids, so a change names one cell ("tasks.r2.status") and two writers only meet when they change the same one. A list
+// never uses an id twice: $ids keeps the highest it has used, for as long as no row shows it. $open holds the open folds.
+import {compile, findDef, initialValue, fullRow, parseRow, rowText, toValue, show, cell, scopeOf, rowsOf, rowValue, overRows, order, words, optionsOf, run, holds, sayWords, spent, SPENT, condition, Mistake} from "./widget-language.js";
 
 const clone = value => structuredClone(value);
 const refuse = message => { throw new Mistake(message); };
@@ -13,15 +14,31 @@ const container = (data, path, make = false) => {
   return [at, parts.at(-1)];
 };
 export const readAt = (data, path) => path.split(".").reduce((at, key) => at?.[key], data);
-export function nextId(rows, offset = 0) { return `r${rows.reduce((n, row) => Math.max(n, /^r(\d+)$/.test(row.id) ? Number(row.id.slice(1)) : 0), 0) + 1 + offset}`; }
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+export const idNumber = id => /^r[1-9]\d{0,11}$/.test(id) ? Number(id.slice(1)) : 0;
+const highest = rows => (Array.isArray(rows) ? rows : []).reduce((n, row) => Math.max(n, idNumber(row?.id)), 0);
+/** The highest row number a list has used, by rows gone since too. */
+export const topId = (data, path) => Math.max(idNumber(`r${data?.$ids?.[path]}`), highest(readAt(data, path)));
+export const nextId = (data, path) => `r${topId(data, path) + 1}`;
+/** Keeps `top` as used in this list, when no row in it shows that. */
+function keepTop(data, path, top) {
+  if (top > highest(readAt(data, path))) (data.$ids ||= {})[path] = top;
+  else if (data.$ids) { delete data.$ids[path]; if (!Object.keys(data.$ids).length) delete data.$ids; }
+}
+/** Rows with ids: the ones they were `given` with, where those hold, and new ones after `top`. */
+function numbered(def, rows, given = [], top = 0) {
+  const seen = new Set(), ids = rows.map((_, i) => { const id = given[i]?.id; return idNumber(id) && !seen.has(id) ? (seen.add(id), id) : null; });
+  let n = Math.max(top, highest([...seen].map(id => ({id}))));
+  return rows.map((row, i) => ({id: ids[i] || `r${++n}`, ...fullRow(def, row)}));
+}
 
 /** Every list and value with its path, used widgets included. */
 export function eachDef(spec, prefix = "") {
   return spec.data.flatMap(def => def.kind === "widget" ? eachDef(def.spec, `${prefix}${def.name}.`) : [{def, path: prefix + def.name}]);
 }
-/** The data a new widget starts with: its rows and defaults, then what the caller gives by name. */
+/** The data a new widget starts with: its rows and defaults, then what the caller gives by name (a copy: another's data, whole). */
 export function startingData(spec, given = {}) {
-  const data = {};
+  const data = {...bookkeeping(given)};
   const seedsOf = (s, prefix = "") => ({...Object.assign({}, ...s.data.filter(d => d.kind === "widget").map(d => seedsOf(d.spec, `${prefix}${d.name}.`))),
     ...Object.fromEntries(Object.entries(s.seeds).map(([path, value]) => [prefix + path, value]))});
   const seeds = seedsOf(spec);
@@ -29,54 +46,120 @@ export function startingData(spec, given = {}) {
     if (def.kind === "formula") continue;
     const [at, key] = container(data, path, true), handed = readAt(given, path) ?? given[path];
     if (def.kind === "value") at[key] = handed !== undefined ? named(path, () => toValue(def.type, handed)) : seeds[path] ?? initialValue(def);
-    else at[key] = (handed !== undefined ? rowsFrom(def, path, handed) : seeds[path] || []).map((row, i) => ({id: `r${i + 1}`, ...fullRow(def, row)}));
+    else { const top = topId(data, path); at[key] = handed !== undefined ? rowsFrom(def, path, handed, top) : numbered(def, seeds[path] || [], [], top); keepTop(data, path, top); }
   }
   const known = eachDef(spec).filter(({def}) => def.kind !== "formula").map(({path}) => path);
-  const walk = (value, prefix) => { for (const key of Object.keys(value || {})) { const path = prefix + key; if (known.includes(path)) continue; if (known.some(k => k.startsWith(`${path}.`)) && typeof value[key] === "object") walk(value[key], `${path}.`); else refuse(`Nothing here is named ${path}. It holds: ${known.join(", ")}.`); } };
+  const walk = (value, prefix) => { for (const key of Object.keys(value || {})) { const path = prefix + key; if (known.includes(path) || path === "$open" || path === "$ids") continue; if (known.some(k => k.startsWith(`${path}.`)) && typeof value[key] === "object") walk(value[key], `${path}.`); else refuse(`Nothing here is named ${path}. It holds: ${known.join(", ")}.`); } };
   walk(given, "");
   return data;
 }
+/** What data holds beside its lists and values. */
+function bookkeeping(data) {
+  const some = (all, keep) => { const own = Object.entries(all && typeof all === "object" ? all : {}).filter(([, value]) => keep(value)); return own.length ? Object.fromEntries(own) : null; };
+  const open = some(data?.$open, value => typeof value === "boolean"), ids = some(data?.$ids, value => idNumber(`r${value}`));
+  return {...(open ? {$open: open} : {}), ...(ids ? {$ids: ids} : {})};
+}
 const named = (path, action) => { try { return action(); } catch (error) { if (error instanceof Mistake && !error.message.startsWith(`${path}: `)) error.message = `${path}: ${error.message}`; throw error; } };
-function rowsFrom(def, path, input) {
+// A cell from outside is a word, a number, yes or no, or a list of tags; anything deeper would be stored as "[object Object]".
+const deep = value => !!value && typeof value === "object" && (!Array.isArray(value) || value.some(each => each && typeof each === "object"));
+const flatRow = row => { if (row && typeof row === "object") for (const [key, value] of Object.entries(row)) if (deep(value)) refuse(`${key} holds more than one cell can: ${JSON.stringify(value).slice(0, 60)}.`); return row; };
+function rowsFrom(def, path, input, top) {
   const list = Array.isArray(input) ? input : String(input).split("\n").map(s => s.trim().replace(/^[-*]\s+/, "")).filter(Boolean);
   if (list.length > 2000) refuse(`${path}: at most 2000 rows.`);
-  return list.map((row, i) => { try { return parseRow(def, row); } catch (error) { if (error instanceof Mistake) error.message = `${path} row ${i + 1}: ${error.message}`; throw error; } });
+  return numbered(def, list.map((row, i) => { try { return parseRow(def, flatRow(row)); } catch (error) { if (error instanceof Mistake) error.message = `${path} row ${i + 1}: ${error.message}`; throw error; } }), list, top);
 }
 /** The description with its data written in as starting rows and values, for the library. */
 export function withData(spec, data) {
-  const [head, ...tail] = spec.text.split(/^---$/m), lines = head.trim().split("\n"), own = [], nested = [];
+  const [head, ...tail] = spec.text.split(/^---$/m), lines = head.trim().split("\n"), own = [], nested = [], fresh = startingData(spec);
   for (const line of lines) {
     own.push(line);
     const def = spec.data.find(d => d.kind === "list" && new RegExp(`^${d.name}\\s*\\(`, "u").test(line));
     if (def) own.push(...rowLines(def, data[def.name]));
   }
   for (const {def, path} of eachDef(spec)) {
-    const now = readAt(data, path);
-    if (def.kind === "value") { if (JSON.stringify(now) !== JSON.stringify(initialValue(def))) nested.push(`${path} = ${cell(now)}`); }
-    else if (def.kind === "list" && path.includes(".") && now?.length) nested.push(path, ...rowLines(def, now));
+    const now = readAt(data, path), start = readAt(fresh, path);
+    if (def.kind === "value") { if (!same(now, start)) nested.push(`${path} = ${cell(now)}`.trimEnd()); }
+    // A used widget may have starting rows of its own: its list is named even when this one's is empty.
+    else if (def.kind === "list" && path.includes(".") && (now?.length || start.length)) nested.push(path, ...rowLines(def, now));
   }
   return [...own, ...nested, ...(tail.length ? ["---", tail.join("---").trim()] : [])].join("\n");
 }
-const rowLines = (def, rows = []) => rows.map(row => `- ${def.columns.filter(c => !c.expr).map(c => cell(row[c.name])).join(" | ").replace(/(?: \| )+$/, "")}`.trimEnd());
-/** After the description changes: what still fits is kept, new columns get their defaults, a renamed column keeps its values. */
+const rowLines = (def, rows = []) => rows.map(row => `- ${rowText(def, row)}`.trimEnd());
+/** The text is read again as it will be: null when it gives this data back, or the first list or value that comes back otherwise. */
+export function unlike(spec, data) {
+  const again = startingData(spec), spaced = value => JSON.stringify(value ?? null, (key, v) => key === "id" ? undefined : typeof v === "string" ? v.replace(/\s+/g, " ").trim() : v);
+  return eachDef(spec).find(({def, path}) => def.kind !== "formula" && spaced(readAt(again, path)) !== spaced(readAt(data, path)))?.path ?? null;
+}
+const stored = column => !column.expr && column.formula === undefined;
+/** The column of `was` whose values this one takes: its own name's, or that of the one it took the place of (a renamed column). */
+function cameFrom(def, was, name) {
+  const o = was?.columns?.[def.columns.findIndex(c => c.name === name)];
+  return o && stored(o) && !was.columns.some(c => c.name === name) && !def.columns.some(c => c.name === o.name) ? o.name : name;
+}
+const isRows = value => Array.isArray(value) && value.every(row => row && typeof row === "object");
+/**
+ * After the description changes: what still fits is kept, new columns get their defaults, a renamed column or list keeps its
+ * values. `lost` names every list, column and value that held something and is gone; `renamed` maps a list's new name to its old.
+ */
 export function carryData(spec, before, old) {
-  const data = {}, fresh = startingData(spec), lost = [];
+  const data = {...bookkeeping(before)}, fresh = startingData(spec), whole = [], cells = [], renamed = new Map(), lists = s => eachDef(s).filter(({def}) => def.kind === "list");
+  if (old) {
+    // One list gone and one new one with the same columns: that list, renamed.
+    const columns = def => def.columns.filter(stored).map(c => c.name).sort().join(), went = lists(old).filter(({path}) => findDef(spec, path)?.kind !== "list"), came = lists(spec).filter(({path}) => findDef(old, path)?.kind !== "list");
+    if (went.length === 1 && came.length === 1 && columns(went[0].def) === columns(came[0].def)) renamed.set(came[0].path, went[0].path);
+  }
+  const holds = value => !["null", '""', "[]", "false"].includes(JSON.stringify(value ?? null)), values = n => `${n} value${n === 1 ? "" : "s"}`;
   for (const {def, path} of eachDef(spec)) {
     if (def.kind === "formula") continue;
-    const [at, key] = container(data, path, true), was = def.kind === "list" && old ? findDef(old, path) : null;
-    const prior = readAt(before, path);
-    // A column that took the place of one that went is that column renamed.
-    const from = name => { const i = def.columns.findIndex(c => c.name === name), o = was?.columns?.[i]; return was?.kind === "list" && o && !o.expr && !was.columns.some(c => c.name === name) && !def.columns.some(c => c.name === o.name) ? o.name : name; };
-    const keep = (type, value, fallback, name) => { try { return toValue(type, value); } catch (error) { if (!(error instanceof Mistake)) throw error; if (lost.length < 8) lost.push(`${name}: ${show(value)}`); return fallback; } };
-    if (prior === undefined || (def.kind === "list") !== (Array.isArray(prior) && prior.every(r => r && typeof r === "object"))) { at[key] = readAt(fresh, path); continue; }
-    at[key] = def.kind === "value" ? keep(def.type, prior, initialValue(def), path)
-      : prior.map(row => ({id: row.id, ...Object.fromEntries(def.columns.filter(c => !c.expr).map(c => [c, row[from(c.name)]]).map(([c, value]) => [c.name, value === undefined ? initialValue(c) : keep(c.type, value, initialValue(c), `${path}.${row.id}.${c.name}`)]))}));
+    const [at, key] = container(data, path, true), source = renamed.get(path) ?? path, was = def.kind === "list" && old ? findDef(old, source) : null;
+    const prior = readAt(before, source), from = name => was?.kind === "list" ? cameFrom(def, was, name) : name;
+    const keep = (type, value, fallback, name) => { try { return toValue(type, value); } catch (error) { if (!(error instanceof Mistake)) throw error; cells.push(`${name}: ${show(value)}`); return fallback; } };
+    if (prior === undefined || (def.kind === "list") !== isRows(prior)) { at[key] = readAt(fresh, path); continue; }
+    if (def.kind === "value") { at[key] = keep(def.type, prior, initialValue(def), path); continue; }
+    const own = def.columns.filter(stored).map(c => [c, from(c.name)]), taken = new Set(own.map(([, name]) => name));
+    at[key] = prior.map(row => ({id: row.id, ...Object.fromEntries(own.map(([c, name]) => [c.name, row[name] === undefined ? initialValue(c) : keep(c.type, row[name], initialValue(c), `${path}.${row.id}.${c.name}`)]))}));
+    for (const c of was?.kind === "list" ? was.columns.filter(stored) : []) { const n = taken.has(c.name) ? 0 : prior.filter(row => holds(row[c.name])).length; if (n) whole.push(`${source}.${c.name} (${values(n)})`); }
   }
-  if (before?.$open) data.$open = clone(before.$open);
-  return {data, lost};
+  for (const {def, path} of old ? eachDef(old) : []) {
+    const prior = readAt(before, path), now = findDef(spec, path);
+    if (def.kind === "list") {
+      for (const [to, from] of [[path, path], ...renamed]) if (from === path) keepTop(data, to, Math.max(topId(before, path), topId(data, to)));
+      if (now?.kind !== "list" && ![...renamed.values()].includes(path) && prior?.length) whole.push(`${path} (${prior.length} row${prior.length === 1 ? "" : "s"})`);
+    } else if (def.kind === "value" && now?.kind !== "value" && holds(prior) && !same(prior, initialValue(def))) whole.push(`${path} (${show(prior, def.type).slice(0, 80)})`);
+  }
+  return {data, lost: [...whole, ...cells.slice(0, 8), ...(cells.length > 8 ? [`${cells.length - 8} more cells`] : [])], renamed};
+}
+/**
+ * The changes that turn `from` into `to`, two states of one widget. A list's are one change, {set, rows, was}: only the cells
+ * that differ, and what they were, so that rows and cells others have changed by the time it is applied stay theirs.
+ * `still(path, column)` false: that column's cells are put back whatever they hold by then.
+ */
+export function changesTo(spec, from, to, still = () => true) {
+  const changes = [];
+  for (const {def, path} of eachDef(spec)) {
+    const a = readAt(from, path), b = readAt(to, path);
+    if (def.kind === "formula" || b === undefined || same(a, b)) continue;
+    if (def.kind === "value") { changes.push({set: path, value: b, was: a ?? null}); continue; }
+    const had = new Map(a.map(row => [row.id, row])), has = new Set(b.map(row => row.id)), rows = [], was = a.filter(row => !has.has(row.id)), all = was.length || b.some(row => !had.has(row.id));
+    const pick = (row, names) => ({id: row.id, ...Object.fromEntries(names.map(name => [name, row[name] ?? null]))});
+    for (const row of b) {
+      const then = had.get(row.id), names = def.columns.filter(c => stored(c) && !same(then?.[c.name], row[c.name])).map(c => c.name);
+      if (!then) rows.push(row); else if (names.length || all) { rows.push(pick(row, names)); was.push(pick(then, names.filter(name => still(path, name)))); }
+    }
+    if (rows.length || was.length) changes.push({set: path, rows, was});
+  }
+  return changes;
+}
+/** Whether a cell put back into `spec` can be told from one written since, with the list now `now`: it held the same kind of value there. */
+export function stillThere(spec, now, {renamed}) {
+  return (path, name) => {
+    const def = findDef(spec, path), list = findDef(now, renamed.get(path) ?? path), from = list?.kind === "list" && cameFrom(def, list, name), column = from && list.columns.find(c => c.name === from && stored(c));
+    return !!column && (from === name || column.type.t === def.columns.find(c => c.name === name).type.t);
+  };
 }
 
 // ---- Changes. {set: path, value} · {add: list, row, before?} · {remove: "list.r2"} · {move: "list.r2", before: "r4"|null} ----
+// A whole list: {set: list, value: [row, …]}, or `rows` with their ids; with `was` beside `rows`, only what differs (changesTo).
 
 function rowAt(spec, data, path) {
   const cut = path.lastIndexOf("."), list = path.slice(0, cut), id = path.slice(cut + 1), def = findDef(spec, list);
@@ -88,28 +171,39 @@ const listPaths = spec => eachDef(spec).filter(({def}) => def.kind === "list").m
 const needRow = (hit, path) => { if (!hit) refuse(`${path} is not a row. Name it list.id, such as tasks.r2.`); if (hit.index < 0) refuse(`${hit.list} has no row ${hit.id}.${hit.rows.length ? ` Its rows: ${hit.rows.slice(0, 30).map(r => r.id).join(", ")}${hit.rows.length > 30 ? ", …" : ""}.` : " It is empty."}`); return hit; };
 
 /**
- * Applies changes in order to a copy. Returns {data, inverse, added}. `lenient` skips a change whose row has gone or whose
- * value moved on since (an undo, or a click on a row somebody just removed) instead of refusing.
+ * Applies changes in order to a copy. Returns {data, inverse, added}, `added` with one path for every add, null for one that
+ * was skipped. `lenient` skips a change whose row has gone or whose value moved on since (an undo, or a click on a row
+ * somebody just removed) instead of refusing. An add may ask for an id; when the list has used it, the row gets the next one
+ * and the changes after it follow.
  */
 export function applyChanges(spec, before, changes, {lenient = false} = {}) {
-  const data = clone(before), inverse = [], added = [];
+  const data = clone(before), inverse = [], added = [], names = new Map();
+  const attempt = action => { try { action(); } catch (error) { if (!(lenient && error instanceof Mistake)) throw error; } };
   for (const change of changes) {
-    try { one(change); } catch (error) { if (!(lenient && error instanceof Mistake)) throw error; }
+    const n = added.length, isAdd = change?.add !== undefined && change.set === undefined;
+    attempt(() => one(names.size ? renameRows(change, names) : change));
+    if (isAdd && added.length === n) added.push(null);
+    if (isAdd && change.id && added[n] !== `${change.add}.${change.id}`) names.set(`${change.add}.${change.id}`, added[n] ?? `${change.add}.${NOBODY}`);
   }
-  return {data, inverse, added};
+  return {data, inverse: inverse.reverse(), added};
   function one(change) {
+    if (!change || typeof change !== "object") refuse("A change is set, add, remove or move.");
     if (change.set !== undefined) {
       const path = String(change.set);
       if (path.startsWith("$open.")) { const key = path.slice(6); data.$open ||= {}; data.$open[key] = !!change.value; return; }
       const def = findDef(spec, path);
       if (def?.kind === "value") {
-        const [at, key] = container(data, path), old = at[key], value = named(path, () => toValue(def.type, change.value));
+        const [at, key] = container(data, path), old = at[key], value = named(path, () => toValue(def.type, flat(change.value)));
         write(at, key, old, value, change, path); return;
       }
       if (def?.kind === "list") {
-        const [at, key] = container(data, path), old = at[key];
-        const rows = change.rows || rowsFrom(def, path, change.value).map((row, i) => ({id: `r${i + 1}`, ...fullRow(def, row)}));
-        inverse.unshift({set: path, rows: old}); at[key] = clone(rows); return;
+        const [at, key] = container(data, path), old = at[key], top = topId(data, path);
+        if (change.rows !== undefined && !(isRows(change.rows) && change.rows.every(row => !Array.isArray(row)))) refuse(`${path}: rows is a list of rows, each with its cells by column name.`);
+        if (change.rows && change.was !== undefined) { if (!isRows(change.was)) refuse(`${path}: was is a list of rows.`); return patch(def, path, change.rows, change.was); }
+        // Rows put back may hold a column that is gone since; what is left of them still comes back.
+        const own = row => lenient && change.rows ? Object.fromEntries(Object.entries(row).filter(([name]) => name === "id" || def.columns.some(c => stored(c) && c.name === name))) : row;
+        const rows = rowsFrom(def, path, change.rows ? change.rows.map(own) : change.value, top);
+        inverse.push({set: path, rows: old}); at[key] = rows; keepTop(data, path, top); return;
       }
       if (def?.kind === "formula") refuse(`${path} is worked out; change what it is made of.`);
       const cut = path.lastIndexOf("."), hit = cut > 0 ? rowAt(spec, data, path.slice(0, cut)) : null;
@@ -119,35 +213,63 @@ export function applyChanges(spec, before, changes, {lenient = false} = {}) {
       if (!column) refuse(`${hit.list} has no column ${name}. Its columns: ${hit.def.columns.filter(c => !c.expr).map(c => c.name).join(", ")}.`);
       if (column.expr) refuse(`${path} is worked out; change what it is made of.`);
       const row = hit.rows[hit.index];
-      write(row, name, row[name], named(path, () => toValue(column.type, change.value)), change, path);
+      write(row, name, row[name], named(path, () => toValue(column.type, flat(change.value))), change, path);
     } else if (change.add !== undefined) {
       const path = String(change.add), def = findDef(spec, path);
       if (def?.kind !== "list") refuse(`${path} is not a list. Lists here: ${listPaths(spec).join(", ") || "none"}.`);
-      const rows = readAt(data, path);
-      if (rows.length >= 2000) refuse(`${path} is full (2000 rows).`);
-      const row = {id: change.id && !rows.some(r => r.id === change.id) && /^r\d+$/.test(change.id) ? change.id : nextId(rows), ...fullRow(def, named(path, () => parseRow(def, change.row ?? "")))};
-      const at = change.before ? rows.findIndex(r => r.id === change.before) : -1;
-      rows.splice(at < 0 ? rows.length : at, 0, row);
-      added.push(`${path}.${row.id}`); inverse.unshift({remove: `${path}.${row.id}`});
+      if (readAt(data, path).length >= 2000) refuse(`${path} is full (2000 rows).`);
+      added.push(`${path}.${put(def, path, change)}`);
     } else if (change.remove !== undefined) {
-      const path = String(change.remove), hit = needRow(rowAt(spec, data, path), path), [row] = hit.rows.splice(hit.index, 1), {id, ...cells} = row;
-      inverse.unshift({add: hit.list, row: cells, id, before: hit.rows[hit.index]?.id ?? null});
+      const path = String(change.remove), hit = needRow(rowAt(spec, data, path), path), top = topId(data, hit.list), [row] = hit.rows.splice(hit.index, 1), {id, ...cells} = row;
+      inverse.push({add: hit.list, row: cells, id, back: true, before: hit.rows[hit.index]?.id ?? null}); keepTop(data, hit.list, top);
     } else if (change.move !== undefined) {
       const path = String(change.move), hit = needRow(rowAt(spec, data, path), path), after = hit.rows[hit.index + 1]?.id ?? null;
       if (change.before === hit.id) return;
       if (change.before && !hit.rows.some(r => r.id === change.before)) refuse(`${hit.list} has no row ${change.before}.`);
       const [row] = hit.rows.splice(hit.index, 1), at = change.before ? hit.rows.findIndex(r => r.id === change.before) : hit.rows.length;
-      hit.rows.splice(at, 0, row); inverse.unshift({move: path, before: after});
+      hit.rows.splice(at, 0, row); inverse.push({move: path, before: after});
     } else refuse("A change is set, add, remove or move.");
+  }
+  /** Puts a row in. It gets the id it asks for when that is new to the list, or its own and it comes `back`. */
+  function put(def, path, {row: cells, id: asked, back, before}) {
+    const rows = readAt(data, path), top = topId(data, path), free = idNumber(asked) && (idNumber(asked) > top || back && !rows.some(r => r.id === asked));
+    const row = {id: free ? asked : nextId(data, path), ...fullRow(def, named(path, () => parseRow(def, flatRow(cells ?? ""))))}, at = before ? rows.findIndex(r => r.id === before) : -1;
+    rows.splice(at < 0 ? rows.length : at, 0, row); keepTop(data, path, top); inverse.push({remove: `${path}.${row.id}`});
+    return row.id;
+  }
+  /** Takes a list from `was` to `rows`: cells changed since then keep what they were given, and rows added since stay. */
+  function patch(def, path, rows, was) {
+    const then = new Map(was.map(row => [row.id, row])), kept = new Set(rows.map(row => row.id)), now = new Map(readAt(data, path).map(row => [row.id, row]));
+    for (const id of then.keys()) if (!kept.has(id) && now.has(id)) one({remove: `${path}.${id}`});
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const {id, ...cells} = rows[i], row = now.get(id), prior = then.get(id);
+      if (!row && !prior) attempt(() => put(def, path, {row: cells, id, back: true, before: rows[i + 1]?.id}));
+      for (const [name, value] of row && !(prior === undefined) ? Object.entries(cells) : []) attempt(() => {
+        const at = `${path}.${id}.${name}`, column = def.columns.find(c => c.name === name && stored(c)); if (!column) refuse(`${path} has no column ${name}.`);
+        write(row, name, row[name], named(at, () => toValue(column.type, flat(value))), Object.hasOwn(prior, name) ? {was: prior[name]} : {}, at);
+      });
+    }
   }
   function write(at, key, old, value, change, path) {
     if (Object.hasOwn(change, "was") && JSON.stringify(old ?? null) !== JSON.stringify(change.was ?? null)) return;   // somebody changed it since: an undo leaves theirs
     if (JSON.stringify(old) === JSON.stringify(value)) return;
-    at[key] = value; inverse.unshift({set: path, value: old, was: value});
+    at[key] = value; inverse.push({set: path, value: old, was: value});
   }
 }
-/** What pressing a button changes, as changes. */
-export function actionChanges(spec, data, actions) {
+const flat = value => { if (deep(value)) refuse(`A cell is a word, a number, yes or no, not ${JSON.stringify(value).slice(0, 60)}.`); return value; };
+const NOBODY = "r0";   // ids start at r1: a change that names this row finds nothing
+/** A change with its rows under other names, all in one pass: {"tasks.r3" → "tasks.r4", "tasks.r4" → "tasks.r5"}. */
+export function renameRows(change, names) {
+  const to = path => names.get(path) ?? path, id = (list, row) => row ? to(`${list}.${row}`).split(".").at(-1) : row, out = {...change};
+  if (change.add !== undefined) for (const key of ["id", "before"]) { if (change[key]) out[key] = id(change.add, change[key]); }
+  else if (change.set !== undefined) { const path = String(change.set), cut = path.lastIndexOf("."); if (cut > 0) out.set = to(path.slice(0, cut)) + path.slice(cut); }
+  else for (const key of ["remove", "move"]) if (change[key] !== undefined) { const path = String(change[key]); out[key] = to(path); if (change.before) out.before = id(path.slice(0, path.lastIndexOf(".")), change.before); }
+  return out;
+}
+/** The names rows got, by the names their adds asked for; `given` is what applyChanges says it added. */
+export const namesGiven = (changes, given) => new Map(changes.filter(c => c.add !== undefined).map((c, i) => [`${c.add}.${c.id}`, given[i] === null ? `${c.add}.${NOBODY}` : given[i] ?? `${c.add}.${c.id}`]));
+/** What pressing a button changes, as changes to paths under `prefix`. Its actions run in order, each on what the one before left. */
+export function actionChanges(spec, data, actions, prefix = "") {
   let now = data; const all = [];
   for (const action of actions) {
     const scope = scopeOf(spec, now), changes = [];
@@ -159,41 +281,56 @@ export function actionChanges(spec, data, actions) {
         if (!value?.words) return [key, value];
         const only = value.words.filter(w => typeof w !== "string" || w.trim()); return [key, only.length === 1 && typeof only[0] !== "string" ? run(only[0], scope) : sayWords(value.words, scope)];
       }));
-      changes.push({add: action.list, row, id: nextId(readAt(now, action.list))});
+      changes.push({add: action.list, row, id: nextId(now, action.list)});
     }
+    if (spent(scope)) refuse("This button has too much to work out at once. Nothing was changed.");   // blanks would be written over what is there
     all.push(...changes);
     if (changes.length) now = applyChanges(spec, now, changes, {lenient: true}).data;
   }
-  return all;
+  return all.map(change => { const [[kind, path], ...rest] = Object.entries(change); return {[kind]: prefix + path, ...Object.fromEntries(rest)}; });
+}
+/** Every button, used widgets' included: {label, prefix, node, spec}. */
+export function buttonsOf(spec, prefix = "") {
+  const walk = nodes => nodes.flatMap(node => node.part === "button" ? [{label: node.label, prefix, node, spec}] : node.part === "use" ? buttonsOf(node.def.spec, `${prefix}${node.name}.`) : walk(node.children || []));
+  return walk(spec.view);
+}
+/** What pressing the button with this label changes. One inside a used widget may be named by it too: "before.Reset". */
+export function pressChanges(spec, data, label) {
+  const all = buttonsOf(spec), wanted = String(label).trim(), full = b => b.prefix + b.label, is = (a, b) => a.toLowerCase() === b.toLowerCase();
+  let hits = [];
+  for (const fits of [b => full(b) === wanted, b => b.label === wanted, b => is(full(b), wanted) || is(b.label, wanted)]) if (!hits.length) hits = all.filter(fits);
+  if (!hits.length) refuse(all.length ? `No button is labelled ${JSON.stringify(wanted)}. Buttons here: ${all.map(b => JSON.stringify(full(b))).join(", ")}.` : "This widget has no buttons.");
+  if (hits.length > 1) refuse(`${hits.length} buttons are labelled ${JSON.stringify(wanted)}: ${hits.map(b => JSON.stringify(full(b))).join(", ")}.${new Set(hits.map(full)).size < hits.length ? " Give them labels of their own with widget.edit." : " Give one as written here."}`);
+  const [{prefix, node, spec: own}] = hits;
+  return actionChanges(own, prefix ? readAt(data, prefix.slice(0, -1)) : data, node.actions, prefix);
 }
 
 // ---- Reading back, compactly ----
 
 /** The data as an agent reads it: one line a row, worked-out columns last after "=". */
 export function dataText(spec, data, {list, where, limit = 200} = {}) {
-  const scope = scopeOf(spec, data), out = [];
+  const top = scopeOf(spec, data), out = [];
   for (const {def, path} of eachDef(spec)) {
     if (list && path !== list) continue;
+    const [scope, name] = homeOf(top, path);
     if (def.kind === "list") {
       const own = def.columns.filter(c => !c.expr), worked = def.columns.filter(c => c.expr);
-      const cond = where && list ? compileWhere(spec, path, where) : null, rows = rowsOf(scope, path, {where: cond});
+      const cond = where && list ? named("where", () => condition(scope.spec, def, where)) : null, rows = rowsOf(scope, name, {where: cond});
       out.push(`${path}(id | ${own.map(c => c.name).join(" | ")}${worked.length ? ` | ${worked.map(c => `=${c.name}`).join(" | ")}` : ""})${rows.length ? "" : " no rows"}`);
       for (const {row} of rows.slice(0, limit)) out.push([row.id, ...own.map(c => cell(row[c.name])), ...worked.map(c => cell(tidy(rowValue(def, c, row, scope))))].join(" | ").replace(/(?: \| )+$/, ""));
       if (rows.length > limit) out.push(`… ${rows.length - limit} more (narrow with where)`);
-    } else out.push(`${path} ${def.kind === "formula" ? "worked out as" : "="} ${cell(def.kind === "formula" ? tidy(pathValue(spec, data, path)) : readAt(data, path)) || "(blank)"}`);
+    } else out.push(`${path} ${def.kind === "formula" ? "worked out as" : "="} ${cell(def.kind === "formula" ? tidy(run({at: {path: name}}, scope)) : readAt(data, path)) || "(blank)"}`);
   }
+  if (spent(top)) out.push(SPENT);
   if (list && !out.length) refuse(`${list} is not here. It holds: ${eachDef(spec).map(({path}) => path).join(", ")}.`);
   return out.join("\n");
 }
 const tidy = v => typeof v === "number" ? Math.round(v * 100) / 100 : v;
-export const pathValue = (spec, data, path) => run({at: {path}, name: path, word: path}, scopeOf(spec, data));
-// A condition given on its own is checked as it would be on a part.
-function compileWhere(spec, path, where) {
-  const probe = compile(`${specText(spec, path)}\n---\ntable ${path.split(".").at(-1)} where ${where}`);
-  if (probe.errors.length) refuse(`where: ${probe.errors[0].message}`);
-  return probe.view[0].where;
+/** The scope of the widget a path's data belongs to (a used one's own), and its name there. */
+function homeOf(scope, path) {
+  const [name, ...rest] = path.split("."); if (!rest.length) return [scope, name];
+  return homeOf(inner(scope, {name, def: scope.spec.data.find(d => d.name === name)}), rest.join("."));
 }
-const specText = (spec, path) => { const parts = path.split("."); let at = spec; for (const p of parts.slice(0, -1)) at = at.data.find(d => d.name === p).spec; return at.text.split(/^---$/m)[0].trim(); };
 
 // ---- Size and outline: what the card holds, worked out without a browser ----
 // The numbers here are widget.css's: a part's height is fixed there, so the card can be made the right size at once.
@@ -201,9 +338,10 @@ const specText = (spec, path) => { const parts = path.split("."); let at = spec;
 export const SIZE = {gap: 14, control: 32, row: 34, head: 26, line: 20, label: 16, stat: 52, progress: 32, heading: 24, search: 40, group: 30, bar: 26, plot: 116, chartHead: 22, cardPad: {x: 28, y: 54}, min: 260, max: 1040};
 const CHAR = 7.05;   // IBM Plex Sans at 13.5 px, on average
 const wide = text => [...String(text)].reduce((n, c) => n + (/[\u1100-\uffdc]|\p{Extended_Pictographic}/u.test(c) ? 13.5 : /[MW@%mw]/.test(c) ? 10.5 : /[iljtf.,:;'|! ]/.test(c) ? 4 : CHAR), 0);
-const linesOf = (text, width) => String(text ?? "").split("\n").reduce((n, line) => {
-  let at = 0, count = 1; for (const word of line.split(/(?<=\s)/)) { const w = wide(word); if (at && at + w > width) { count++; at = 0; } at += w; while (at > width) { count++; at -= width; } } return n + count;
-}, 0);
+// Never narrower than a word: a part squeezed to nothing scrolls or clips, it does not take a line a letter.
+const linesOf = (text, room) => { const width = Math.max(60, room || 0); return String(text ?? "").split("\n").reduce((n, line) => {
+  let at = 0, count = 1; for (const word of line.split(/(?<=\s)/)) { const w = wide(word); if (at && at + w > width) { count++; at = 0; } at += w; if (at > width) { const more = Math.ceil(at / width) - 1; count += more; at -= more * width; } } return n + count;
+}, 0); };
 /** A column's width: [preferred, smallest, how much it takes of spare room]. */
 export function columnWidth(column, scope) {
   const {t} = column.type, head = wide(column.label) * .9 + 14;
@@ -216,11 +354,15 @@ const digits = text => [...text].reduce((n, c) => n + (/\d/.test(c) ? 8.1 : wide
 const measured = new WeakMap();   // for one drawing: a scope is made anew for each
 /** A column's width in this part: wide enough for the longest number it holds, its total included, and for most links. */
 export function widthIn(node, column, scope) {
-  const at = columnWidth(column, scope); if (column.type.bar || !["number", "link", "any"].includes(column.type.t)) return at;
   if (!measured.has(scope)) measured.set(scope, new Map());
-  const known = measured.get(scope), key = `${node.list}.${column.name}`;
-  if (!known.has(key)) known.set(key, Math.max(0, ...[...rowsOf(scope, node.list).map(({row}) => rowValue(node.def, column, row, scope)), ...(node.total?.includes(column.name) ? [totalOf(node, column, rowsOf(scope, node.list), scope).value] : [])].map(v => typeof v === "number" ? digits(show(tidy(v), column.type)) : column.type.t === "link" && v ? Math.min(180, wide(show(v, column.type)) + 24) : 0)));
-  return {...at, width: Math.max(at.width, Math.ceil(known.get(key) + 18))};
+  const known = measured.get(scope), key = `${node.list}.${column.name}.${!!node.total?.includes(column.name)}`;
+  if (!known.has(key)) known.set(key, measure(node, column, scope));
+  return known.get(key);
+}
+function measure(node, column, scope) {
+  const at = columnWidth(column, scope); if (column.type.bar || !["number", "link", "any"].includes(column.type.t)) return at;
+  const longest = Math.max(0, ...[...rowsOf(scope, node.list).map(({row}) => rowValue(node.def, column, row, scope)), ...(node.total?.includes(column.name) ? [totalOf(node, column, rowsOf(scope, node.list), scope).value] : [])].map(v => typeof v === "number" ? digits(show(tidy(v), column.type)) : column.type.t === "link" && v ? Math.min(180, wide(show(v, column.type)) + 24) : 0));
+  return {...at, width: Math.max(at.width, Math.ceil(longest + 18))};
 }
 // The board, the calendar and the timeline show the column they go by themselves. Groups do too, when every option has a
 // group to move a row to; otherwise the column stays, so its value can still be changed by hand.
@@ -309,7 +451,7 @@ export const partGroups = (node, scope, rows, options) => groupsOf(node, scope, 
 /** A column added up over rows, and how it reads. */
 export function totalOf(node, column, rows, scope) {
   const value = rows.reduce((n, {row}) => n + (Number(rowValue(node.def, column, row, scope)) || 0), 0);
-  return {value, text: show(tidy(value), {t: "number", unit: column.type.unit})};
+  return {value, text: spent(scope) ? "" : show(tidy(value), {t: "number", unit: column.type.unit})};
 }
 /** The rows that hold every word typed, in any column shown. */
 export function matching(node, scope, rows, typed) {
@@ -359,7 +501,7 @@ function heightOf(node, spec, scope, width) {
       return rows.reduce((n, {row}) => n + linesOf(show(rowValue(node.def, lead, row, scope)), Math.max(80, room)) * SIZE.line + (SIZE.row - SIZE.line), 0) + around(node, scope, rows.length);
     }
     case "board": {
-      const options = optionsOf(columnOf(node, node.by).type, scope), rows = shownRows(node, scope), w = (width + 10) / Math.max(1, options.length) - 10, {lead, rest} = leadOf(node), {lines, short} = cardLines(rest);
+      const options = optionsOf(columnOf(node, node.by).type, scope), rows = shownRows(node, scope), w = Math.max(120, (width + 10) / Math.max(1, options.length) - 10), {lead, rest} = leadOf(node), {lines, short} = cardLines(rest);
       const said = (c, row) => show(rowValue(node.def, c, row, scope), c.type);
       const tall = options.map(o => rows.filter(({row}) => row[node.by] === o.value).reduce((n, {row}) => n + linesOf(show(rowValue(node.def, lead, row, scope)), w - 52) * SIZE.line + 14 + lines.reduce((m, c) => m + (said(c, row) ? linesOf(said(c, row), (w - 28) * 1.1) * 18 : 0), 0) + (short.some(c => said(c, row)) ? 22 : 0) + 8, 0));
       return 30 + Math.max(60, ...tall) + (node.fixed ? 0 : SIZE.row) + 8;
@@ -367,15 +509,16 @@ function heightOf(node, spec, scope, width) {
     case "calendar": return 34 + 22 + 6 * 34 + 8 + SIZE.head + SIZE.row * (node.fixed ? 2 : 3);
     case "timeline": return Math.max(1, shownRows(node, scope).length) * SIZE.row;
     case "row": {
-      const kids = node.children, wants = kids.map(c => widthOf(c, spec, scope)), room = width - SIZE.gap * Math.max(0, kids.length - 1), total = wants.reduce((n, w) => n + w, 0) || 1;
+      const kids = node.children, wants = kids.map(c => widthOf(c, spec, scope)), room = Math.max(0, width - SIZE.gap * Math.max(0, kids.length - 1)), total = wants.reduce((n, w) => n + w, 0) || 1;
       return Math.max(0, ...kids.map((c, i) => heightOf({...c, inRow: true}, spec, scope, room * wants[i] / total)));
     }
     case "column": case "tab": return stack(node.children);
     case "tabs": return SIZE.control + SIZE.gap + Math.max(0, ...node.children.map(c => heightOf(c, spec, scope, width)));
     case "fold": return 30 + (foldOpen(node, scope.data) ? 8 + stack(node.children) : 0);
     case "use": return (node.label ? SIZE.heading + 8 : 0) + stack(node.def.spec.view, node.def.spec, inner(scope, node));
-    case "stat": return SIZE.stat;
-    case "progress": return SIZE.progress;
+    // Of one height whatever they say, but worked out all the same: running out of steps adds a line to the card.
+    case "stat": run(node.expr, scope); return SIZE.stat;
+    case "progress": progressOf(node, scope); return SIZE.progress;
     case "chart": { const {line, points, more, name} = chartOf(node, scope); return (name ? SIZE.chartHead : 0) + (!points.length ? SIZE.row : line ? SIZE.plot : points.length * SIZE.bar + (more ? SIZE.line : 0)); }
     case "heading": return SIZE.heading;
     case "divider": return 1;
@@ -393,7 +536,7 @@ export const foldOpen = (node, data) => data?.$open?.[foldKey(node)] ?? !!node.o
 export function widgetSize(spec, data, width) {
   const scope = scopeOf(spec, data), {x, y} = SIZE.cardPad;
   const inside = width ? width - x : Math.min(SIZE.max, Math.max(SIZE.min, ...spec.view.map(node => widthOf(node, spec, scope))));
-  const height = spec.view.reduce((n, node) => n + heightOf(node, spec, scope, inside), 0) + SIZE.gap * Math.max(0, spec.view.length - 1);
+  const height = spec.view.reduce((n, node) => n + heightOf(node, spec, scope, Math.max(80, inside)), 0) + SIZE.gap * Math.max(0, spec.view.length - 1) + (spent(scope) ? SIZE.gap + linesOf(SPENT, inside) * SIZE.line : 0);
   return {width: Math.ceil(inside) + x, height: Math.min(2400, Math.ceil(height) + y + 4)};
 }
 
@@ -406,7 +549,7 @@ export function outline(spec, data, {rows: most = 5} = {}) {
     switch (node.part) {
       case "table": case "list": case "timeline": {
         const rows = shownRows(node, scope), columns = [...(node.part === "timeline" ? [columnOf(node, node.by)] : []), ...shownColumns(node)], all = (readAt(scope.data, node.list) || []).length;
-        say(`${node.part} ${node.list}${node.labelled ? ` "${node.label}"` : ""}: ${rows.length}${rows.length === all ? "" : ` of ${all}`} row${all === 1 ? "" : "s"}; ${columns.map(c => c.name).join(" | ")}`);
+        say(`${node.part} ${node.list}${node.labelled ? ` "${node.label}"` : ""}: ${rows.length}${rows.length === all ? "" : ` of ${all}`} row${all === 1 ? "" : "s"}; ${columns.map(c => c.labelled ? `${c.name} "${c.label}"` : c.name).join(" | ")}`);
         const line = (row, pad) => { const t = rowTone(node, row, scope); say(`${pad}${columns.map(c => { const v = rowValue(node.def, c, row, scope); return c.type.t === "check" ? v ? "[x]" : "[ ]" : show(typeof v === "number" ? tidy(v) : v, c.type) || "–"; }).join(" | ")}${t ? ` [${t}]` : ""}`); };
         const some = (list, pad) => { for (const {row} of list.slice(0, most)) line(row, pad); if (list.length > most) say(`${pad}… ${list.length - most} more`); };
         const sums = list => node.total.map(name => `${name} ${totalOf(node, columnOf(node, name), list, scope).text}`).join(", ");
@@ -430,16 +573,18 @@ export function outline(spec, data, {rows: most = 5} = {}) {
       default: say(`${node.part}${node.label ? ` "${node.label}"` : ""}`); if (node.children) walk(node.children, scope, `${pad}  `);
     }
   } };
-  walk(spec.view, scopeOf(spec, data), "");
+  const top = scopeOf(spec, data); walk(spec.view, top, "");
+  if (spent(top)) out.push(`note: ${SPENT}`);
   return out.join("\n");
 }
 /** A progress part's numbers and words. */
 export function progressOf(node, scope) {
   if (node.list) {
     const all = rowsOf(scope, node.list).length, done = rowsOf(scope, node.list, {where: node.where}).length;
-    return {value: done, max: all, text: `${done} of ${all}`};
+    return spent(scope) ? {value: 0, max: all, text: "–"} : {value: done, max: all, text: `${done} of ${all}`};
   }
   const value = Number(run(node.expr, scope)) || 0, max = node.of ? Number(run(node.of, scope)) || 0 : node.type.max ?? 1;
+  if (spent(scope)) return {value: 0, max, text: "–"};
   return {value, max, text: node.of || node.type.max !== undefined && !node.type.bar ? `${show(tidy(value), node.type)} of ${show(tidy(max), node.type)}` : node.type.bar ? show(tidy(value), node.type) : `${Math.round(value * 100)}%`};
 }
 /** The widget an item holds, read: its description compiled and its data, or null. */

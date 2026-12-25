@@ -1,21 +1,29 @@
 // Widgets on a board: one session a widget (however many cards show it), a view in every card, undo with the board's own,
 // and the dialogs a person makes, edits and saves widgets with. The page only loads widget.js once a board has a widget.
 import {WidgetSession} from "./widget-session.js";
-import {eachDef, readAt, widgetOf} from "./widget-data.js";
 import {swapFetch} from "./update-hold.js";
 import {escape as esc, makeDialog, toast} from "./workspace.js";
 
 export const widgetHost = (itemId, title) => `<div class="widget-host" data-widget="${esc(itemId)}" role="group" aria-label="${esc(title)}"></div>`;
 
-/** Posts to this workspace; a refusal carries its status, an unreachable server does not. */
+// Bytes on their way with keepalive: the browser refuses a request that would take them past 64 KB together.
+let kept = 0;
+/** Posts to this workspace; a refusal carries its status and code, an unreachable server does not. `keepalive`: where it fits. */
 export async function post(workspaceId, url, body, {keepalive = false} = {}) {
-  const response = await swapFetch(url, {method: "POST", headers: {"Content-Type": "application/json", "x-tinka-workspace": workspaceId}, body: JSON.stringify(body), ...(keepalive ? {keepalive} : {})}, {workspaceId});
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(data.error || `Request failed (${response.status})`), {status: response.status});
-  return data;
+  const text = JSON.stringify(body), size = keepalive ? new TextEncoder().encode(text).length : 0, keep = keepalive && kept + size < 60000;
+  if (keep) kept += size;
+  try {
+    const response = await swapFetch(url, {method: "POST", headers: {"Content-Type": "application/json", "x-tinka-workspace": workspaceId}, body: text, ...(keep ? {keepalive} : {})}, {workspaceId});
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw Object.assign(new Error(data.error || `Request failed (${response.status})`), {status: response.status, code: data.code});
+    return data;
+  } finally { if (keep) kept -= size; }
 }
-// A save still goes out when the page is left straight after it (keepalive, which the browser limits to 64 KB).
-export const sender = workspaceId => (itemId, body) => post(workspaceId, "/api/operations", {type: "updateWidget", operationId: crypto.randomUUID(), ...body, itemId}, {keepalive: JSON.stringify(body).length < 30000});
+/** Saves a widget's changes, also when the page is left straight after. An error without a status says whether the server is there (`reached`). */
+export const sender = workspaceId => async (itemId, body) => {
+  try { return await post(workspaceId, "/api/operations", {type: "updateWidget", operationId: crypto.randomUUID(), ...body, itemId}, {keepalive: true}); }
+  catch (error) { throw error.status ? error : Object.assign(new Error(error.message), {reached: await fetch("/api/health", {cache: "no-store", signal: AbortSignal.timeout(2000)}).then(r => r.ok, () => false)}); }
+};
 
 const FIELD = "input,textarea";
 /** Takes what is typed and not yet saved as a change, as leaving the field does. */
@@ -29,10 +37,10 @@ export function guardLeaving(sessions) {
  * Takes in what the server holds. A new description draws the widget anew: the person stays in the same control, with what
  * they had typed, and the widget stays scrolled where it was.
  */
-export function receive(session, content, revision) {
+export function receive(session, content, revision, from) {
   const was = session.base, focus = document.activeElement, host = focus?.closest?.(".widget");
   const redraws = was && (was.widget !== content.widget || JSON.stringify(was.uses || {}) !== JSON.stringify(content.uses || {}));
-  if (!redraws || !host || ![...session.views].some(view => view.host === host)) return session.receive(content, revision);
+  if (!redraws || !host || ![...session.views].some(view => view.host === host)) return session.receive(content, revision, from);
   const row = focus.closest("[data-row]")?.dataset.row, among = (root, el) => [...root.querySelectorAll("[data-w]")].filter(x => x.tagName === el.tagName);
   const place = () => (row && host.querySelector(`[data-row="${CSS.escape(row)}"]`)) || (row ? null : host);
   const label = focus.getAttribute("aria-label")?.split(":")[0], index = among(place() || host, focus).indexOf(focus), {scrollTop} = host;
@@ -40,7 +48,7 @@ export function receive(session, content, revision) {
   // The old field saves nothing as it goes (Escape puts its saved value back): the words go on in the new one.
   const hush = e => e.stopImmediatePropagation(), leaving = ["blur", "change", "focusout"];
   for (const type of leaving) host.addEventListener(type, hush, true);
-  try { session.receive(content, revision); } finally { for (const type of leaving) host.removeEventListener(type, hush, true); }
+  try { session.receive(content, revision, from); } finally { for (const type of leaving) host.removeEventListener(type, hush, true); }
   host.scrollTop = scrollTop;
   if (focus.isConnected) return;
   if (typed) focus.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape"}));
@@ -57,7 +65,7 @@ export class BoardWidgets {
     this.send = sender(board.config.workspaceId);
     // The opened view and this board show the same widget: each tells the other what it saved (widget-page.js).
     this.channel = new BroadcastChannel(`fribblr-widgets-${board.config.workspaceId}`);
-    this.channel.onmessage = ({data}) => { const session = this.sessions.get(data.itemId); if (session) receive(session, data.content, data.revision); };
+    this.channel.onmessage = ({data}) => { const session = this.sessions.get(data.itemId); if (session) receive(session, data.content, data.revision, {told: true}); };
     guardLeaving(() => this.sessions.values());
     const world = document.getElementById("world");
     world.addEventListener("click", e => this.paperPress(e)); world.addEventListener("dblclick", e => this.paperPress(e));
@@ -173,20 +181,19 @@ export class BoardWidgets {
     });
   }
   editDialog(itemId, opener) {
-    const session = this.session(itemId), old = structuredClone(session.base), title = this.board.snapshot.items[itemId].title;
-    makeDialog(`Edit ${title}`, `<label>Description<textarea name="widget" class="widget-source" rows="16" spellcheck="false" autofocus>${esc(old.widget)}</textarea></label><p class="workspace-hint">The data stays. docs/WIDGETS.md explains the lines.</p><button type="submit">Save</button>`, async data => {
-      const done = await this.tool("widget.edit", {itemId, widget: data.get("widget")});
+    const {title} = this.board.snapshot.items[itemId];
+    makeDialog(`Edit ${title}`, `<label>Description<textarea name="widget" class="widget-source" rows="16" spellcheck="false" autofocus>${esc(this.session(itemId).base.widget)}</textarea></label><p class="workspace-hint">The data stays. docs/WIDGETS.md explains the lines.</p><button type="submit">Save</button>`, async data => {
+      const {undo, notes} = await this.tool("widget.edit", {itemId, widget: data.get("widget"), undo: true});
+      this.remember(itemId, undo, "Edit widget");
       await this.board.refresh({saveReview: false});
-      const now = session.base, prior = widgetOf(old), changed = eachDef(prior.spec).filter(({def, path}) => def.kind !== "formula" && JSON.stringify(readAt(prior.data, path)) !== JSON.stringify(readAt(now.data, path)));
-      this.board.history?.add({widget: {itemId, widget: old.widget, uses: old.uses || {}, title, changes: changed.map(({def, path}) => def.kind === "list" ? {set: path, rows: readAt(prior.data, path)} : {set: path, value: readAt(prior.data, path)})}}, "Edit widget");
-      if (done.notes) toast(done.notes.join(" "));
+      if (notes) toast(notes.join(" "));
     }, {opener, className: "widget-dialog"});
   }
   saveDialog(itemId, opener) {
     const title = this.board.snapshot.items[itemId].title;
     const d = makeDialog("Save to the widget library", `<label>Name<input name="name" required maxlength="64" value="${esc(title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, ""))}" autofocus></label><label class="widget-tick"><input type="checkbox" name="rows"> Keep its rows as starting rows</label><label class="widget-tick" hidden><input type="checkbox" name="replace"> Replace the saved one</label><button type="submit">Save</button>`, async data => {
       try { const {saved} = await this.tool("widget.save", {itemId, name: data.get("name"), rows: !!data.get("rows"), replace: !!data.get("replace")}); toast(`Saved as ${saved}. Add ▸ Widget places a copy.`); }
-      catch (error) { if (error.status === 409) { d.querySelector("[name=replace]").parentElement.hidden = false; throw new Error("That name is taken. Choose another, or tick Replace."); } throw error; }
+      catch (error) { if (error.status === 409 && error.code !== "WORKSPACE_BUSY") { d.querySelector("[name=replace]").parentElement.hidden = false; throw new Error("That name is taken. Choose another, or tick Replace."); } throw error; }
     }, {opener, compact: true, className: "widget-dialog"});
   }
 }

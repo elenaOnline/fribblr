@@ -76,7 +76,8 @@ export const FUNCTIONS = {
 const CONVERSIONS = new Set([7, 24, 60, 1000, 1440, 3600]);
 const LIST_FUNCTIONS = new Set(["count", "sum", "avg", "min", "max", "first"]);
 
-const LIMITS = {text: 20000, lines: 400, depth: 6, uses: 4, lists: 30, columns: 24};
+// `steps`: how much one drawing may work out. A 400-row table that sums over 100 other rows takes about 150,000.
+const LIMITS = {text: 20000, lines: 400, depth: 6, uses: 4, used: 24, lists: 30, columns: 24, tokens: 2000, brackets: 50, chain: 1000, actions: 24, steps: 3e6};
 
 // ---- Small helpers ----
 
@@ -87,6 +88,7 @@ function near(word, list) {
   const a = loose(word); let best = null, score = Infinity;
   for (const item of list) {
     const b = loose(item); if (a === b) return item;
+    if (a.length > 60 || b.length > 60) continue;   // too long to be a slip of the hand, and slow to compare
     const d = Array.from({length: a.length + 1}, (_, i) => [i]); for (let j = 1; j <= b.length; j++) d[0][j] = j;
     for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
       d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
@@ -105,15 +107,16 @@ const fail = message => { throw new Mistake(message); };
 const pad = n => String(n).padStart(2, "0");
 export const isoDay = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const today = () => isoDay(new Date());
-const dayNumber = iso => { const [y, m, d] = iso.split("-").map(Number); return Math.round(Date.UTC(y, m - 1, d) / 864e5); };
+const dayNumber = iso => Math.round(Date.parse(iso) / 864e5);
 const isDay = v => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v);
-const addDays = (iso, n) => new Date((dayNumber(iso) + n) * 864e5).toISOString().slice(0, 10);
+/** A day so many days on; null past the years that have four digits. */
+const addDays = (iso, n) => { const day = dayNumber(iso) + n; return day >= -719162 && day <= 2932896 ? new Date(day * 864e5).toISOString().slice(0, 10) : null; };
 
 // ---- Times and links: "09:30", and "https://…" with words before it ----
 
 const isTime = v => typeof v === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v);
 function readTime(input) {
-  const s = String(input).toLowerCase().replace(/\s+/g, ""), m = /^(\d{1,2})(?:[:.h]?([0-5]\d))?(?::[0-5]\d)?h?(?:([ap])\.?m?\.?)?$/.exec({noon: "12:00", midnight: "0:00"}[s] || s);
+  const s = String(input).toLowerCase().trim().replace(/\s+(?=[:.hapm])|(?<=[:.])\s+/g, ""), m = /^(\d{1,2})(?:[:.h ]?([0-5]\d))?(?::[0-5]\d)?h?(?:([ap])\.?m?\.?)?$/.exec({noon: "12:00", midnight: "0:00"}[s] || s);
   const hour = m && Number(m[1]);
   if (!m || (m[3] ? hour < 1 || hour > 12 : hour > 23)) fail(`"${input}" is not a time. Write HH:MM on a 24-hour clock, or 9:30pm.`);
   return `${pad(m[3] ? hour % 12 + (m[3] === "p" ? 12 : 0) : hour)}:${m[2] || "00"}`;
@@ -146,6 +149,8 @@ export function linkOf(value) {
 
 // ---- Values ----
 
+const PREFIX_UNITS = /^[$€£¥₹₩]$/;
+
 /** The options a choice offers now: its own, or the values of another list's column. */
 export function optionsOf(type, scope) {
   if (!type?.from) return type?.options || [];
@@ -154,14 +159,27 @@ export function optionsOf(type, scope) {
 }
 const optionOf = (type, value) => type.options?.find(o => o.value === value) || type.options?.find(o => loose(o.value) === loose(value));
 
+const DIGITS = /^(?:(?:\d{1,3}(?:(?:,\d{2,3})*,\d{3}|(?:[ \u00a0\u202f']\d{3})+)|\d+)(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+/** A number as written: a sign, a currency sign or the column's unit, separators between thousands, decimals. Null for anything
+    else: a number is never picked out of other words. */
+function readNumber(input, unit) {
+  let s = String(input).trim(), sign = 1;
+  const minus = () => { const m = /^[-+\u2212]\s*/.exec(s); if (m) { s = s.slice(m[0].length); if (m[0][0] !== "+") sign = -1; } return !!m; };
+  const signed = minus(), own = String(unit ?? "").toLowerCase(), low = s.toLowerCase();
+  if (own && low.endsWith(own)) s = s.slice(0, -own.length).trim(); else if (own && low.startsWith(own)) s = s.slice(own.length).trim();
+  else s = s.replace(/^[$€£¥₹₩]\s*|\s*[$€£¥₹₩]$/, "");
+  if (!signed) minus();
+  return DIGITS.test(s) ? sign * Number(s.replace(/[,\s']/g, "")) : null;
+}
+const numberExample = ({t, unit, min, max}) => t === "rating" ? `a number from ${min} to ${max}` : unit && PREFIX_UNITS.test(unit) ? `1200 or ${unit}1,200.50` : unit ? `12 or 12 ${unit}` : "1200 or 3.5";
 /** A value as stored for its type, from text (a row's cell) or JSON. Throws with what would be right. */
-export function toValue(type, input, {strict = true} = {}) {
+export function toValue(type, input) {
   let v = input;
   if (typeof v === "string") v = v.trim();
   if (type.t === "check") {
     if (typeof v === "boolean") return v;
     if (isBlank(v)) return false;
-    const s = loose(v);
+    const s = String(v).toLowerCase().replace(/\s+/g, "");
     if (["x", "yes", "y", "true", "1", "done", "✓", "[x]"].includes(s)) return true;
     if (["no", "n", "false", "0", "[]", "–", "-"].includes(s)) return false;
     fail(`"${v}" is not yes or no. Write x for yes, nothing for no.`);
@@ -169,21 +187,17 @@ export function toValue(type, input, {strict = true} = {}) {
   if (isBlank(v)) return type.t === "tags" ? [] : type.t === "text" || type.t === "long" ? "" : null;
   switch (type.t) {
     case "number": case "rating": {
-      const n = typeof v === "number" ? v : Number(String(v).replace(/[,\s]/g, "").replace(/^([^\d.+-]*)([+-]?[\d.]+)[^\d]*$/, "$2"));
-      if (!Number.isFinite(n)) fail(`"${v}" is not a number.`);
-      if (!strict) return n;
+      const n = typeof v === "number" ? v : readNumber(v, type.unit);
+      if (n === null || !Number.isFinite(n)) fail(`"${String(v).slice(0, 60)}" is not a number. Write ${numberExample(type)}.`);
       if (type.min !== undefined && n < type.min || type.max !== undefined && n > type.max) fail(`${n} is outside ${type.min}..${type.max}.`);
       return n;
     }
     case "date": {
       if (isDay(v)) return v;
-      const s = loose(v), rel = /^(?:today)?([+]\d+|-\d+)?$/.exec(String(v).toLowerCase().replace(/\s+/g, ""));
-      if (s === "tomorrow") return addDays(today(), 1);
-      if (s === "yesterday") return addDays(today(), -1);
-      if (rel) return addDays(today(), Number(rel[1] || 0));
-      fail(`"${v}" is not a date. Write YYYY-MM-DD, today or today+3.`);
+      const s = String(v).toLowerCase().trim(), rel = /^(?:today)?\s*(?:([+-])\s*(\d+))?$/.exec(s);
+      const day = addDays(today(), s === "tomorrow" ? 1 : s === "yesterday" ? -1 : rel ? Number(`${rel[1] || ""}${rel[2] || 0}`) : NaN);
+      return day ?? fail(`"${String(v).slice(0, 60)}" is not a date. Write 2026-12-28, today or today+3.`);
     }
-    // falls through
     case "time": return isTime(v) ? v : readTime(v);
     case "link": return readLink(v);
     case "tags": return (Array.isArray(v) ? v : String(v).split(",")).map(s => String(s).trim()).filter(Boolean).slice(0, 50);
@@ -201,8 +215,8 @@ export function toValue(type, input, {strict = true} = {}) {
   }
 }
 export function initialValue(def) {
-  if (def.value !== undefined) return structuredClone(def.value);
   const {type} = def;
+  if (def.value !== undefined) return type.t === "date" ? toValue(type, def.value) : structuredClone(def.value);   // "= today" is the day it is asked for
   if (type.t === "check") return false;
   if (type.t === "tags") return [];
   if (type.t === "text" || type.t === "long") return "";
@@ -213,7 +227,6 @@ export function initialValue(def) {
   return null;
 }
 
-const PREFIX_UNITS = /^[$€£¥₹₩]$/;
 const nf = new Map();
 function plainNumber(n, digits = 2) {
   if (!nf.has(digits)) nf.set(digits, new Intl.NumberFormat("en-US", {maximumFractionDigits: digits}));
@@ -242,9 +255,24 @@ export function showDay(iso) {
 export function cell(value) {
   if (value === null || value === undefined || value === false) return "";
   if (value === true) return "x";
-  if (Array.isArray(value)) return value.join(", ");
+  if (Array.isArray(value)) return value.map(tag => cell(tag).replace(/,/g, "\\,")).join(", ");
   return String(value).replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\n/g, "\\n");
 }
+/** What cell() wrote, read back: in one pass, so that "\\neq" is a backslash and "neq", not a new line. */
+const plain = text => text.replace(/\\([\\|n])/g, (_, c) => c === "n" ? "\n" : c);
+const BAR = /(?<=(?<!\\)(?:\\\\)*)\|/, COMMA = /(?<=(?<!\\)(?:\\\\)*),/;   // one with no backslash of its own before it
+const marksBlank = column => !isBlank(column.value) && column.value !== false && !(column.type.options && optionOf(column.type, "blank"));
+/** A row's cell as written: `blank` leaves empty a column that would start with something (`\blank` is the word). */
+function readCell(column, text) {
+  if (/^\\?blank$/.test(text) && marksBlank(column)) return text === "blank" ? null : "blank";
+  return column.type.t === "tags" && text.includes("\\,") ? text.split(COMMA).map(tag => plain(tag.replace(/\\,/g, ","))) : plain(text);
+}
+/** A row as it is written in a description: parseRow reads exactly this row back. */
+export const rowText = (def, row) => def.columns.filter(c => !c.expr).map((c, i) => {
+  const value = row[c.name], text = cell(value);
+  if (!text) return marksBlank(c) ? c.type.t === "check" ? "no" : "blank" : "";
+  return marksBlank(c) && value === "blank" || !i && /^\[[ xX]?\]/.test(text) ? `\\${text}` : text;
+}).join(" | ").replace(/(?: \| )+$/, "").trimEnd();
 
 // ---- Tokens ----
 
@@ -266,7 +294,7 @@ function tokens(text) {
   return out;
 }
 class Reader {
-  constructor(text, phrases) { this.text = text; this.list = tokens(text); this.i = 0; this.phrases = phrases || new Set(); }
+  constructor(text, phrases) { this.text = text; this.list = tokens(text); this.i = this.inside = 0; this.phrases = phrases || new Set(); if (this.list.length > LIMITS.tokens) fail("This line is too long to read. Split it."); }
   peek(n = 0) { return this.list[this.i + n]; }
   next() { return this.list[this.i++]; }
   is(v, k = null) { const t = this.peek(); return !!t && t.k !== "str" && t.v === v && (!k || t.k === k); }
@@ -278,7 +306,7 @@ class Reader {
 
 // ---- Expressions: parsed to a tree, then checked against the data's names ----
 
-function parseExpr(r) { return parseOr(r); }
+function parseExpr(r) { if (++r.inside > LIMITS.brackets) fail("Too many brackets inside each other. Give part of it a name of its own."); const e = parseOr(r); r.inside--; return e; }
 function parseOr(r) { let a = parseAnd(r); while (r.take("or")) a = {op: "or", a, b: parseAnd(r)}; return a; }
 function parseAnd(r) { let a = parseNot(r); while (r.take("and")) a = {op: "and", a, b: parseNot(r)}; return a; }
 function parseNot(r) { return r.take("not") ? {op: "not", a: parseNot(r)} : parseCompare(r); }
@@ -352,7 +380,7 @@ function checkExpr(e, scope, want = null) {
       return CHECK;
     }
     const a = checkExpr(e.a, scope), b = e.b && checkExpr(e.b, scope);
-    if (["<", ">", "<=", ">="].includes(e.op)) { if (a.t === "time") checkExpr(e.b, scope, a); else if (b.t === "time") checkExpr(e.a, scope, b); }
+    if (["<", ">", "<=", ">="].includes(e.op)) { const other = a.t === "time" ? e.b : b.t === "time" ? e.a : null; if (other && Object.hasOwn(other, "lit")) checkExpr(other, scope, TIME); }   // only a literal turns into a time; checking a formula again at each level doubles the work each time
     if (["and", "or", "not"].includes(e.op) || ["<", ">", "<=", ">="].includes(e.op)) return CHECK;
     for (const t of [a, b]) if (t && ["choice", "tags"].includes(t.t)) fail(`${e.op === "neg" ? "-" : e.op} needs numbers; ${t.t === "tags" ? "tags are" : "a choice is"} not one.`);
     if (!(e.op === "+" && [a.t, b.t].includes("text"))) for (const t of [a, b]) if (t && ["time", "link"].includes(t.t)) fail(`${e.op === "neg" ? "-" : e.op} needs numbers; a ${t.t} is not one.`);
@@ -388,7 +416,7 @@ function typeOfName(e, scope) {
   for (let i = scope.lists.length - 1; i >= 0; i--) {
     const list = scope.lists[i];
     const column = list.columns.find(c => c.name === e.name || dot > 0 && list.name === e.name.slice(0, dot) && c.name === e.name.slice(dot + 1));
-    if (column) { e.at = {level: i, column: column.name}; return column.type; }
+    if (column) { e.at = {level: i, column: column.name, of: column}; return column.type; }
   }
   const def = findDef(scope.spec, e.name);
   if (def && (def.kind === "value" || def.kind === "formula")) { e.at = {path: e.name}; return def.type || ANY; }
@@ -413,9 +441,10 @@ function checkCall(e, scope) {
       if (e.args[1] && !e.where) e.where = e.args.splice(1, 1)[0];
     }
     if (e.where) checkExpr(e.where, inner);
-    if (e.sort) checkSort(e.sort, list);
+    if (e.sort) { checkSort(e.sort, list); e.sort.of = list.columns.find(c => c.name === e.sort.column); }
     if (e.args.length > (e.fn === "count" ? 0 : 1)) fail(`Too many values in ${e.fn}(…). Write ${FUNCTIONS[e.fn]}.`);
     const t = e.args[0] ? checkExpr(e.args[0], inner) : NUM;
+    e.closed = !partsOf(e).some(x => looksOut(x, scope.lists.length));
     if (["sum", "avg"].includes(e.fn) && !["number", "rating", "check", "any"].includes(t.t)) fail(`${e.fn} needs a number column; ${e.args[0].name || "that"} is ${t.t === "choice" ? "a choice" : t.t}.`);
     return e.fn === "count" ? NUM : e.fn === "sum" || e.fn === "avg" ? {t: "number", unit: t.unit} : t;
   }
@@ -430,6 +459,14 @@ function checkCall(e, scope) {
   if (e.fn === "days") { if (!["date", "any"].includes(types[0].t)) fail("days() needs a date."); return NUM; }
   return types[0].t === "rating" || types[0].t === "check" ? NUM : types[0];
 }
+const partsOf = e => [e.a, e.b, e.where, ...(e.args || [])].filter(Boolean);
+/** Whether an expression names a column of a row outside `level`: then it differs from one of those rows to the next. */
+const looksOut = (e, level) => e.at ? e.at.level < level : partsOf(e).some(x => looksOut(x, level));
+/** A condition given on its own, checked as it would be on a part that shows the list. */
+export function condition(spec, list, text) {
+  const r = new Reader(text, spec.phrases), e = parseExpr(r); if (!r.end) fail(`Cannot read ${JSON.stringify(r.rest().slice(0, 24))}.`);
+  checkExpr(e, {spec, lists: [list]}); return e;
+}
 const listNames = spec => { const out = []; const walk = (s, prefix) => { for (const d of s.data) { if (d.kind === "list") out.push(prefix + d.name); if (d.kind === "widget") walk(d.spec, `${prefix}${d.name}.`); } }; walk(spec, ""); return out; };
 function checkSort(sort, list) { if (!list.columns.some(c => c.name === sort.column)) fail(`${list.name} has no column ${sort.column}.${oneOf(sort.column, list.columns.map(c => c.name))}`); }
 
@@ -442,21 +479,27 @@ export function findDef(spec, path) {
 
 // ---- Running expressions ----
 
-/** A scope to run in. `rows` are the rows in reach, innermost last. */
-export const scopeOf = (spec, data) => { const scope = {spec, data, rows: [], depth: 0}; scope.root = scope; return scope; };
+/**
+ * A scope to run in, made anew for each drawing or change. `rows` are the rows in reach, innermost last. `pass` goes with
+ * every scope made from it: what has been worked out already (`known`, by the data or row it is about), the used widget a row
+ * belongs to when that is not the scope's own (`homes`), and how many steps are left.
+ */
+export const scopeOf = (spec, data) => { const scope = {spec, data, rows: [], pass: {known: new Map(), homes: new Map(), left: LIMITS.steps}}; scope.root = scope; return scope; };
+/** Whether this scope's steps ran out. From then on everything is blank: half a sum would read as a whole one. */
+export const spent = scope => scope.pass.left < 0;
+export const SPENT = "Some values are blank: this widget has too much to work out at once.";
+function remember({known}, about, what, work) {
+  let at = known.get(about); if (!at) known.set(about, at = new Map());
+  if (!at.has(what)) at.set(what, work());
+  return at.get(what);
+}
+const withRow = (scope, row) => ({spec: scope.spec, data: scope.data, rows: [...scope.rows, {$row: row}], root: scope.root, pass: scope.pass});
 function readPath(scope, path) {
   const parts = path.split("."); let {spec, data} = scope;
   for (let i = 0; i < parts.length - 1; i++) { spec = spec.data.find(d => d.name === parts[i])?.spec; data = data?.[parts[i]]; if (!spec) return null; }
   const def = spec.data.find(d => d.name === parts.at(-1));
   if (def?.kind !== "formula") return data?.[parts.at(-1)] ?? null;
-  if (scope.depth > 40) return null;
-  return run(def.expr, {...scope, spec, data, rows: [], depth: scope.depth + 1, root: parts.length > 1 ? {spec, data} : scope.root});
-}
-/** A row's value for a column, working out a computed one. */
-export function cellOf(column, row, scope) {
-  if (!column.expr) return row?.[column.name] ?? null;
-  if (scope.depth > 40) return null;
-  return run(column.expr, {...scope, rows: [...scope.rows, row], depth: scope.depth + 1});
+  return remember(scope.pass, data, def, () => run(def.expr, {spec, data, rows: [], root: parts.length > 1 ? {spec, data} : scope.root, pass: scope.pass}));
 }
 const number = v => typeof v === "number" ? v : typeof v === "boolean" ? Number(v) : v === null || v === "" ? 0 : Number.isFinite(Number(v)) ? Number(v) : 0;
 const truth = v => !(v === null || v === false || v === "" || v === 0 || Array.isArray(v) && !v.length);
@@ -473,13 +516,13 @@ export function order(a, b) {
 }
 export function run(e, scope) {
   if (Object.hasOwn(e, "lit")) return e.lit;
+  if (--scope.pass.left < 0) return null;
+  const value = work(e, scope);
+  return scope.pass.left < 0 ? null : value;
+}
+function work(e, scope) {
   if (e.today) return today();
-  if (e.at) return e.at.path ? readPath(scope, e.at.path) : (() => {
-    const level = e.at.level, row = scope.rows[level]; if (!row) return null;
-    const column = row.$def?.columns.find(c => c.name === e.at.column) || null;
-    if (column?.expr) return scope.depth > 40 ? null : run(column.expr, {...scope, rows: [row], depth: scope.depth + 1});
-    return row.$row[e.at.column] ?? null;
-  })();
+  if (e.at) { if (e.at.path) return readPath(scope, e.at.path); const row = scope.rows[e.at.level]; return row ? rowValue(null, e.at.of, row.$row, scope) : null; }
   if (e.fn) return runCall(e, scope);
   const a = run(e.a, scope);
   if (e.op === "not") return !truth(a);
@@ -508,11 +551,15 @@ export function run(e, scope) {
 }
 /** The rows of a list that a part or function is about, in order: [{row, index}]. */
 export function rowsOf(scope, path, {where, sort} = {}) {
-  const def = findDef(scope.spec, path), rows = path.split(".").reduce((d, key) => d?.[key], scope.data);
+  const def = findDef(scope.spec, path), keys = path.split("."), rows = keys.reduce((d, key) => d?.[key], scope.data);
   if (!def || !Array.isArray(rows)) return [];
+  scope.pass.left -= rows.length;
+  if (keys.length > 1 && rows.length && !scope.pass.homes.has(rows[0])) {
+    let home = scope; for (const key of keys.slice(0, -1)) home = {spec: home.spec.data.find(d => d.name === key).spec, data: home.data[key]};
+    for (const row of rows) scope.pass.homes.set(row, home);
+  }
   let out = rows.map((row, index) => ({row, index}));
-  const inner = row => ({...scope, rows: [...scope.rows, {$def: def, $row: row}]});
-  if (where) out = out.filter(({row}) => truth(run(where, inner(row))));
+  if (where) { const all = out; out = out.filter(({row}) => truth(run(where, withRow(scope, row)))); if (spent(scope)) out = all; }   // no row may seem gone because the steps ran out
   if (sort) {
     const column = def.columns.find(c => c.name === sort.column);
     // Options sort in the order they are written, not by letter.
@@ -522,14 +569,15 @@ export function rowsOf(scope, path, {where, sort} = {}) {
   }
   return out;
 }
-/** A column's value in a row of `def`, computed ones included: those know their own row only, wherever they are asked for. */
-export function rowValue(def, column, row, scope) {
-  return column.expr ? run(column.expr, {...scope, rows: [{$def: def, $row: row}], depth: scope.depth + 1}) : row[column.name] ?? null;
+/** A column's value in a row, computed ones included: those know their own row and their own widget only, wherever they are asked for. */
+export function rowValue(_def, column, row, scope) {
+  if (!column.expr) return row[column.name] ?? null;
+  return remember(scope.pass, row, column, () => { const {spec, data} = scope.pass.homes.get(row) || scope; return run(column.expr, {spec, data, rows: [{$row: row}], root: scope.root, pass: scope.pass}); });
 }
 /** A list function over these of its rows: all it is about, or a chart's one bar of them. */
 export function overRows(e, rows, scope) {
   if (e.fn === "count") return rows.length;
-  const def = findDef(scope.spec, e.list), value = ({row}) => run(e.args[0], {...scope, rows: [...scope.rows, {$def: def, $row: row}], depth: scope.depth + 1});
+  const value = ({row}) => run(e.args[0], withRow(scope, row));
   if (e.fn === "first") return rows.length ? value(rows[0]) : null;
   const values = rows.map(value).filter(v => !isBlank(v));
   if (e.fn === "sum") return values.reduce((n, v) => n + number(v), 0);
@@ -538,8 +586,8 @@ export function overRows(e, rows, scope) {
   return values.reduce((m, v) => (e.fn === "min" ? order(v, m) < 0 : order(v, m) > 0) ? v : m);
 }
 function runCall(e, scope) {
-  if (scope.depth > 40) return null;
-  if (e.list) return overRows(e, rowsOf(scope, e.list, e), scope);
+  // One that names nothing of the rows around it is the same for each of them.
+  if (e.list) { const all = () => overRows(e, rowsOf(scope, e.list, e), scope); return e.closed ? remember(scope.pass, scope.data, e, all) : all(); }
   if (e.fn === "if") return truth(run(e.args[0], scope)) ? run(e.args[1], scope) : run(e.args[2], scope);
   const values = e.args.map(a => run(a, scope));
   if (e.fn === "days") return isDay(values[0]) ? dayNumber(values[0]) - dayNumber(today()) : null;
@@ -603,7 +651,7 @@ function parseType(text) {
   }
   if (word === "number") {
     const m = /^(?:(-?[\d.]+)\s*\.\.\s*(-?[\d.]+))?\s*(\S{1,12})?$/.exec(tail);
-    if (tail && !m) fail(`Cannot read number ${tail}. Write number 0..10, number $ or number kg.`);
+    if (tail && !m || m?.[1] && !(Number(m[1]) < Number(m[2]))) fail(`Cannot read number ${tail}. Write number 0..10, number $ or number kg.`);
     const unit = m?.[3];
     return {t: "number", ...(m?.[1] ? {min: Number(m[1]), max: Number(m[2])} : {}), ...(unit ? {unit} : first === "money" ? {unit: "$"} : {})};
   }
@@ -626,22 +674,23 @@ function parseField(text, {lone = false} = {}) {
   rest = rest.replace(/^\s*:(?!\S*\|)/, " ");
   const eq = /(^|\s)=(?!=)\s*/.exec(rest);
   const typeText = (eq ? rest.slice(0, eq.index) : rest).trim(), after = eq ? rest.slice(eq.index + eq[0].length).trim() : null;
-  if (after !== null && !typeText) return {name, label: label ?? words(name), formula: after, lone};
+  if (after !== null && !typeText) return {name, label: label ?? words(name), formula: after, lone, labelled: label !== undefined};
   // "done progress read of pages" is worked out, as the progress part's "x of y" is.
   const share = /^(?:progress|percent)\s+(.+?)\s+of\s+(.+)$/.exec(typeText);
-  if (share) { if (after !== null) fail(`${name} is worked out; it takes no starting value.`); return {name, label: label ?? words(name), formula: `100 * (${share[1]}) / (${share[2]})`, type: parseType("progress"), lone}; }
+  if (share) { if (after !== null) fail(`${name} is worked out; it takes no starting value.`); return {name, label: label ?? words(name), formula: `100 * (${share[1]}) / (${share[2]})`, type: parseType("progress"), lone, labelled: label !== undefined}; }
   let type;
   try { type = parseType(typeText); }
   catch (error) { const all = [name, ...typeText.split(/\s+/)]; if (error instanceof Mistake && all.length < 5 && all.every(w => NAME.exec(w)?.[0] === w) && !near(all.at(-1), Object.keys(TYPES))) error.message += ` If it belongs to the name, join it: ${all.join("_")}.`; throw error; }
   const def = {name, label: label ?? words(name), type, lone, labelled: label !== undefined};
-  if (after !== null) try { def.value = toValue(type, after.replace(/^"(.*)"$/, "$1")); }
-  catch (error) {
-    // "hours number h = minutes / 60": not a value, so it is worked out, and shown as the type says.
-    if (!(error instanceof Mistake) || !["number", "check", "date", "time"].includes(type.t) || !/[\p{L}(*/+]/u.test(after)) throw error;
-    return {name, label: def.label, formula: after, type, lone};
-  }
-  return def;
+  if (after === null) return def;
+  // "hours number h = minutes / 60": not a value, so it is worked out, and shown as the type says. "= done" names a column.
+  const given = after.replace(/^"(.*)"$/, "$1"), worked = () => ({name, label: def.label, formula: after, type, lone, labelled: def.labelled});
+  if (type.t === "check" && after === "done") return worked();
+  try { def.value = toValue(type, given); if (type.t === "date" && !isDay(given)) def.value = given; return def; }
+  catch (error) { if (error instanceof Mistake && ["number", "rating", "check", "date", "time"].includes(type.t) && isFormula(after, type)) return worked(); throw error; }
 }
+// "12 kg", "5%" and "1.2.3" are values written wrong; what has a name, a bracket or a sum in it is worked out.
+const isFormula = (text, {t}) => !/^[^\p{L}(]?[\d.,: ]*\d\s*[\p{L}%]*$/u.test(text) && !/^"[^"]*"$/.test(text) && (t === "date" || t === "time" ? /[\p{L}(]/u : /[\p{L}(*/+]|\d\s*-/u).test(text);
 const isType = w => Object.hasOwn(TYPES, w) && w !== "choice" || Object.hasOwn(TYPE_WORDS, w);
 // "mon tue wed check": names before one type share it. Options may hold spaces ("status to do|done"), so theirs need a
 // colon: "mon tue wed: off|half|full". A misspelt type ("due dat") is still one column with a mistake, never two columns.
@@ -670,16 +719,19 @@ export function parseRow(def, input, {phrases, scope} = {}) {
     let cells = input, columns = own;
     if (!Array.isArray(cells)) {
       let text = String(input).trim();
-      const tick = /^\[([ xX]?)\]\s*/.exec(text), box = tick && own.find(c => c.type.t === "check");
+      const tick = /^\[([ xX]?)\]\s*/.exec(text), box = tick && own.find(c => c.type.t === "check"), written = (raw, i) => i ? raw.trim() : raw.trim().replace(/^\\(?=\[[ xX]?\])/, "");
       if (box) { row[box.name] = /x/i.test(tick[1]); columns = own.filter(c => c !== box); text = text.slice(tick[0].length); }
-      cells = text.split(/(?<!\\)\|/).map(s => s.trim().replace(/\\\|/g, "|").replace(/\\n/g, "\n").replace(/\\\\/g, "\\"));
+      cells = text.split(BAR).map((raw, i) => isBlank(written(raw, i)) ? "" : columns[i] ? readCell(columns[i], written(raw, i)) : written(raw, i));
     }
     if (cells.length > columns.length && cells.slice(columns.length).some(c => !isBlank(c)))
       fail(`${cells.length} cells for ${columns.length} column${columns.length === 1 ? "" : "s"}: ${columns.map(c => c.name).join(" | ")}.${def.columns.length > own.length ? " Worked-out columns take no cell." : ""}`);
     cells.slice(0, columns.length).forEach((value, i) => {
+      if (value === null && !Array.isArray(input)) row[columns[i].name] = cellValue(columns[i], null);   // written `blank`
       if (isBlank(value)) return;
       const inserted = phrases !== undefined && typeof value === "string" && /\{[^}]*\}/.test(value);
-      row[columns[i].name] = inserted ? {words: parseWords(value, phrases)} : cellValue(columns[i], value);
+      const {name, type} = columns[i];
+      row[name] = inserted ? {words: parseWords(value, phrases)} : cellValue(columns[i], value);
+      if (phrases !== undefined && type.t === "date" && !isDay(value)) row[name] = inserted ? row[name] : value;   // a button's "today" is the day it is pressed
     });
   }
   return row;
@@ -743,6 +795,7 @@ function parsePart(text, spec, phrases, scope) {
     if (!m[2].trim()) fail(`The button does nothing. ${PARTS.button.what}.`);
     node.label = m[1].replace(/\\(.)/g, "$1");
     node.actions = splitTop(m[2], ";").filter(Boolean).map(a => parseAction(a, spec, phrases, scope));
+    if (node.actions.length > LIMITS.actions) fail(`A button does at most ${LIMITS.actions} things.`);
     return node;
   }
   const r = new Reader(text, phrases); r.next();
@@ -843,11 +896,39 @@ function defaultPart(def, path) {
 // ---- The whole description ----
 
 /**
+ * Refuses formulas that are worked out from each other, or build on each other further than can be followed, and leaves
+ * those blank. `height` is how far one reaches down, used widgets included: they have their own from being compiled.
+ */
+function checkLoops(spec, formulas, attempt) {
+  const names = new Map(formulas.map(({def, list}) => [def, list ? `${list.name}.${def.name}` : def.name])), open = []; let down = 0;
+  const under = e => {
+    if (Object.hasOwn(e, "lit")) return 1;
+    if (++down > LIMITS.chain) tooFar(open.at(-1));
+    const to = e.at?.of || e.at?.path && findDef(spec, e.at.path);
+    const height = 1 + Math.max(to?.expr ? heightOf(to) : 0, e.sort?.of?.expr ? heightOf(e.sort.of) : 0, ...partsOf(e).map(under));
+    down--; return height;
+  };
+  const blank = (defs, message) => { for (const d of defs) Object.assign(d, {expr: {lit: null}, height: 1}); open.length = down = 0; fail(message); };
+  const tooFar = def => blank([def], `${names.get(def)} builds on too many other formulas.`);
+  const heightOf = def => {
+    if (def.height !== undefined) return def.height;
+    if (open.includes(def)) {
+      const loop = open.slice(open.indexOf(def)), said = loop.map(d => names.get(d));
+      blank(loop, loop.length === 1 ? `${said[0]} is worked out from itself.` : `${said.join(", ")} are worked out from each other: ${[...said, said[0]].join(" → ")}. One of them needs a value of its own.`);
+    }
+    open.push(def); const height = under(def.expr); open.pop();
+    if (height > LIMITS.chain) tooFar(def);
+    return def.height = height;
+  };
+  for (const {def, index} of formulas) if (def.expr) attempt(index, () => heightOf(def));
+}
+/**
  * compile(text, {uses}) → {title, data, view, seeds, errors}. `uses` maps a saved widget's name to its text.
  * data: [{kind: "value" | "list" | "formula" | "widget", name, …}]; seeds: the starting rows and values, by path.
  */
-export function compile(text, {uses = {}, depth = 0} = {}) {
-  const spec = {title: "", data: [], view: [], seeds: {}, errors: [], text: ""};
+export function compile(text, {uses = {}, depth = 0, read = new Map()} = {}) {
+  // `read` holds the saved widgets compiled so far, each once; `used` and `deep` count those inside this one.
+  const spec = {title: "", data: [], view: [], seeds: {}, errors: [], text: "", used: 0, deep: 0};
   const lines = String(text ?? "").replace(/\r\n?/g, "\n").replace(/\t/g, "  ").split("\n");
   const mistake = (index, error) => { if (!(error instanceof Mistake)) throw error; if (spec.errors.length < 12) spec.errors.push({line: index + 1, text: (error.part || lines[index] || "").trim().slice(0, 80), message: error.message}); };
   const attempt = (index, action) => { try { return action(); } catch (error) { mistake(index, error); return undefined; } };
@@ -863,8 +944,13 @@ export function compile(text, {uses = {}, depth = 0} = {}) {
       if (depth >= LIMITS.uses) fail("Saved widgets are used too deep inside each other.");
       if (!Object.hasOwn(uses, saved)) fail(`No saved widget is named ${saved}.${oneOf(saved, Object.keys(uses))} widget.library lists them.`);
       if (spec.data.some(d => d.name === name)) fail(`${name} is used twice. Give this one another name: use ${saved} as ${name}2.`);
-      const inner = compile(uses[saved], {uses, depth: depth + 1});
+      if (!read.has(saved)) { read.set(saved, null); read.set(saved, compile(uses[saved], {uses, depth: depth + 1, read})); }
+      const inner = read.get(saved);
+      if (!inner) fail(`${saved} uses itself.`);
       if (inner.errors.length) fail(`The saved widget ${saved} does not read: line ${inner.errors[0].line}: ${inner.errors[0].message}`);
+      if (depth + 1 + inner.deep > LIMITS.uses) fail("Saved widgets are used too deep inside each other.");
+      if (spec.used + 1 + inner.used > LIMITS.used) fail(`At most ${LIMITS.used} saved widgets in one, counting those inside them.`);
+      spec.used += 1 + inner.used; spec.deep = Math.max(spec.deep, 1 + inner.deep);
       spec.data.push({kind: "widget", name, saved, spec: inner, label: inner.title || words(name)});
     });
   });
@@ -887,7 +973,7 @@ export function compile(text, {uses = {}, depth = 0} = {}) {
         if (!def || def.kind === "formula" || def.kind === "widget") fail(`Nothing here is named ${seed[1]}.`);
         kept.pop();
         if (def.kind === "list") { list = {def, path: seed[1]}; spec.seeds[seed[1]] ||= []; }
-        else spec.seeds[seed[1]] = toValue(def.type, (seed[2] ?? "").replace(/\\n/g, "\n").replace(/\\([\\|])/g, "$1"));
+        else spec.seeds[seed[1]] = toValue(def.type, readCell({...def, value: null}, seed[2] ?? ""));
         return;
       }
       const m = /^([\p{L}_][\p{L}\p{N}_]*)\s*\((.*)\)\s*(?:"((?:[^"\\]|\\.)*)")?$/u.exec(s);
@@ -920,7 +1006,7 @@ export function compile(text, {uses = {}, depth = 0} = {}) {
     });
   });
   if (spec.data.length > LIMITS.lists) spec.errors.push({line: 1, text: "", message: `At most ${LIMITS.lists} lists and values.`});
-  const phrases = new Set();
+  const phrases = spec.phrases = new Set();
   const eachType = f => { for (const d of spec.data) { if (d.type) f(d.type, d); for (const c of d.columns || []) f(c.type, c); } };
   eachType(type => { for (const o of type.options || []) if (/\s/.test(o.value)) phrases.add(o.value.toLowerCase()); });
   // Choices taken from another list's column.
@@ -929,16 +1015,19 @@ export function compile(text, {uses = {}, depth = 0} = {}) {
     if (from?.kind !== "list") fail(`${f.type.from.list} is not a list.${oneOf(f.type.from.list, listNames(spec))}`);
     if (!from.columns.some(c => c.name === f.type.from.column && !c.formula)) fail(`${from.name} has no column ${f.type.from.column}.${oneOf(f.type.from.column, from.columns.map(c => c.name))}`);
   }); });
-  // Worked-out values may name each other in any order: two passes settle their types.
-  for (const {def, index} of formulas) attempt(index, () => { const r = new Reader(def.formula, phrases); def.expr = parseExpr(r); if (!r.end) fail(`Cannot read ${JSON.stringify(r.rest().slice(0, 24))} in ${def.name}. For a starting value write a type: ${def.name} text = ${def.formula}.`); });
+  // Worked-out values may name each other in any order: two passes settle their types. One that does not read is blank.
+  const start = def => def.type?.t === "any" ? `a type: ${def.name} text = ${def.formula}` : { date: "2026-12-28 or today+3", time: "9:30", check: "yes or no"}[def.type?.t] || numberExample(def.type);
+  for (const {def, index} of formulas) attempt(index, () => { const r = new Reader(def.formula, phrases); def.expr = parseExpr(r); if (!r.end) fail(`Cannot read ${JSON.stringify(r.rest().slice(0, 24))} in ${def.name}. For a starting value write ${start(def)}.`); });
   for (const pass of [0, 1]) for (const {def, index, list: owner, declared} of formulas) if (def.expr) {
     const check = () => {
       def.expr = parseExpr(new Reader(def.formula, phrases));   // checking resolves names in place, so each pass starts fresh
       try { const type = checkExpr(def.expr, {spec, lists: owner ? [owner] : []}); def.type = declared || type; }
-      catch (error) { if (error instanceof Mistake && def.expr.name) error.message += ` For a starting value write a type: ${def.name} text = ${def.formula}.`; throw error; }
+      catch (error) { if (error instanceof Mistake && def.expr.name) error.message += ` For a starting value write ${start(def)}.`; throw error; }
     };
-    if (pass) attempt(index, check); else try { check(); } catch (error) { if (!(error instanceof Mistake)) throw error; }
+    if (pass) { if (!attempt(index, () => { check(); return true; })) def.expr = {lit: null}; } else try { check(); } catch (error) { if (!(error instanceof Mistake)) throw error; }
   }
+  for (const {def} of formulas) def.expr ||= {lit: null};
+  checkLoops(spec, formulas, attempt);
   for (const {index, list: target, text: row} of rows) attempt(index, () => { (spec.seeds[target.path] ||= []).push(parseRow(target.def, row)); });
   // View
   const scope = {spec, lists: []}, stack = [{indent: -1, children: spec.view, node: {part: "column"}}];

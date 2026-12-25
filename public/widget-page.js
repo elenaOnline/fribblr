@@ -13,7 +13,7 @@ export async function showWidget(host, item) {
     if (done.inverse?.changes?.length) top ? top.postMessage({type: "widget-saved", itemId: item.id, inverse: done.inverse, heights: done.heights, label: done.label}, location.origin) : stack.push(done.inverse);
   }});
   session.receive(item.content, revision);
-  channel.onmessage = ({data}) => { if (data.itemId === item.id) receive(session, data.content, data.revision); };
+  channel.onmessage = ({data}) => { if (data.itemId === item.id) receive(session, data.content, data.revision, {told: true}); };
   guardLeaving(() => [session]);
   const face = document.createElement("div"); document.body.className = "widget-page"; host.removeAttribute("aria-live");
   face.style.setProperty("--widget-width", `${openedWidth(item.content)}px`);
@@ -22,7 +22,7 @@ export async function showWidget(host, item) {
     if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== "z" || e.target.closest("input,textarea")) return;
     e.preventDefault();
     if (top) top.postMessage({type: "widget-undo", redo: e.shiftKey}, location.origin);
-    else if (!e.shiftKey && stack.length) { const {changes} = stack.pop(); void post(workspaceId, "/api/operations", {type: "updateWidget", itemId: item.id, changes, lenient: true}).then(again); }
+    else if (!e.shiftKey && stack.length) { const last = stack.pop(); post(workspaceId, "/api/operations", {type: "updateWidget", itemId: item.id, changes: last.changes, lenient: true}).then(again, error => { stack.push(last); toast(error.message); }); }
   });
   // Alone in a tab nothing else tells it of others' changes: it looks again when it is come back to.
   const again = () => fetch(`/api/items/${encodeURIComponent(item.id)}`, {cache: "no-store"}).then(r => r.ok ? r.json() : null).then(fresh => { if (fresh?.content && !session.busy) receive(session, fresh.content, fresh.revision ?? Infinity); }).catch(() => {});
