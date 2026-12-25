@@ -65,5 +65,10 @@ try {
 
   step("a new width refits the height, by hand and undone"); await until(() => fits("timer"), true); const wide = await place("timer");
   await op("updatePlacement", {boardId: "b", placementId: wide.id, patch: {width: 260}}); const narrow = await place("timer"); assert.ok(narrow.height > wide.height, `${wide.height} → ${narrow.height}`); await page.clock.runFor(4000); await until(async () => Math.round((await timer.boundingBox()).width) < 300, true); await until(() => fits("timer"), true, "Nothing is cut off");
+  step("Edit takes the library's newer version of a used widget"); const PART = "# Shop\nitems(name, done check)\n---\nlist items"; await op("createBoard", {id: "c", title: "Used"});
+  await tool("widget.save", {widget: PART, name: "shop"}); const using = (await tool("widget.make", {boardId: "c", x: 0, y: 0, widget: "# Party\nshop.items\n- Bread\n---\nuse shop"})).itemId; await tool("widget.save", {widget: `${PART}\nnote "Take a bag"`, name: "shop", replace: true});
+  await page.goto(`${base}/boards/c/`); await w(using).locator(".w-line").first().waitFor(); assert.equal(await w(using).getByText("Take a bag").count(), 0);
+  await page.locator(`#world .workspace-card:has([data-widget="${using}"])`).click({button: "right", position: {x: 60, y: 12}}); await page.locator("[data-tile-menu=widget-edit]").click(); await page.getByLabel("Take shop as the library has it now").check(); await page.locator(".widget-dialog").getByRole("button", {name: "Save"}).click();
+  await w(using).getByText("Take a bag").waitFor(); assert.deepEqual((await data(using)).shop.items.map(r => r.name), ["Bread"], "The data stays");
   assert.deepEqual(errors, []); console.log("Widget rows have their own buttons, timers count once started, titles keep their order, and cards refit.");
 } finally { await browser?.close(); if (server) await closeAppServer(server); await rm(root, {recursive: true, force: true, maxRetries: 3, retryDelay: 100}); }

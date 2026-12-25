@@ -547,17 +547,22 @@ const columnOf = (node, name) => node.def.columns.find(c => c.name === name);
 
 /** How wide a widget is when opened on its own. */
 export const openedWidth = content => { const {spec, data} = widgetOf(content); return Math.max(560, Math.min(1100, widgetSize(spec, data).width)); };
-/** What stands on a board and so may be in a card's way: not what was removed or archived, nor a container, which makes way. */
-export const inTheWay = ({placements, decorations}) => [...placements.filter(p => !p.archivedAt && !p.removedAt && !p.deletedAt), ...(decorations || []).filter(d => !d.container)];
-/** A card grows with its rows until the next thing below it; from there its rows scroll inside it. The server and the page both use this. */
-function heightInRoom(others, card, wanted) {
-  const below = others.filter(o => o !== card && o.id !== card.id && Number.isFinite(o.height) && o.x < card.x + card.width && o.x + o.width > card.x && o.y >= card.y + 120).map(o => o.y - 28);
-  return Math.max(Math.min(wanted, 160), Math.min(wanted, ...below));
+/** What stands on a board and so may be in a card's way: not what was removed or archived, nor a container, which makes way, nor an arrow, which leads somewhere. */
+export const inTheWay = ({placements, decorations}) => [...placements.filter(p => !p.archivedAt && !p.removedAt && !p.deletedAt), ...(decorations || []).filter(d => !d.container && d.type !== "line")];
+/**
+ * How far a card may grow: to 28 px before the nearest thing, or closer, to 8, where that shows all of it. `gaps` are the
+ * distances from the card's own edge to them, so a place above or left of the board's zero is as good as any. It never
+ * gives up room it has: what already stands closer, or overlaps it, only stops it from growing.
+ */
+const upTo = (gaps, wanted, now) => Math.min(wanted, Math.max(now, Math.min(...gaps.map(gap => wanted <= gap - 8 ? wanted : gap - 28))));
+const others = (all, card) => all.filter(o => o !== card && o.id !== card.id && [o.x, o.y, o.width, o.height].every(Number.isFinite));
+/** A card grows with its rows until the next thing below it; from there its rows scroll inside it. The server and the page both use this. What lies wholly on the card is not below it. */
+function heightInRoom(all, card, wanted) {
+  return upTo(others(all, card).filter(o => o.x < card.x + card.width && o.x + o.width > card.x && o.y > card.y && o.y + o.height > card.y + card.height).map(o => o.y - card.y), wanted, card.height);
 }
 /** The same sideways: a card grows wider until the next thing to its right that stands beside it at this height. */
-function widthInRoom(others, card, wanted, height) {
-  const beside = others.filter(o => o !== card && o.id !== card.id && Number.isFinite(o.width) && Number.isFinite(o.height) && o.x >= card.x + card.width && o.y < card.y + height + 28 && o.y + o.height > card.y).map(o => o.x - card.x - 28);
-  return Math.max(Math.min(wanted, card.width), Math.min(wanted, ...beside));
+function widthInRoom(all, card, wanted, height) {
+  return upTo(others(all, card).filter(o => o.x > card.x && o.x + o.width > card.x + card.width && o.y < card.y + height && o.y + o.height > card.y && !(o.y >= card.y + card.height && o.x < card.x + card.width)).map(o => o.x - card.x), wanted, card.width);
 }
 const near = (a, b) => Math.abs((a ?? NaN) - b) <= 1;
 /** Whether fribblr gave this card its width (fittedWidth) or its height (fitted), and no hand has set it since. */
@@ -568,13 +573,14 @@ export const ownWidth = card => near(card.fittedWidth, card.width), ownHeight = 
  * never narrower: a longer number would otherwise move the card's edge back and forth. A changed description (`edited`) does both.
  * What then still has no room goes on on the next line, or scrolls in its place with its edge faded (widget.css).
  */
-export function cardSize(others, card, spec, data, {edited = false} = {}) {
-  let {width, height} = card; const mine = {wide: ownWidth(card), tall: ownHeight(card)};
+export function cardSize(all, card, spec, data, {edited = false} = {}) {
+  let {width, height} = card, floor = height; const mine = {wide: ownWidth(card), tall: ownHeight(card)};
   if (mine.wide) {
-    const wants = widgetSize(spec, data).width, high = mine.tall ? heightInRoom(others, card, widgetSize(spec, data, wants).height) : height;
-    width = widthInRoom(others, card, edited ? wants : Math.max(wants, width), high);
+    const wants = widgetSize(spec, data).width, high = mine.tall ? heightInRoom(all, card, widgetSize(spec, data, wants).height) : height;
+    width = widthInRoom(all, card, edited ? wants : Math.max(wants, width), high);
+    if (width > card.width) floor = Math.min(floor, high);   // wider, it may stand over something it stood beside
   }
-  if (mine.tall) height = heightInRoom(others, {...card, width}, widgetSize(spec, data, width).height);
+  if (mine.tall) height = heightInRoom(all, {...card, width, height: floor}, widgetSize(spec, data, width).height);
   return {width, height, ...(mine.wide ? {fittedWidth: width} : {}), ...(mine.tall ? {fitted: height} : {})};
 }
 /** What a new row needs so that the part it is added in shows it: "status = todo and who = person" gives both. */

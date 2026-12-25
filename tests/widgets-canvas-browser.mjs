@@ -46,7 +46,7 @@ try {
   step("rows added above a neighbour: the card stops short, and the line being typed in stays in sight");
   let gets = 0; page.on("request", r => { if (/\/api\/boards\/b$/.test(r.url())) gets++; }); await page.waitForTimeout(1200); gets = 0;
   await add("One", "Two", "Three", "Four"); await until(async () => (await names()).length, 7);
-  await until(async () => (await place("weekly-chores")).height, 292, "It stops short of the note below");
+  await until(async () => (await place("weekly-chores")).height, 300, "It keeps the height it has and grows no nearer to the note below");
   await until(() => chores.evaluate(el => { const f = el.querySelector(".w-add-field").getBoundingClientRect(), v = el.getBoundingClientRect(); return f.bottom <= v.bottom + 1 && el.scrollTop > 0; }), true, "The add line is in sight");
   await page.waitForTimeout(2200); assert.equal(gets, 0, "This page's own saves do not read the board again");
 

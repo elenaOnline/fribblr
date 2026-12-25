@@ -51,11 +51,14 @@ button "Start a new week" remove items where done`;
 try {
   const file = path.join(root, "config.json"); await main(["init", "--config", file, "--boards", path.join(root, "boards"), "--label", "Widgets"]);
   const config = await loadConfig(file), op = (type, fields) => applyOperation(config, {type, operationId: crypto.randomUUID(), ...fields}), make = async (boardId, widget, at) => (await callTool(config, "widget.make", {boardId, widget, ...at})).itemId;
-  for (const id of ["clock", "size"]) await op("createBoard", {id, title: id});
+  for (const id of ["clock", "size", "above"]) await op("createBoard", {id, title: id});
   await make("clock", DAY, {x: 0, y: 0}); await make("clock", DUE, {x: 460, y: 0}); await make("clock", STILL, {x: 0, y: 400});
   // One taken off the board stands in nobody's way.
   const gone = await make("clock", "# Gone\n---\nnote \"x\"", {x: 460, y: 300}); await op("remove", {boardId: "clock", placementIds: [(await getBoardSnapshot(config, "clock")).placements.find(p => p.itemId === gone).id]});
   await make("size", TASKS, {x: 0, y: 0}); await make("size", WEEK, {x: 0, y: 420});
+  // Above and left of the board's zero, over another card; and one close under the first, with a third beside them.
+  const LONG = `# Long\ndue(name, day date)\n${Array.from({length: 9}, (_, i) => `- Row ${i} | today+${i}`).join("\n")}\n---\nstat count(due where day <= today) "Due"\ntable due search`;
+  await make("above", LONG, {x: -900, y: -1500}); await make("above", "# Under\n---\nnote \"x\"", {x: -900, y: -900}); await make("above", "# Zero\n---\nnote \"x\"", {x: -900, y: 0});
   server = await listen(config, {port: 0}); const base = `http://127.0.0.1:${server.address().port}`;
   browser = await chromium.launch({headless: true, args: ["--mute-audio"], ...(process.env.CHROMIUM_EXECUTABLE ? {executablePath: process.env.CHROMIUM_EXECUTABLE} : {})});
   const context = await browser.newContext({viewport: {width: 1000, height: 610}}), errors = []; context.setDefaultTimeout(6000);
@@ -95,5 +98,15 @@ try {
   await callTool(config, "widget.data", {itemId: "week", add: {items: ["Plan | Mon | 3"]}}); assert.equal((await place("size", "week")).width, 480, "Rows leave a width set by hand alone");
   step("the card's menu fits it to its content again"); await card("week").click({button: "right", position: {x: 60, y: 12}}); await board.locator("[data-tile-menu=widget-fit]").click();
   await until(async () => { const now = await place("size", "week"); return now.width > 900 && now.fittedWidth === now.width && now.fitted === now.height; }, true); await until(() => fits(week), true); await until(() => edge(columns), false, "No sign once all is shown");
+  await board.close();
+
+  // ---- Above the board's zero line ----
+  const above = await context.newPage(); above.on("pageerror", e => errors.push(e.message));
+  const long = above.locator(`#world .workspace-card:has([data-widget="long"])`), high = () => long.evaluate(el => parseFloat(el.style.height)), saved = async () => (await place("above", "long")).height, whole = await saved();
+  for (const time of ["opened", "opened again"]) { step(`above zero, ${time}: the whole card`); await above.goto(`${base}/boards/above/`); await long.locator(".w-tr").nth(8).waitFor(); await above.waitForTimeout(300); assert.equal(await high(), whole); assert.equal(await fits(long.locator("[data-widget]")), true); }
+  const lp = (await place("above", "long")).id; await op("updatePlacement", {boardId: "above", placementId: lp, patch: {width: 700}}); await until(() => long.evaluate(el => parseFloat(el.style.width)), 700); assert.equal(await saved(), await high()); assert.ok(await saved() >= whole - 1, "A width set by hand keeps the height");
+  step("fitted from the menu it stops at the card below, and Undo gives the size back"); await op("updatePlacement", {boardId: "above", placementId: (await place("above", "under")).id, patch: {y: -1200}}); await op("updatePlacement", {boardId: "above", placementId: lp, patch: {width: 700, height: 200}}); await until(high, 200);
+  await above.reload(); await long.locator(".w-tr").first().waitFor(); await long.click({button: "right", position: {x: 60, y: 12}}); await above.locator("[data-tile-menu=widget-fit]").click(); await until(saved, 272); await until(high, 272);
+  await above.keyboard.press("Escape"); await above.keyboard.press("ControlOrMeta+z"); await until(high, 200); assert.equal((await place("above", "long")).width, 700);
   assert.deepEqual(errors, []); console.log("Cards follow what is in them until a hand sizes them, edges say what goes on, and the clock is right by the minute and past midnight.");
 } finally { await browser?.close(); if (server) await closeAppServer(server); await rm(root, {recursive: true, force: true, maxRetries: 3, retryDelay: 100}); }

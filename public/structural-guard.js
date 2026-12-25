@@ -1,7 +1,7 @@
 // Versioned, response-derived structural preconditions shared by browser and store.
 // This module has no I/O. Compact/old snapshots cannot prove omitted structure.
 export const structuralOperations = {
-  updatePlacement:['boardId','placementId','patch','restack'],
+  updatePlacement:['boardId','placementId','patch','restack','fit'],
   translatePlacements:['boardId','placementIds','decorationIds','dx','dy','restack'],
   arrangePlacements:['boardId','placements','decorations'],
   restackOccurrences:['boardId','placementIds','decorationIds','to'],

@@ -5172,6 +5172,10 @@
             "type": "boolean",
             "description": "Take the saved widgets it uses as the library has them now."
           },
+          "fit": {
+            "type": "boolean",
+            "description": "Give its card the size its content wants, in the room there is, and let it follow the content again after a width or height was set."
+          },
           "undo": {
             "type": "boolean",
             "description": "Also return the updateWidget change that takes this back."

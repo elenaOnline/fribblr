@@ -1,7 +1,7 @@
 # Widgets
 
-A widget is a small tool on a board (a checklist, tracker, budget, planner) that a person uses by hand and you read and
-change from here. You describe it in a few lines: its data, `---`, then what to show.
+A widget is a small tool on a board (checklist, tracker, budget, planner) that a person uses by hand and you read and
+change. You describe it: its data, `---`, then what to show.
 
 ```sh
 node cli.mjs widget make BOARD --config PATH <<'EOF'
@@ -58,9 +58,9 @@ the row outside is `this`: `clash check = count(blocks where start < this.end an
 **Order does not matter: every action reads the data as it was before the press.** To carry a result on, set a single value to it:
 after `set current = due`, the other actions see the new `current`.
 
-The card sizes itself. `widget help WORD` tells more of any word here.
+The card sizes itself; `widget edit ID --fit` does so again once a size was set. `widget help WORD` tells more of a word here.
 
-## Another example
+## Example
 
 ```text
 # Time log
@@ -99,4 +99,4 @@ node cli.mjs widget make BOARD --from chores --config PATH
 
 `save` keeps the form and leaves out what people wrote. Mark what belongs to the form `kept`: `meals(day kept, dinner)`
 saves the seven days without the dinners; `days(…) kept`, all of its rows. `--rows` saves everything. A placed copy has its own data, and
-later library changes leave it alone; `widget edit ID --refresh` takes newer used widgets.
+library changes leave it alone; `widget edit ID --refresh` takes newer used widgets.

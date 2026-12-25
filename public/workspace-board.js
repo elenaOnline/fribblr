@@ -2647,10 +2647,10 @@ export class WorkspaceBoard {
     this.tileMenuPlacement=null;
   }
   closeTileMenu() { if (this.tileMenuUI?.root.open) this.tileMenuUI.root.api.close({reason:"imperative"}); else this.tileMenuClosed(); }
-  /** A widget's card back at the size its content wants, which it then follows again (undone as any resize is). */
+  /** A widget's card back at the size its content wants in the room there is, which it then follows again (undone as any resize is). An agent's `widget edit --fit` is the same. */
   async fitWidget(id) {
-    const p = this.snapshot.placements.find(p => p.id === id), {width, height} = this.widgets?.size(p?.itemId) || {}; if (!width || p.width === width && p.height === height) return;
-    try { await this.writeStructural("updatePlacement", {boardId: this.snapshot.id, placementId: id, patch: {width, height}}, {}, this.structuralSource()); await this.refresh({saveReview: false}); } catch (error) { showFailure(error); }
+    if (!this.snapshot.placements.some(p => p.id === id)) return;
+    try { await this.writeStructural("updatePlacement", {boardId: this.snapshot.id, placementId: id, patch: {}, fit: true}, {}, this.structuralSource()); await this.refresh({saveReview: false}); } catch (error) { showFailure(error); }
   }
   runTileMenu(action, id) {
     const p = this.snapshot.placements.find(p => p.id === id), item = this.snapshot.items[p?.itemId];

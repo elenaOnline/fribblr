@@ -872,7 +872,25 @@ function leavesGaps(def, text) {
   const cells = cellsOf(def, text), own = def.columns.filter(c => c.formula === undefined).length;
   return cells.length > own && cells.length <= def.columns.length && def.columns.every((c, i) => c.formula === undefined || i >= cells.length || isBlank(cells[i].trim())) && def.columns.some((c, i) => c.formula !== undefined && i < cells.length);
 }
+/** The same with no cell too many to show it: "9:00 | | Write | 90" for start, end = …, activity, minutes and a check left off. */
+const mayLeaveGaps = (def, text) => { const cells = cellsOf(def, text); return def.columns.some((c, i) => c.formula !== undefined && i < cells.length) && def.columns.every((c, i) => c.formula === undefined || i >= cells.length || isBlank(cells[i].trim())); };
+const reads = (def, text, gaps) => { try { parseRow(def, text, {gaps}); return true; } catch (error) { if (error instanceof Mistake) return false; throw error; } };
+/** How a list's written rows are read: with a blank cell for each worked-out column when one shows it, or when more of them read so. `unsure`: both ways read, and no row settles it. */
+function rowsLeaveGaps(def, texts) {
+  if (!def.columns.some(c => c.formula !== undefined)) return {gaps: false};
+  if (texts.some(text => leavesGaps(def, text))) return {gaps: true};
+  if (!texts.some(text => mayLeaveGaps(def, text))) return {gaps: false};
+  const plain = texts.filter(text => reads(def, text, false)).length, spaced = texts.filter(text => reads(def, text, true)).length;
+  return {gaps: spaced > plain, unsure: spaced === plain && spaced === texts.length};
+}
+/** Which cell was taken for which column, where a worked-out column could have shifted them. */
+const readAs = (def, columns, cells) => { const worked = def.columns.filter(c => c.formula !== undefined).map(c => c.name); return worked.length ? ` ${worked.join(" and ")} ${worked.length > 1 ? "are" : "is"} worked out and ${worked.length > 1 ? "take" : "takes"} no cell, so the row was read as ${columns.slice(0, cells.length).map((c, i) => `${c.name}: ${isBlank(String(cells[i] ?? "").trim()) ? "blank" : String(cells[i]).trim()}`).join(" | ")}.` : ""; };
 export function parseRow(def, input, {phrases, scope, gaps} = {}) {
+  // One row on its own: as it reads, and if it does not, with its blank cells taken for the worked-out columns.
+  if (gaps === undefined && typeof input === "string") {
+    gaps = leavesGaps(def, input);
+    if (!gaps && mayLeaveGaps(def, input)) try { return parseRow(def, input, {phrases, scope, gaps}); } catch (error) { if (!(error instanceof Mistake)) throw error; try { return parseRow(def, input, {phrases, scope, gaps: true}); } catch { throw error; } }
+  }
   const own = def.columns.filter(c => !c.expr), row = {};
   if (input && typeof input === "object" && !Array.isArray(input)) {
     for (const [key, value] of Object.entries(input)) {
@@ -882,25 +900,26 @@ export function parseRow(def, input, {phrases, scope, gaps} = {}) {
       row[key] = cellValue(column, value);
     }
   } else {
-    let cells = input, columns = own;
+    let cells = input, columns = own, said = input; const all = () => def.columns.filter(c => c.formula !== undefined || columns.includes(c));
     if (!Array.isArray(cells)) {
       let text = String(input).trim();
       const tick = /^\[([ xX]?)\]\s*/.exec(text), box = tick && own.find(c => c.type.t === "check"), written = (raw, i) => i ? raw.trim() : raw.trim().replace(/^\\(?=\[[ xX]?\])/, "");
       if (box) { row[box.name] = /x/i.test(tick[1]); columns = own.filter(c => c !== box); text = text.slice(tick[0].length); }
       let written_cells = text.split(BAR);
-      if (gaps ?? leavesGaps(def, text)) { const full = written_cells.findIndex((c, i) => def.columns[i]?.formula !== undefined && !isBlank(c.trim())); if (full >= 0) fail(`${def.columns[full].name} is worked out, so it takes no cell: ${own.map(c => c.name).join(" | ")}.`); written_cells = written_cells.filter((_, i) => def.columns[i]?.formula === undefined); }
+      if (gaps) { const full = written_cells.findIndex((c, i) => all()[i]?.formula !== undefined && !isBlank(c.trim())); if (full >= 0) fail(`${all()[full].name} is worked out, so it takes no cell: ${own.map(c => c.name).join(" | ")}.`); written_cells = written_cells.filter((_, i) => all()[i]?.formula === undefined); }
+      said = written_cells;
       cells = written_cells.map((raw, i) => isBlank(written(raw, i)) ? "" : columns[i] ? readCell(columns[i], written(raw, i)) : written(raw, i));
     }
     if (cells.length > columns.length && cells.slice(columns.length).some(c => !isBlank(c)))
       fail(`${cells.length} cells for ${columns.length} column${columns.length === 1 ? "" : "s"}: ${columns.map(c => c.name).join(" | ")}.${def.columns.length > own.length ? " Worked-out columns take no cell." : ""}`);
-    cells.slice(0, columns.length).forEach((value, i) => {
+    try { cells.slice(0, columns.length).forEach((value, i) => {
       if (value === null && !Array.isArray(input)) row[columns[i].name] = cellValue(columns[i], null);   // written `blank`
       if (isBlank(value)) return;
       const inserted = phrases !== undefined && typeof value === "string" && /\{[^}]*\}/.test(value);
       const {name, type} = columns[i];
       row[name] = inserted ? {words: parseWords(value, phrases)} : cellValue(columns[i], value, phrases !== undefined);
       if (phrases !== undefined && (type.t === "date" && !isDay(value) || /^now$/i.test(value) && CLOCKED.includes(type.t))) row[name] = inserted ? row[name] : value;   // a button's "today" is the day it is pressed
-    });
+    }); } catch (error) { if (error instanceof Mistake) error.message += readAs(def, columns, said); throw error; }
   }
   return row;
 }
@@ -1256,8 +1275,8 @@ export function compile(text, {uses = {}, depth = 0, read = new Map()} = {}) {
   }
   for (const {def} of formulas) def.expr ||= {lit: null};
   checkLoops(spec, formulas, attempt);
-  const gaps = new Set(rows.filter(({list: target, text: row}) => leavesGaps(target.def, row)).map(({list: target}) => target.def));
-  for (const {index, list: target, text: row} of rows) if (!target.def.broken) attempt(index, () => { (spec.seeds[target.path] ||= []).push(parseRow(target.def, row, {gaps: gaps.has(target.def)})); });
+  const gaps = new Map(); for (const {list: target} of rows) if (!target.def.broken && !gaps.has(target.def)) { const how = rowsLeaveGaps(target.def, rows.filter(r => r.list.def === target.def).map(r => r.text)); gaps.set(target.def, how); if (how.unsure) (spec.unsure ||= []).push(target.path); }
+  for (const {index, list: target, text: row} of rows) if (!target.def.broken) attempt(index, () => { (spec.seeds[target.path] ||= []).push(parseRow(target.def, row, {gaps: gaps.get(target.def).gaps})); });
   // Labels that hold an {expr}: the values are known by now.
   head.forEach((line, i) => { for (const d of spec.data) for (const f of [d, ...(d.columns || [])]) if (f.label?.includes("{") && !f.labelWords && line.includes(`"${f.label}"`)) attempt(i, () => { f.labelWords = labelWords(f.label, phrases, {spec, lists: []}); }); });
   // View

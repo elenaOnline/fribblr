@@ -183,9 +183,9 @@ export class BoardWidgets {
     });
   }
   editDialog(itemId, opener) {
-    const {title} = this.board.snapshot.items[itemId];
-    makeDialog(`Edit ${title}`, `<label>Description<textarea name="widget" class="widget-source" rows="16" spellcheck="false" autofocus>${esc(this.session(itemId).base.widget)}</textarea></label><p class="workspace-hint">The data stays. docs/WIDGETS.md explains the lines.</p><button type="submit">Save</button>`, async data => {
-      const {undo, notes} = await this.tool("widget.edit", {itemId, widget: data.get("widget"), undo: true});
+    const {title} = this.board.snapshot.items[itemId], {widget, uses} = this.session(itemId).base, used = Object.keys(uses || {});
+    makeDialog(`Edit ${title}`, `<label>Description<textarea name="widget" class="widget-source" rows="16" spellcheck="false" autofocus>${esc(widget)}</textarea></label>${used.length ? `<label class="widget-tick"><input type="checkbox" name="refresh"> Take ${esc(used.join(", "))} as the library has ${used.length > 1 ? "them" : "it"} now</label>` : ""}<p class="workspace-hint">The data stays. docs/WIDGETS.md explains the lines.</p><button type="submit">Save</button>`, async data => {
+      const {undo, notes} = await this.tool("widget.edit", {itemId, widget: data.get("widget"), ...(data.get("refresh") ? {refresh: true} : {}), undo: true});
       this.remember(itemId, undo, "Edit widget");
       await this.board.refresh({saveReview: false});
       if (notes) toast(notes.join(" "));
