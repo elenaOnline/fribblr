@@ -547,6 +547,8 @@ const columnOf = (node, name) => node.def.columns.find(c => c.name === name);
 
 /** How wide a widget is when opened on its own. */
 export const openedWidth = content => { const {spec, data} = widgetOf(content); return Math.max(560, Math.min(1100, widgetSize(spec, data).width)); };
+/** What stands on a board and so may be in a card's way: not what was removed or archived, nor a container, which makes way. */
+export const inTheWay = ({placements, decorations}) => [...placements.filter(p => !p.archivedAt && !p.removedAt && !p.deletedAt), ...(decorations || []).filter(d => !d.container)];
 /** A card grows with its rows until the next thing below it; from there its rows scroll inside it. The server and the page both use this. */
 function heightInRoom(others, card, wanted) {
   const below = others.filter(o => o !== card && o.id !== card.id && Number.isFinite(o.height) && o.x < card.x + card.width && o.x + o.width > card.x && o.y >= card.y + 120).map(o => o.y - 28);

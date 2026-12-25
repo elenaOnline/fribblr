@@ -135,7 +135,7 @@ export class BoardWidgets {
   follow(session) {
     const {snapshot, mode} = this.board, sizes = {}; if (!this.fit || !snapshot || mode !== "canvas") return;
     for (const p of snapshot.placements) if (p.itemId === session.itemId && (p.presentation?.mode || "panel") === "panel" && (p.fitted === p.height || p.fittedWidth === p.width))
-      sizes[p.id] = this.cardSize([...snapshot.placements, ...(snapshot.decorations || []).filter(d => !d.container)], p, session.spec, session.data);
+      sizes[p.id] = this.cardSize(this.inTheWay(snapshot), p, session.spec, session.data);
     this.resize(sizes);
   }
   /** The room a widget's card wants, as the server works it out. */
@@ -148,7 +148,7 @@ export class BoardWidgets {
     const hosts = [...world.querySelectorAll("[data-widget]")]; if (!hosts.length) return;
     const {items, revision} = this.board.snapshot;
     for (const host of hosts) { const content = items[host.dataset.widget]?.content; if (content?.kind === "widget") receive(this.session(host.dataset.widget), content, revision); }
-    const [{WidgetView}, {widgetSize, cardSize, clockOf}] = await (this.code ||= Promise.all([import("./widget.js"), import("./widget-data.js")])); this.fit = widgetSize; this.cardSize = cardSize;
+    const [{WidgetView}, {widgetSize, cardSize, clockOf, inTheWay}] = await (this.code ||= Promise.all([import("./widget.js"), import("./widget-data.js")])); this.fit = widgetSize; this.cardSize = cardSize; this.inTheWay = inTheWay;
     // The board as it was saved knows the day it was saved on: a card that reads the clock may want another size by now.
     for (const id of new Set(hosts.map(host => host.dataset.widget))) { const session = this.sessions.get(id); if (session?.spec && clockOf(session.spec)) this.follow(session); }
     const draw = host => { if (host.isConnected && !this.views.has(host) && this.session(host.dataset.widget).spec) this.views.set(host, new WidgetView(host, this.session(host.dataset.widget))); };

@@ -53,6 +53,8 @@ try {
   const config = await loadConfig(file), op = (type, fields) => applyOperation(config, {type, operationId: crypto.randomUUID(), ...fields}), make = async (boardId, widget, at) => (await callTool(config, "widget.make", {boardId, widget, ...at})).itemId;
   for (const id of ["clock", "size"]) await op("createBoard", {id, title: id});
   await make("clock", DAY, {x: 0, y: 0}); await make("clock", DUE, {x: 460, y: 0}); await make("clock", STILL, {x: 0, y: 400});
+  // One taken off the board stands in nobody's way.
+  const gone = await make("clock", "# Gone\n---\nnote \"x\"", {x: 460, y: 300}); await op("remove", {boardId: "clock", placementIds: [(await getBoardSnapshot(config, "clock")).placements.find(p => p.itemId === gone).id]});
   await make("size", TASKS, {x: 0, y: 0}); await make("size", WEEK, {x: 0, y: 420});
   server = await listen(config, {port: 0}); const base = `http://127.0.0.1:${server.address().port}`;
   browser = await chromium.launch({headless: true, args: ["--mute-audio"], ...(process.env.CHROMIUM_EXECUTABLE ? {executablePath: process.env.CHROMIUM_EXECUTABLE} : {})});
