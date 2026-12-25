@@ -50,9 +50,10 @@ const ICONS = {
   pdf:'<path d="M5 2.5h7l3.5 3.5v11.5H5z"/><path d="M7.5 13h5"/>',
   video:'<rect x="2.5" y="4" width="15" height="12" rx="2"/><path d="m8.5 7.5 4 2.5-4 2.5z"/>',
   board:'<rect x="3" y="3" width="14" height="10.5" rx="1.8"/><path d="M5 16h10M6.5 18h7"/>',
+  widget:'<rect x="3" y="3" width="14" height="14" rx="2.5"/><path d="m6 7.5 1.3 1.3L9.6 6.5M12 7.8h2.5M6 12.8l1.3 1.3 2.3-2.3M12 13h2.5"/>',
   idea:'<path d="m10 3 6 7-6 7-6-7z"/>',
 };
-const iconFor = type => ICONS[{html:'html',image:'image',markdown:'doc',text:'doc',note:'doc',file:'doc',url:'html',pdf:'pdf',video:'video',audio:'video',board:'board'}[type] || 'idea'];
+const iconFor = type => ICONS[{html:'html',image:'image',markdown:'doc',text:'doc',note:'doc',file:'doc',url:'html',pdf:'pdf',video:'video',audio:'video',board:'board',widget:'widget'}[type] || 'idea'];
 export const coverIcon = type => `<svg class="workspace-cover-icon" viewBox="0 0 20 20" aria-hidden="true">${iconFor(type)}</svg>`;
 // Live miniature frames are capped per page; the rest keep their typed placeholder.
 const MINI_FRAME_CAP = 12;

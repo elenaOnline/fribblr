@@ -563,6 +563,11 @@ body.navigator-docked .canvas-footer { left: var(--navigator-dock-width, 400px);
 @container tinka-card (max-width: 316px) { #viewport[data-zoom-bucket="60"] #world .workspace-tile-toolbar { display: none; } }
 @container tinka-card (max-width: 474px) { #viewport[data-zoom-bucket="40"] #world .workspace-tile-toolbar { display: none; } }
 @container tinka-card (max-width: 759px) { #viewport[data-zoom-bucket="25"] #world .workspace-tile-toolbar { display: none; } }
+/* Below 40% a widget is a picture of itself: a press takes hold of its card, never of a box a few pixels wide. */
+#viewport:is([data-zoom-bucket="25"], [data-zoom-bucket="0"]) #world .widget { pointer-events: none; }
+/* Its ⋯ grows up and out as the board is zoomed out, clear of the line of numbers under the title. */
+#world .workspace-card[data-kind="widget"] > .workspace-tile-more { transform-origin: bottom right; }
+#viewport #world .workspace-card[data-kind="widget"] > .workspace-tile-toolbar { right: calc(8px + 28px * var(--chrome-scale, 1)); }
 @container tinka-card (max-height: 109px) { #viewport[data-zoom-bucket="100"] #world .workspace-tile-toolbar { display: none; } }
 @container tinka-card (max-height: 182px) { #viewport[data-zoom-bucket="60"] #world .workspace-tile-toolbar { display: none; } }
 @container tinka-card (max-height: 274px) { #viewport[data-zoom-bucket="40"] #world .workspace-tile-toolbar { display: none; } }

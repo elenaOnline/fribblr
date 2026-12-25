@@ -670,6 +670,7 @@ function overviewPending() {
     }
   };
   visit(world, 0);
+  pending += world.querySelectorAll('.widget-host:empty').length;
   return { pending, resources };
 }
 async function settleOverview() {
@@ -3003,12 +3004,13 @@ viewport.addEventListener('click',event=>{
   event.preventDefault();
   event.stopImmediatePropagation();
 },true);
-// A note field with more to scroll keeps its own wheel scrolling.
-function scrollsItself(target, dy) {
+// A note field with more to scroll keeps its own wheel scrolling; a widget's wide table, sideways.
+function scrollsItself(target, dx, dy) {
+  if (Math.abs(dx) > Math.abs(dy)) { const wide = target.closest?.('.w-table'); return !!wide && (dx > 0 ? wide.scrollLeft + wide.clientWidth < wide.scrollWidth - 1 : wide.scrollLeft > 0); }
   // A widget taller than its card scrolls inside it; its one-line fields never do.
-  const field = target.closest?.('textarea:not([data-w]),.workspace-card-copy,.w-day-rows') || target.closest?.('.widget');
-  if (!field || !dy) return false;
-  return dy > 0 ? field.scrollTop + field.clientHeight < field.scrollHeight - 1 : field.scrollTop > 0;
+  if (!dy) return false;
+  return ['textarea:not([data-w]),.workspace-card-copy,.w-day-rows', '.widget'].map(at => target.closest?.(at))
+    .some(field => field && (dy > 0 ? field.scrollTop + field.clientHeight < field.scrollHeight - 1 : field.scrollTop > 0));
 }
 // An open dialog or Grid leaves a pinch to the browser, which can magnify the whole page. Pinching
 // back out, for that whole gesture, then stays the browser's everywhere; otherwise the canvas
@@ -3023,6 +3025,7 @@ function unmagnifies(event) {
 }
 window.addEventListener('wheel', event => { if (unmagnifies(event)) event.stopImmediatePropagation(); }, { capture: true, passive: true });
 // Control/⌘-scroll (and trackpad pinch) zooms about the pointer; any other scroll pans.
+let pannedAt = -Infinity;
 viewport.addEventListener('wheel', event => {
   if (graph?.mode === 'grid') return;
   if (event.ctrlKey || event.metaKey) {
@@ -3034,7 +3037,13 @@ viewport.addEventListener('wheel', event => {
   let dx = event.deltaX * unit;
   let dy = event.deltaY * unit;
   if (event.shiftKey && !dx) [dx, dy] = [dy, 0];
-  if (scrollsItself(event.target, dy)) return;
+  // A scroll that is moving the board goes on moving it when a card that scrolls comes under the pointer.
+  const now = event.timeStamp;
+  if (now - pannedAt > STEADY_PAUSE && scrollsItself(event.target, dx, dy)) {
+    if (event.shiftKey && !event.deltaX) { event.preventDefault(); event.target.closest('.w-table').scrollLeft += dx; }
+    return;
+  }
+  pannedAt = now;
   event.preventDefault();
   moveView(view.x - dx, view.y - dy);
 }, { passive: false });
@@ -3188,7 +3197,8 @@ async function openBoardView() {
       // A changed board is read again anyway, dates included; only a saved file needs its own read.
       if (earlier.manifestRevision === snapshot.manifestRevision && earlier.versionStackRevision === snapshot.versionStackRevision) graph?.refreshChanges();
       projectNavigator?.changed(); } return applyBoardSnapshot(snapshot); },
-    onManifestChange: refreshManifest,
+    // A widget's change saved from this page is on the board already.
+    onManifestChange: async (revision, more) => { if (more || !await graph?.widgets?.holds(Number(revision))) return refreshManifest(); },
     onShellChange: scheduleShellReload,
     onConnection: connected => { const label = $('live-status'); if (!connected && document.body.classList.contains('tinka-updating')) return; label.dataset.connection = connected ? 'live' : 'offline'; if (!connected) label.textContent = 'Reconnecting to this Mac…'; else if (liveSnapshot && (label.textContent.startsWith('Reconnecting') || !label.textContent)) applyBoardSnapshot(liveSnapshot); },
   });

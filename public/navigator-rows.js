@@ -116,7 +116,7 @@ export const failedMarkup = () => none(`<p>This list could not be loaded.</p>${c
 const DATE_WORD = /^(\d+(st|nd|rd|th)?|(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?|mon(day)?|tue(s(day)?)?|wed(nesday)?|thu(rs(day)?)?|fri(day)?|sat(urday)?|sun(day)?|today|yesterday))$/;
 export function nothingMarkup(query, words = []) {
   const alone = words.filter(({word, count}) => count > 0 && word.length > 2 && !DATE_WORD.test(word));
-  return `${none(`<p>Nothing matches “${esc(query)}”.</p>${alone.length ? `<p>Try one word:</p>${alone.map(({word, count}) => command(`try:${word}`, `${esc(word)} · ${count}`, ' class="tk-btn tk-sm tk-tonal"')).join('')}` : ''}<p>${command('nav:clear', 'Show what changed last', ' class="tk-btn tk-sm tk-tonal"')}</p>`)}<p class="navigator-note">Search reads names, descriptions, places and text drawn on boards. It does not look inside files.</p>`;
+  return `${none(`<p>Nothing matches “${esc(query)}”.</p>${alone.length ? `<p>Try one word:</p>${alone.map(({word, count}) => command(`try:${word}`, `${esc(word)} · ${count}`, ' class="tk-btn tk-sm tk-tonal"')).join('')}` : ''}<p>${command('nav:clear', 'Show what changed last', ' class="tk-btn tk-sm tk-tonal"')}</p>`)}<p class="navigator-note">Search reads names, descriptions, places, text drawn on boards and what widgets hold. It does not look inside files.</p>`;
 }
 const LIMIT = 1000;
 /** Every board by name, nested, each with the newest change anywhere inside it. A board reached a second time is a
