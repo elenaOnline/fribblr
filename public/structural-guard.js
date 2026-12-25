@@ -37,6 +37,9 @@ export function supportsStructuralOperation(op){
   if(op.type==='updateBoard'&&(!op.patch||!own(op.patch,'decorations')||Object.keys(op.patch).some(k=>k!=='decorations')))return false;
   return true;
 }
+// A widget's card at the height its rows give it (lib/widget-state.mjs): a row added meanwhile is not a rearrangement.
+export const followsRows=p=>p?.fitted!==undefined&&p.fitted===p.height;
+export const rowsAside=p=>followsRows(p)?{...p,height:'rows',fitted:'rows'}:p;
 // Return null when the caller has not actually read a sufficient modern snapshot.
 // The server uses trusted=true only on its own locked, complete persisted state.
 export function structuralBaseline(op,context,{trusted=false}={}){
@@ -119,7 +122,7 @@ export function structuralBaseline(op,context,{trusted=false}={}){
     }
     for(const id of p){const entry=placements.get(id);if(entry)itemIds.add(entry.itemId);}
     const value={id:board.id,ownerItemId:board.ownerItemId,
-      placements:sorted(p).map(id=>[id,placements.get(id)||null]),
+      placements:sorted(p).map(id=>[id,rowsAside(placements.get(id))||null]),
       decorations:sorted(d).map(id=>[id,decorations.get(id)||null]),
       groups:(board.groups||[]).filter(g=>g.id===op.groupId||g.placementIds.some(id=>p.has(id))||g.decorationIds.some(id=>d.has(id))).sort((a,b)=>a.id.localeCompare(b.id)),
       reviewOrder:board.reviewOrder.filter(id=>p.has(id)),
