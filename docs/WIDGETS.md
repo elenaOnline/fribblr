@@ -1,0 +1,104 @@
+# Widgets
+
+A widget is a small tool on a board (a checklist, tracker, budget, planner) that a person uses by hand and you read and
+change from here. You describe it in a few lines: its data, `---`, then what to show. No code, no styling.
+
+```sh
+node cli.mjs widget make BOARD --config PATH <<'EOF'
+# Weekly chores
+chores(name, who Ana|Bo, due date, done check)
+- Dishes | Ana | today+1
+- Bins | Bo | today | x
+---
+progress chores where done
+table chores sort due
+EOF
+```
+
+The answer gives its id (`weekly-chores`), its size, and in words what it shows. Read that: it is your check.
+
+## Data
+
+One line each. A list is `name(column type, column type)`; rows follow it as `- a | b | c`, blanks allowed.
+A single value is `budget number $ = 1200`. A formula is `left = budget - sum(costs, actual)`.
+
+Types: `text` (when none is given), `long`, `number` (`number $`, `number kg`, `1..5` for a range), `check`, `date`, `time`,
+`rating`, `tags`, `link`, options `todo|doing|done:good` (a tone after `:`), and `people.name` (options from another list).
+Several columns can share a type: `mon tue wed check`. A column can be a formula of its row: `cost = price * count`.
+
+Conditions and formulas: `= != < <= > >= and or not + - * /`, `today`, `today+7`, `yes`, `no`, `blank`, option words as they
+are (quote ones with spaces: `"in progress"`). A name means the row's column first, then a single value.
+Functions: `count(L where c)`, `sum(L where c, expr)`, `avg min max` alike, `first(L sort column, expr)`, `if(c, a, b)`,
+`round(x, 1)`, `days(date)` (days from today, negative when past). Blanks count as 0 in sums and are left out of averages.
+
+## Parts, after `---`
+
+- Lists, each editable by hand: `table L`, `list L` (compact lines), `board L by status` (cards in columns),
+  `calendar L by date`, `timeline L by date`. Then any of `where cond`, `sort column` (`-column` for largest first),
+  `show a, b`, `fixed` (no adding or removing). Tables and lists also take `by column` (in groups), `total a, b`, `search`.
+- Values: `field x`, `slider x` (needs a range), `counter x` (− and +), `switch x`, `segments x` (options side by side; good as a filter).
+- Readouts: `progress L where cond`, `progress x of y`, `stat expr "Label"`, `text "{count(L)} left"`, `note "…"`,
+  `heading "…"`, `chart sum(L, expr) by column` (bars; a line when the column is a date). Colour is for meaning:
+  `good when cond`, `warn when cond`, `bad when cond`.
+- Layout, with the parts inside indented two spaces: `row` (side by side), `column`, `tabs` holding `tab "Name"`, `fold "Name"`, `divider`.
+- `button "Label" action; action`. Actions: `set x = expr`, `set L.column = expr where cond`, `add L a | {expr}`, `remove L where cond`.
+- `use saved-name as short`: a saved widget as a part; its data is `short.name`.
+
+A part ending in `"Words"` is labelled with them. The card sizes itself. `widget help PART` tells more of any part, type or function.
+
+## Two more examples
+
+```text
+# Trip budget
+budget number $ = 1200
+costs(item, kind travel|stay|food, planned number $, actual number $)
+- Train | travel | 180 | 172
+- Flat | stay | 420
+spent = sum(costs, actual)
+---
+row
+  field budget
+  stat budget - spent "Left" bad when spent > budget
+progress spent of budget "Spent"
+table costs by kind total planned, actual
+```
+
+```text
+# Mood log
+mood rating = 3
+why
+log(day date, mood rating, why)
+---
+row
+  field mood
+  field why "What happened"
+button "Log today" add log today | {mood} | {why}; set why = blank
+calendar log by day
+fold "By day"
+  chart avg(log, mood) by day
+  table log sort -day
+```
+
+## Reading and changing the data
+
+```sh
+node cli.mjs widget read weekly-chores --config PATH                 # its rows, with their ids
+node cli.mjs widget read weekly-chores --list chores --where "done = no" --config PATH
+node cli.mjs widget set weekly-chores chores.r1.done=yes chores.r2.who=Ana --config PATH
+node cli.mjs widget add weekly-chores chores "Post | Bo | today+2" "Plants | Ana" --config PATH
+node cli.mjs widget remove weekly-chores chores.r2 --config PATH
+```
+
+Name only what changes: people and other agents may be using it, and changes to other cells are kept.
+To change the description, `widget edit ID --old TEXT --new TEXT`, or send a whole new one as in `make`; the data stays.
+
+## The library
+
+```sh
+node cli.mjs widget save weekly-chores chores --config PATH          # without its rows; --rows keeps them
+node cli.mjs widget library --config PATH                            # what is saved; add a NAME to read one
+node cli.mjs widget make BOARD --from chores --title "Spring clean" --data '{"chores": ["Windows | Bo"]}' --config PATH
+```
+
+Look in the library before writing a new one. A placed copy has its own data, and later changes to the library leave it as it is.
+The same calls exist as tools: `widget.make`, `widget.read`, `widget.data`, `widget.edit`, `widget.save`, `widget.library`, `widget.help`.
