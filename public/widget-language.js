@@ -526,8 +526,9 @@ function splitTop(text, separator) {
   return out.map(s => s.trim());
 }
 function parseType(text) {
-  const s = text.trim();
+  let s = text.trim();
   if (!s) return {t: "text"};
+  if (/^-?[\d.]+\s*\.\./.test(s)) s = `number ${s}`;   // 0..10 alone is a number
   if (s.includes("|")) {
     const options = s.split("|").map(o => o.trim()).filter(Boolean).map(o => {
       const m = /^(.*?)\s*:\s*(good|warn|bad|info)$/.exec(o); return m ? {value: m[1].replace(/^"|"$/g, ""), tone: m[2]} : {value: o.replace(/^"|"$/g, "")};
@@ -652,7 +653,7 @@ function parsePart(text, spec, phrases, scope) {
   }
   const node = {part: kind}, info = PARTS[kind];
   if (kind === "button") {
-    const m = /^button\s+"((?:[^"\\]|\\.)*)"\s*([\s\S]*)$/.exec(text);
+    const m = /^button\s+"((?:[^"\\]|\\.)*)"\s*:?\s*([\s\S]*)$/.exec(text);
     if (!m) fail(`Write button "Label" action; action.`);
     if (!m[2].trim()) fail(`The button does nothing. ${PARTS.button.what}.`);
     node.label = m[1].replace(/\\(.)/g, "$1");

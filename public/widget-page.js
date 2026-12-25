@@ -6,7 +6,7 @@ import {post, sender} from "./board-widgets.js";
 import {toast} from "./workspace.js";
 
 export async function showWidget(host, item) {
-  const {workspaceId, revision} = await fetch("/api/workspace?view=header", {cache: "no-store"}).then(r => r.json()).then(d => ({workspaceId: d.metadata?.id || d.workspaceId || d.id, revision: d.metadata?.revision ?? d.revision ?? 0}));
+  const get = url => fetch(url, {cache: "no-store"}).then(r => r.json()), [{workspaceId}, {revision}] = await Promise.all([get("/api/config"), get("/api/workspace?view=header")]);
   const channel = new BroadcastChannel(`fribblr-widgets-${workspaceId}`), top = window.parent !== window ? window.parent : null, stack = [];
   const session = new WidgetSession(item.id, {send: sender(workspaceId), failed: toast, saved: done => {
     channel.postMessage({itemId: item.id, content: session.base, revision: session.revision});
@@ -14,7 +14,7 @@ export async function showWidget(host, item) {
   }});
   session.receive(item.content, revision);
   channel.onmessage = ({data}) => { if (data.itemId === item.id) session.receive(data.content, data.revision); };
-  const face = document.createElement("div"); document.body.classList.add("widget-page"); host.removeAttribute("aria-live");
+  const face = document.createElement("div"); document.body.className = "widget-page"; host.removeAttribute("aria-live");
   const {spec, data} = widgetOf(item.content); face.style.setProperty("--widget-width", `${Math.max(560, Math.min(1100, widgetSize(spec, data).width))}px`);
   host.replaceChildren(face); new WidgetView(face, session);
   window.addEventListener("keydown", e => {

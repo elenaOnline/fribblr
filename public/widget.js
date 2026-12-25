@@ -99,18 +99,20 @@ function numberControl({type, label, commit}) {
   });
   return {el, update(next) { if (document.activeElement === el && el.value !== String(value ?? "")) { return; } value = next ?? null; paint(); }};
 }
+// The element's own property once it runs: the attribute alone does not take back what a click showed.
+const setChecked = (el, value) => { if (el.api) el.checked = value; else el.setAttribute("checked", String(value)); };
 function checkControl({label, commit}) {
   const el = h("ui-checkbox", "w-check", {"data-w": true, "aria-label": label, checked: "false"});
   el.innerHTML = `<ui-checkbox-indicator keep-mounted>${ICON.check}</ui-checkbox-indicator>`;
   let value = false;
   el.addEventListener("checkedchange", e => { if (e.detail.value !== value) { value = !!e.detail.value; commit(value); } });
-  return {el, update(next) { if (!!next === value) return; value = !!next; el.setAttribute("checked", String(value)); }};
+  return {el, update(next) { if (!!next === value) return; value = !!next; setChecked(el, value); }};
 }
 function switchControl({label, commit}) {
   const el = h("ui-switch", "w-switch", {"data-w": true, "aria-label": label, checked: "false"}, h("ui-switch-thumb"));
   let value = false;
   el.addEventListener("checkedchange", e => { if (e.detail.value !== value) { value = !!e.detail.value; commit(value); } });
-  return {el, update(next) { if (!!next === value) return; value = !!next; el.setAttribute("checked", String(value)); }};
+  return {el, update(next) { if (!!next === value) return; value = !!next; setChecked(el, value); }};
 }
 function choiceControl({type, label, commit}) {
   const word = h("span", "w-choice-word"), el = h("button", "w-choice", {type: "button", "data-w": true, "aria-haspopup": "menu"}, h("span", "w-dot", {"aria-hidden": "true"}), word);

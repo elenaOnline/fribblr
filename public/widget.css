@@ -159,3 +159,9 @@ body:has(.reader-title-row[data-family="widget"]) #reader-window { --side: var(-
 .workspace-compact .widget-face { padding: 0; }
 body.widget-page { margin: 0; background: var(--surface-paper); } .widget-page main { box-sizing: border-box; min-height: 100vh; padding: 28px 32px 48px; } .widget-page .widget { width: min(100%, var(--widget-width, 720px)); height: auto; margin: 0 auto; overflow: visible; contain: none; zoom: var(--item-scale, 1); }
 @media print { .w-grip, .w-remove, .w-add { display: none !important; } }
+/* The card's own buttons stay in its header line: never over a control. Zoomed out they grow upwards, off the card. */
+#world .workspace-card[data-family="widget"] > .workspace-tile-toolbar { top: 4px; right: 34px; bottom: auto; transform-origin: bottom right; padding: 0; } #world .workspace-card[data-family="widget"] > .workspace-tile-toolbar button { height: 28px; }
+/* The dialogs that write, edit and save one. */
+.widget-dialog .widget-source { min-height: 220px; font: 13px/1.5 var(--font-mono, ui-monospace, monospace); white-space: pre; overflow-x: auto; tab-size: 2; }
+.widget-dialog .workspace-hint { margin: 0; color: var(--ink-2); font-size: 13px; }
+.widget-dialog .widget-tick { display: flex; align-items: center; gap: 8px; } .widget-dialog .widget-tick[hidden] { display: none; } .widget-dialog .widget-tick input { width: auto; margin: 0; }
