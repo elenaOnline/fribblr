@@ -17,6 +17,9 @@ Otherwise ask one question: **when someone comes back for this, what will they b
 **Proof** (screenshots, test pictures) is not a kind. It goes with the thing it proves, closed.
 **Not sure?** Treat it as a library.
 
+## A widget
+Something to be used, not only read: a checklist, tracker, budget or planner. It is one item of kind `widget`, made with `widget.make` from a few lines of text ([WIDGETS.md](WIDGETS.md)). A widget that is there already is changed in place (`widget.data`, `widget.edit`), never made twice.
+
 ## Adding to a board: stop at the first yes
 Several subjects at once? Sort by subject first, then do this for each.
 1. **Would nobody come back for it?** Add nothing; say it in the chat. (If the person asked for it on the board, add it.)

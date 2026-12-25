@@ -21,6 +21,7 @@ a separate app with its own boards. Use fribblr's only when the user means fribb
 ### Items vs. fribblr tools
 
 - **Items (`item.create`):** Real work pieces to show, compare, version, or review (images, HTML mockups/prototypes, PDFs, videos, long-form Markdown docs, URLs).
+- **Widgets (`widget.make`):** a checklist, tracker, budget or planner that a person uses by hand and you read and change. Read the installed app's `fribblr/app/docs/WIDGETS.md` first, and look in `widget.library` before writing a new one.
 - **fribblr tools (directly on the board):**
   - *Everyday canvas tools:* `text.create` (auto-height Markdown headings, intros, bullets, clickable `[ ]` checklists — omit `height`), `sticky.create` (colored callouts, questions, `"Still building…"` status notes), `arrow.create` (curved/elbow/straight connectors with optional labels — bounding box computed automatically), `sticker.create` (emoji badges/reactions).
   - *Organization & diagram tools:* `region.create` (tinted background zones with headers), `container.create` (auto-layout vertical/horizontal/grid stacks), `shape.create` (flowchart shapes: `rounded`, `diamond`, `ellipse`, `rectangle`).

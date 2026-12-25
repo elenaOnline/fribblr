@@ -72,7 +72,8 @@ List them (read only):
 
 ## 5. Add an item (real work only)
 
-Adding to a board? [KINDS.md](KINDS.md) says where it goes.
+Where it goes: [KINDS.md](KINDS.md). A checklist or tracker is a widget
+(`widget.make`): [WIDGETS.md](WIDGETS.md).
 
 ```
 item.create {"boardId":"pricing-review",
@@ -230,7 +231,6 @@ Check it when comments come up and before finishing. With
 - A board nobody can read at Fit: more than about 100 words, text under 40, or a
   sticky for each remark.
 - A retried create with no `id` or `operationId` duplicates the item.
-- `item.create` without `boardId` puts the item on no board.
 - A misspelled path, temp file or missing root folder is accepted, then breaks.
 - Pointing an existing root ID at another folder moves every item under it.
 - Overwriting an HTML file instead of saving `-vNN`, a new item per version, or

@@ -1819,6 +1819,15 @@ Inspector says "installed from a checkout" with its commit, and where that check
 Remove placements, whose toast has an Undo action running the same undo as the shortcut; Remove from home;
 Archive/Restore; Enable flexible boards). The Keyboard shortcuts sheet is a `makeDialog`.
 
+### Widgets
+
+`widget.js` draws a widget from its description ([WIDGETS.md](../docs/WIDGETS.md)). It uses UI SDK's checkbox, switch,
+slider, rating, tabs, collapsible, progress and calendar, the segmented control of `ui-segmented.js`, and one shared menu
+(choices) and one shared popover (dates) from `popups.js` for the whole page, however many rows there are.
+
+Every control inside a widget carries `data-w`. On the board that marks it as the widget's own and not the card, so a
+press on it does not select or drag the card. A new control needs it too.
+
 ## 5. Deliberately not on SDK components
 
 | What | Why |

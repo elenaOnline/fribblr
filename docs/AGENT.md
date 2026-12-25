@@ -99,6 +99,10 @@ To think something through with the user (a brainstorm, a plan, a choice), follo
 "Thinking together on a board" in the [quick reference](QUICKREF.md). To add to a
 board, [KINDS.md](KINDS.md) says where things go.
 
+A checklist, tracker, budget or planner that the person will use by hand and you
+will read and change is a widget, not a page or drawn text: describe it in a few
+lines ([widgets](WIDGETS.md)). Work to look at or review stays an item.
+
 In a project with fribblr, boards are the expected place for explorations,
 alternatives to compare, designs, mockups, prototypes, illustrations, diagrams,
 review rounds and visual work worth finding again: put the work on a board and
