@@ -362,15 +362,15 @@ export class WidgetView {
     try { const {changes} = actionChanges(scope.spec, scope.data, node.actions, prefix, row); if (changes.length) this.change(changes, node.label); else this.session.failed(`${node.label}: nothing to change.`); }
     catch (error) { if (!(error instanceof Mistake)) throw error; this.session.failed(error.message); }
     // A button that leaves with its own press ("Start") hands the focus to the one beside it or after it, not to the page.
-    const gone = el => !el.isConnected || el.closest("[data-off], [data-away]"); if (!held?.matches?.(".w-key") || !gone(held)) return;
+    const gone = el => !el.isConnected || el.closest("[data-off]"); if (!held?.matches?.(".w-key") || !gone(held)) return;
     const keys = [...this.host.querySelectorAll(".w-key")], next = [...(near?.children || []), ...keys.slice(keys.indexOf(held) + 1), ...keys].find(el => el !== held && !gone(el) && el.offsetParent);
     (next || this.host.closest(".workspace-card"))?.focus({preventScroll: true});
   }
-  /** The buttons at the end of a row; one that does not apply to it leaves its place empty. */
+  /** The buttons at the end of a row: those that apply to it. */
   rowKeys(node, prefix) {
     if (!node.buttons) return null;
     let row, scope; const keys = node.buttons.map(b => { const el = h("button", "w-key w-row-key", {type: "button", "data-w": true, "data-height": "raised"}, b.label); el.addEventListener("click", () => this.press(b, prefix, scope, row)); return {b, el}; });
-    return {el: h("span", "w-row-keys", {}, ...keys.map(k => k.el)), update: (r, s) => { row = r; scope = s; for (const {b, el} of keys) flag(el, "data-away", !shown(b, {...s, rows: [{$row: r}]})); const name = show(r[leadOf(node).lead.name]); for (const {b, el} of keys) { const say = name ? `${b.label}: ${name}` : b.label; if (el.getAttribute("aria-label") !== say) el.setAttribute("aria-label", say); } }};
+    return {el: h("span", "w-row-keys", {}, ...keys.map(k => k.el)), update: (r, s) => { row = r; scope = s; for (const {b, el} of keys) flag(el, "data-off", !shown(b, {...s, rows: [{$row: r}]})); const name = show(r[leadOf(node).lead.name]); for (const {b, el} of keys) { const say = name ? `${b.label}: ${name}` : b.label; if (el.getAttribute("aria-label") !== say) el.setAttribute("aria-label", say); } }};
   }
 
   // Lists. rows() keeps one element a row, by id: a change to a cell touches that cell. `lay` puts headings and add lines
@@ -435,13 +435,14 @@ export class WidgetView {
     const table = node.part === "table", total = c => node.total?.includes(c.name), {box, lead, rest} = table ? {} : leadOf(node), cells = [];
     const sum = column => { const el = h("span", "w-out"); cells.push({column, el}); return el; }, gutter = side => node.fixed ? null : h("span", `w-gutter-${side}`, {"aria-hidden": "true"});
     const slot = (column, el) => { const s = h("span", `${table ? "w-td" : "w-slot"} w-col-${column.type.t}`, table ? {role: "cell"} : {}, el); if (!table) cells.push({column, slot: s}); return s; };
-    if (!table) return {cells, el: h("div", `w-sums w-sums-line ${className}`, {role: "listitem"}, ...(className === "w-group" ? [] : [gutter("left"), box ? slot(box, total(box) ? sum(box) : null) : null]), h("span", "w-slot w-lead", {}, name, total(lead) ? sum(lead) : null), ...(node.total ? rest.map(c => slot(c, total(c) ? sum(c) : null)) : []), node.total && node.buttons ? h("span", "w-slot", {style: `width:${buttonRoom(node)}px`}) : null, node.total ? gutter("right") : null)};
+    const keys = h("span", "w-slot");
+    if (!table) return {cells, keys, el: h("div", `w-sums w-sums-line ${className}`, {role: "listitem"}, ...(className === "w-group" ? [] : [gutter("left"), box ? slot(box, total(box) ? sum(box) : null) : null]), h("span", "w-slot w-lead", {}, name, total(lead) ? sum(lead) : null), ...(node.total ? rest.map(c => slot(c, total(c) ? sum(c) : null)) : []), node.total && node.buttons ? keys : null, node.total ? gutter("right") : null)};
     let from = node.total ? columns.findIndex(total) : -1; if (from === 0 && className === "w-group") from = columns.findIndex((c, i) => i && total(c));
     const head = h("span", "w-sum-name", {role: from < 0 ? "cell" : "rowheader"}, name), edge = node.fixed ? 0 : 1;
     head.style.gridColumn = from < 0 ? "1 / -1" : `1 / span ${from + edge}`;
     return {cells, el: h("div", `w-sums w-sums-row ${className}`, {role: "row"}, ...(from === 0 ? [gutter("left")] : [head]), ...(from < 0 ? [] : columns.slice(from).map(c => slot(c, total(c) ? sum(c) : null))))};
   }
-  sumUp({cells}, node, rows, scope) { for (const {column, el, slot} of cells) { if (el) put(el, totalOf(node, column, rows, scope).text); if (slot && column.type.t !== "check") { const w = `${widthIn(node, column, scope).width}px`; if (slot.style.width !== w) slot.style.width = w; } } }
+  sumUp({cells, keys}, node, rows, scope) { if (keys) keys.style.width = `${buttonRoom(node, scope)}px`; for (const {column, el, slot} of cells) { if (el) put(el, totalOf(node, column, rows, scope).text); if (slot && column.type.t !== "check") { const w = `${widthIn(node, column, scope).width}px`; if (slot.style.width !== w) slot.style.width = w; } } }
   heading(node, columns) {
     return g => {
       const word = h("span", "w-group-word"), count = h("span", "w-count"), line = this.sums(node, columns, "w-group", h("span", "w-group-name", {"data-tone": g.tone}, h("span", "w-dot", {"aria-hidden": "true"}), word, count));
@@ -548,7 +549,7 @@ export class WidgetView {
     if (groups?.move) el.dataset.grouped = ""; if (add) grid.append(add.el); if (foot) grid.append(h("div", "", {role: "rowgroup"}, foot.el));
     return {el: find ? h("div", "w-found", {}, find.el, el) : el, update: scope => {
       const {columns: widths, need} = tableWidths(node, scope), grow = widths.reduce((n, c) => n + c.grow, 0), spare = `max(0px, 100cqi - ${need}px)`;
-      const template = [node.fixed ? "" : "18px", ...widths.map(c => `calc(${c.width}px + ${spare} * ${grow ? c.grow / grow : 1 / widths.length})`), node.buttons ? `${buttonRoom(node)}px` : "", node.fixed ? "" : "26px"].join(" ");
+      const template = [node.fixed ? "" : "18px", ...widths.map(c => `calc(${c.width}px + ${spare} * ${grow ? c.grow / grow : 1 / widths.length})`), node.buttons ? `${buttonRoom(node, scope)}px` : "", node.fixed ? "" : "26px"].join(" ");
       if (grid.style.getPropertyValue("--cols") !== template) { grid.style.setProperty("--cols", template); grid.style.minWidth = `${need}px`; }
       const sort = sortOf(); flag(el, "data-sorted", !!sort);
       for (const {column, cell, button} of headers) { if (column.labelWords) put(button.firstChild, sayLabel(column, scope)); const on = sort?.column === column.name; on ? cell.setAttribute("aria-sort", sort.desc ? "descending" : "ascending") : cell.removeAttribute("aria-sort"); const want = on ? sort.desc ? "down" : "up" : ""; if ((button.dataset.sort || "") !== want) { button.dataset.sort = want; button.querySelector("svg")?.remove(); if (want) button.insertAdjacentHTML("beforeend", ICON[want]); } }

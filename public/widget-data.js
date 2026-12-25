@@ -415,7 +415,7 @@ const linesOf = (text, room) => { const width = Math.max(60, room || 0); return 
 }, 0); };
 /** A column's width: [preferred, smallest, how much it takes of spare room]. */
 export function columnWidth(column, scope) {
-  const {t} = column.type, head = wide(sayLabel(column, scope)) * .9 + 14;
+  const {t} = column.type, head = wide(sayLabel(column, scope)) * .9 + (column.labelWords ? 24 : 14);   // a heading somebody types has some to spare
   if (column.type.bar) return {width: Math.ceil(Math.max(head, 112)), grow: 0};
   const base = {check: [34, 0], time: [66, 0], datetime: [118, 0], link: [130, 1], number: [Math.max(72, column.expr ? 60 : 72), 0], date: [104, 0], rating: [(column.type.max || 5) * 18 + 10, 0], tags: [150, 1], long: [220, 3], text: [150, 2], any: [80, 0],
     choice: [Math.min(170, Math.max(76, ...optionsOf(column.type, scope).map(o => wide(o.value) + 40))), 0]}[t] || [100, 1];
@@ -462,8 +462,14 @@ export function leadOf(node) {
   return {lead, box, rest: columns.filter(c => c !== lead && c !== box)};
 }
 const GUTTER = {grip: 18, remove: 26, cell: 8};
-/** The room the buttons on every row take at its end. */
-export const buttonRoom = node => node.buttons?.length ? Math.ceil(node.buttons.reduce((n, b) => n + wide(b.label) * .92 + 20 + 6, 0) + 8) : 0;
+/** The room the rows' own buttons take at their end: what the row that shows most of them needs. "Start" and "Stop", never both there, share one place. */
+export function buttonRoom(node, scope) {
+  if (!node.buttons?.length) return 0;
+  if (!measured.has(scope)) measured.set(scope, new Map());
+  const known = measured.get(scope), size = buttons => buttons.length ? Math.ceil(buttons.reduce((n, b) => n + wide(b.label) * .92 + 20 + 6, 0) + 8) : 0;
+  if (!known.has(node)) known.set(node, node.buttons.some(b => b.when) ? Math.max(0, ...shownRows(node, scope).map(({row}) => size(node.buttons.filter(b => shown(b, {...scope, rows: [{$row: row}]}))))) : size(node.buttons));
+  return known.get(node);
+}
 /** Whether a part is shown now ("when cond"). */
 export const shown = (node, scope) => !node.when || holds(node.when, scope);
 /** The words over a part that has no other place for its label. Everything else draws its label itself. */
@@ -476,7 +482,7 @@ export const figureWide = text => digits(text) * SIZE.figure / 13.5 * 1.03;
 /** The column that takes a row's colour: its first words, or else its first cell that is not a checkbox. */
 export const toneColumn = columns => columns.find(c => ["text", "long"].includes(c.type.t)) || columns.find(c => c.type.t !== "check") || columns[0];
 export function tableWidths(node, scope, width) {
-  const columns = shownColumns(node).map(column => ({column, ...widthIn(node, column, scope)})), edge = (node.fixed ? 0 : GUTTER.grip + GUTTER.remove) + buttonRoom(node);
+  const columns = shownColumns(node).map(column => ({column, ...widthIn(node, column, scope)})), edge = (node.fixed ? 0 : GUTTER.grip + GUTTER.remove) + buttonRoom(node, scope);
   const need = edge + columns.reduce((n, c) => n + c.width, 0);
   if (width === undefined) return {columns, need};
   const spare = Math.max(0, width - need), grow = columns.reduce((n, c) => n + c.grow, 0);
@@ -486,7 +492,7 @@ export function widthOf(node, spec, scope) {
   const label = sayLabel(node, scope) || "", kids = () => node.children.map(c => widthOf(c, spec, scope));
   switch (node.part) {
     case "table": return tableWidths(node, scope).need;
-    case "list": { const {lead, box, rest} = leadOf(node); return Math.max(300, (box ? 30 : 0) + 190 + rest.reduce((n, c) => n + widthIn(node, c, scope).width, 0) + (node.fixed ? 0 : 44) + buttonRoom(node)); }
+    case "list": { const {lead, box, rest} = leadOf(node); return Math.max(300, (box ? 30 : 0) + 190 + rest.reduce((n, c) => n + widthIn(node, c, scope).width, 0) + (node.fixed ? 0 : 44) + buttonRoom(node, scope)); }
     case "board": return Math.max(2, optionsOf(columnOf(node, node.by).type, scope).length) * 190 - 10;
     case "calendar": return 300;
     case "timeline": { const {beside} = momentRoom(node, scope); return Math.max(320, MOMENT_LEFT + 130 + beside); }
@@ -510,7 +516,7 @@ const MOMENT_LEFT = 116;   // the date and the dot
 export function momentRoom(node, scope) {
   const {lead, box, rest} = leadOf(node), rows = shownRows(node, scope), beside = [...rest.filter(c => c.name !== node.by), ...(box ? [box] : [])];
   const cells = beside.map(c => c.type.t === "check" ? 28 : c.type.bar ? 112 : c.type.t === "rating" ? (c.type.max || 5) * 18 + 10 : Math.min(180, Math.max(16, ...rows.map(({row}) => wide(show(rowValue(node.def, c, row, scope), c.type)))) + 12));
-  return {lead, cells: beside.map((column, i) => ({column, width: Math.ceil(cells[i])})), beside: cells.reduce((n, w) => n + w, 0) + (node.buttons ? buttonRoom(node) + 6 : 0)};
+  return {lead, cells: beside.map((column, i) => ({column, width: Math.ceil(cells[i])})), beside: cells.reduce((n, w) => n + w, 0) + (node.buttons ? buttonRoom(node, scope) + 6 : 0)};
 }
 const columnOf = (node, name) => node.def.columns.find(c => c.name === name);
 
@@ -617,7 +623,7 @@ function bodyHeight(node, spec, scope, width) {
       return SIZE.head + rows + around(node, scope, rows);
     }
     case "list": {
-      const {lead, box, rest} = leadOf(node), room = width - (box ? 30 : 0) - (node.fixed ? 0 : 44) - buttonRoom(node) - rest.reduce((n, c) => n + widthIn(node, c, scope).width, 0) - 17, rows = shownRows(node, scope);
+      const {lead, box, rest} = leadOf(node), room = width - (box ? 30 : 0) - (node.fixed ? 0 : 44) - buttonRoom(node, scope) - rest.reduce((n, c) => n + widthIn(node, c, scope).width, 0) - 17, rows = shownRows(node, scope);
       return rows.reduce((n, {row}) => n + linesOf(show(rowValue(node.def, lead, row, scope)), Math.max(80, room)) * SIZE.line + (SIZE.row - SIZE.line), 0) + around(node, scope, rows.length);
     }
     case "board": {

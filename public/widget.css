@@ -35,7 +35,7 @@ body:has(.reader-title-row[data-family="widget"]) #reader-window { --side: var(-
 .w-divider { width: 100%; height: 1px; margin: 0; border: 0; background: var(--line-hair); }
 /* The card's title is the largest and heaviest line on it (below); a heading, a label over a list and a fold's name are one step down. */
 .widget .w-heading { min-height: 20px; font: 500 13px/20px var(--type-sans); overflow-wrap: anywhere; } .widget .w-title { margin-bottom: 8px; }
-.widget [data-off] { display: none !important; } .widget [data-away] { visibility: hidden; }
+.widget [data-off] { display: none !important; }
 .w-text[data-tone], .w-note[data-tone], .w-stat[data-tone] .w-stat-value { color: var(--tone-ink); font-weight: 600; }
 .w-note { color: var(--ink-2); font-size: 13px; }
 .w-label { overflow: hidden; color: var(--ink-2); font-size: 12px; line-height: 16px; white-space: nowrap; text-overflow: ellipsis; }
