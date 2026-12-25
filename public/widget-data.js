@@ -3,7 +3,7 @@
 //
 // Data is plain JSON on the item: {tasks: [{id: "r1", name: "…"}], budget: 1200, before: {items: […]}}. Rows have
 // short ids, so a change names one cell ("tasks.r2.status") and two writers only meet when they change the same one.
-import {compile, findDef, initialValue, fullRow, parseRow, toValue, show, cell, scopeOf, rowsOf, rowValue, optionsOf, run, holds, sayWords, Mistake} from "./widget-language.js";
+import {compile, findDef, initialValue, fullRow, parseRow, toValue, show, cell, scopeOf, rowsOf, rowValue, overRows, order, words, optionsOf, run, holds, sayWords, Mistake} from "./widget-language.js";
 
 const clone = value => structuredClone(value);
 const refuse = message => { throw new Mistake(message); };
@@ -198,7 +198,7 @@ const specText = (spec, path) => { const parts = path.split("."); let at = spec;
 // ---- Size and outline: what the card holds, worked out without a browser ----
 // The numbers here are widget.css's: a part's height is fixed there, so the card can be made the right size at once.
 
-export const SIZE = {gap: 14, control: 32, row: 34, head: 26, line: 20, label: 16, stat: 50, progress: 32, heading: 24, cardPad: {x: 28, y: 54}, min: 260, max: 1040};
+export const SIZE = {gap: 14, control: 32, row: 34, head: 26, line: 20, label: 16, stat: 50, progress: 32, heading: 24, search: 40, group: 30, bar: 26, plot: 116, chartHead: 22, cardPad: {x: 28, y: 54}, min: 260, max: 1040};
 const CHAR = 7.05;   // IBM Plex Sans at 13.5 px, on average
 const wide = text => [...String(text)].reduce((n, c) => n + (/[\u1100-\uffdc]|\p{Extended_Pictographic}/u.test(c) ? 13.5 : /[MW@%mw]/.test(c) ? 10.5 : /[iljtf.,:;'|! ]/.test(c) ? 4 : CHAR), 0);
 const linesOf = (text, width) => String(text ?? "").split("\n").reduce((n, line) => {
@@ -207,11 +207,25 @@ const linesOf = (text, width) => String(text ?? "").split("\n").reduce((n, line)
 /** A column's width: [preferred, smallest, how much it takes of spare room]. */
 export function columnWidth(column, scope) {
   const {t} = column.type, head = wide(column.label) * .9 + 14;
-  const base = {check: [34, 0], number: [Math.max(72, column.expr ? 60 : 72), 0], date: [104, 0], rating: [(column.type.max || 5) * 18 + 10, 0], tags: [150, 1], long: [220, 3], text: [150, 2], any: [80, 0],
+  if (column.type.bar) return {width: Math.ceil(Math.max(head, 112)), grow: 0};
+  const base = {check: [34, 0], time: [66, 0], link: [130, 1], number: [Math.max(72, column.expr ? 60 : 72), 0], date: [104, 0], rating: [(column.type.max || 5) * 18 + 10, 0], tags: [150, 1], long: [220, 3], text: [150, 2], any: [80, 0],
     choice: [Math.min(170, Math.max(76, ...optionsOf(column.type, scope).map(o => wide(o.value) + 40))), 0]}[t] || [100, 1];
   return {width: Math.ceil(Math.max(head, base[0])), grow: base[1]};
 }
-export const shownColumns = node => node.show ? node.show.map(name => node.def.columns.find(c => c.name === name)) : node.def.columns.filter(c => !(node.part !== "table" && c.name === node.by));
+const digits = text => [...text].reduce((n, c) => n + (/\d/.test(c) ? 8.1 : wide(c)), 0);   // figures are all one width
+const measured = new WeakMap();   // for one drawing: a scope is made anew for each
+/** A column's width in this part: wide enough for the longest number it holds, its total included, and for most links. */
+export function widthIn(node, column, scope) {
+  const at = columnWidth(column, scope); if (column.type.bar || !["number", "link", "any"].includes(column.type.t)) return at;
+  if (!measured.has(scope)) measured.set(scope, new Map());
+  const known = measured.get(scope), key = `${node.list}.${column.name}`;
+  if (!known.has(key)) known.set(key, Math.max(0, ...[...rowsOf(scope, node.list).map(({row}) => rowValue(node.def, column, row, scope)), ...(node.total?.includes(column.name) ? [totalOf(node, column, rowsOf(scope, node.list), scope).value] : [])].map(v => typeof v === "number" ? digits(show(tidy(v), column.type)) : column.type.t === "link" && v ? Math.min(180, wide(show(v, column.type)) + 24) : 0)));
+  return {...at, width: Math.max(at.width, Math.ceil(known.get(key) + 18))};
+}
+// The board, the calendar and the timeline show the column they go by themselves. Groups do too, when every option has a
+// group to move a row to; otherwise the column stays, so its value can still be changed by hand.
+const hidesBy = node => !["table", "list"].includes(node.part) || everyGroup(node) && columnOf(node, node.by).type.t === "choice";
+export const shownColumns = node => node.show ? node.show.map(name => node.def.columns.find(c => c.name === name)) : node.def.columns.filter(c => !(c.name === node.by && hidesBy(node)));
 /** The column a compact row leads with, and its checkbox. */
 export function leadOf(node) {
   const columns = shownColumns(node), lead = columns.find(c => ["text", "long"].includes(c.type.t) && !c.expr) || columns.find(c => c.type.t !== "check") || columns[0];
@@ -220,7 +234,7 @@ export function leadOf(node) {
 }
 const GUTTER = {grip: 18, remove: 26, cell: 8};
 export function tableWidths(node, scope, width) {
-  const columns = shownColumns(node).map(column => ({column, ...columnWidth(column, scope)})), edge = node.fixed ? 0 : GUTTER.grip + GUTTER.remove;
+  const columns = shownColumns(node).map(column => ({column, ...widthIn(node, column, scope)})), edge = node.fixed ? 0 : GUTTER.grip + GUTTER.remove;
   const need = edge + columns.reduce((n, c) => n + c.width, 0);
   if (width === undefined) return {columns, need};
   const spare = Math.max(0, width - need), grow = columns.reduce((n, c) => n + c.grow, 0);
@@ -230,7 +244,7 @@ export function widthOf(node, spec, scope) {
   const kids = () => node.children.map(c => widthOf(c, spec, scope));
   switch (node.part) {
     case "table": return tableWidths(node, scope).need;
-    case "list": { const {lead, box, rest} = leadOf(node); return Math.max(300, (box ? 30 : 0) + 190 + rest.reduce((n, c) => n + columnWidth(c, scope).width, 0) + (node.fixed ? 0 : 44)) + (lead ? 0 : 0); }
+    case "list": { const {lead, box, rest} = leadOf(node); return Math.max(300, (box ? 30 : 0) + 190 + rest.reduce((n, c) => n + widthIn(node, c, scope).width, 0) + (node.fixed ? 0 : 44)); }
     case "board": return Math.max(2, optionsOf(columnOf(node, node.by).type, scope).length) * 190 - 10;
     case "calendar": return 300;
     case "timeline": return 320;
@@ -238,6 +252,8 @@ export function widthOf(node, spec, scope) {
     case "tabs": return Math.max(node.children.reduce((n, c) => n + wide(c.label) + 26, 0), ...kids());
     case "column": case "tab": case "fold": return Math.max(180, ...kids());
     case "use": return Math.max(...node.def.spec.view.map(c => widthOf(c, node.def.spec, inner(scope, node))));
+    case "chart": return 280;
+    case "counter": return 156;
     case "stat": return Math.max(96, wide(node.label || "") * .9 + 16);
     case "progress": return 180;
     case "button": return wide(node.label) + 28;
@@ -248,20 +264,90 @@ export function widthOf(node, spec, scope) {
   }
 }
 const columnOf = (node, name) => node.def.columns.find(c => c.name === name);
+
+// ---- Groups, totals, search, row tones and charts: what they hold, for the drawing, the size and the outline alike ----
+
+/** What a new row needs so that the part it is added in shows it: "status = todo and who = person" gives both. */
+export function wantedBy(where, scope) {
+  const out = {}, walk = e => {
+    if (!e) return;
+    if (e.op === "and") { walk(e.a); walk(e.b); return; }
+    const column = x => x?.at?.column !== undefined && x.at.level === 0 ? x.at.column : null;
+    if (e.op === "=") { const name = column(e.a) || column(e.b), other = column(e.a) ? e.b : e.a; if (name && !column(other)) try { out[name] = run(other, scope); } catch {} }
+    else if (column(e)) out[column(e)] = true;
+  };
+  walk(where); return out;
+}
+// Every option has its group, empty ones too, where a row can be added or moved to it.
+const everyGroup = node => { const by = node.by && columnOf(node, node.by); return !!by && !node.fixed && !by.expr && ["choice", "check"].includes(by.type.t); };
+export const keyOf = value => value === null || value === undefined || value === "" ? "" : String(value);
+const groupName = (column, value) => column.type.t === "check" ? value ? column.label : `Not ${column.label.toLowerCase()}` : keyOf(value) === "" ? "None" : show(typeof value === "number" ? tidy(value) : value, column.type);
+/**
+ * Rows gathered by a column's value: options in the order they are written, everything else in its own order (dates, times
+ * and numbers rising, words by letter), blanks last. `kept` holds a row in the group it was in while its list is being used.
+ */
+export function groupsOf(node, scope, rows, {all = false, kept} = {}) {
+  const by = columnOf(node, node.by), check = by.type.t === "check", options = check ? [{value: false}, {value: true}] : by.type.t === "choice" ? optionsOf(by.type, scope) : [];
+  const groups = new Map(), group = value => { const key = keyOf(value); if (!groups.has(key)) groups.set(key, {key, value: key ? value : null, name: groupName(by, value), tone: options.find(o => o.value === value)?.tone, rows: []}); return groups.get(key); };
+  const fits = value => !node.where || holds(node.where, {...scope, rows: [...scope.rows, {$def: node.def, $row: {...fullRow(node.def, {}), ...wantedBy(node.where, scope), [by.name]: value}}]});
+  if (all) for (const o of options) if (fits(o.value)) group(o.value);
+  for (const r of rows) { const value = kept?.has(r.row.id) ? kept.get(r.row.id) : rowValue(node.def, by, r.row, scope); group(check ? !!value : value).rows.push(r); }
+  const place = g => { const i = options.findIndex(o => o.value === g.value); return i < 0 ? options.length : i; }, down = node.sort?.column === by.name && node.sort.desc ? -1 : 1;
+  return [...groups.values()].sort((a, b) => !a.key || !b.key ? (a.key ? 0 : 1) - (b.key ? 0 : 1) : down * (place(a) - place(b) || order(a.value, b.value)));
+}
+/** The groups a table or list shows. */
+export const partGroups = (node, scope, rows, options) => groupsOf(node, scope, rows, {all: everyGroup(node), ...options});
+/** A column added up over rows, and how it reads. */
+export function totalOf(node, column, rows, scope) {
+  const value = rows.reduce((n, {row}) => n + (Number(rowValue(node.def, column, row, scope)) || 0), 0);
+  return {value, text: show(tidy(value), {t: "number", unit: column.type.unit})};
+}
+/** The rows that hold every word typed, in any column shown. */
+export function matching(node, scope, rows, typed) {
+  const wanted = String(typed || "").toLowerCase().split(/\s+/).filter(Boolean); if (!wanted.length) return rows;
+  const columns = [...new Set([...shownColumns(node), ...(node.by ? [columnOf(node, node.by)] : [])])];
+  return rows.filter(({row}) => { const text = columns.map(c => { const v = rowValue(node.def, c, row, scope); return typeof v === "boolean" ? "" : `${show(v, c.type)} ${c.type.t === "link" ? v ?? "" : ""}`; }).join(" ").toLowerCase(); return wanted.every(w => text.includes(w)); });
+}
+/** The tone a row takes from "bad when …" on its list. */
+export const rowTone = (node, row, scope) => node.tones?.find(t => holds(t.when, {...scope, rows: [...scope.rows, {$def: node.def, $row: row}]}))?.tone;
+/** A chart's name, and its points in order: {line, points: [{name, value, tone}], more}. */
+export function chartOf(node, scope) {
+  const {expr} = node, by = columnOf(node, node.by), line = by.type.t === "date", counts = ["sum", "count"].includes(expr.fn);
+  let points = groupsOf(node, scope, rowsOf(scope, expr.list, expr), {all: true}).map(g => ({...g, value: overRows(expr, g.rows, scope), at: g.value})).map(({rows, ...g}) => g);
+  if (line) points = points.filter(p => p.key && p.value !== null);
+  // Words have no order of their own: the largest first. Options, dates and numbers keep theirs.
+  const free = ["text", "link"].includes(by.type.t) || !!by.type.from, most = free ? 12 : 40;
+  if (free) points.sort((a, b) => (a.key ? 0 : 1) - (b.key ? 0 : 1) || (b.value ?? -Infinity) - (a.value ?? -Infinity));
+  const more = line ? 0 : Math.max(0, points.length - most); if (more) points.length = most;
+  const values = points.map(p => p.value ?? 0), low = Math.min(...values, ...(counts || !line ? [0] : [])), high = Math.max(...values, ...(counts || !line ? [0] : []));
+  return {line, points, more, low, high, name: chartName(node), say: v => v === null ? "–" : show(tidy(v), {t: "number", unit: node.type.unit})};
+}
+function chartName(node) {
+  if (node.label !== undefined) return node.label;
+  const {fn, args: [arg]} = node.expr, column = arg?.at?.column && node.def.columns.find(c => c.name === arg.at.column), by = ` by ${columnOf(node, node.by).label.toLowerCase()}`;
+  if (fn === "count") return node.def.label + by;
+  const what = column ? column.label : words(fn), lead = {avg: "Average", min: "Lowest", max: "Highest"}[fn];
+  return (lead && column ? `${lead} ${what.toLowerCase()}` : what) + by;
+}
 export const inner = (scope, node) => { const data = scope.data?.[node.name] || {}, s = {...scope, spec: node.def.spec, data, rows: []}; s.root = s; return s; };
 /** The rows a part shows, in its order. */
 export const shownRows = (node, scope) => rowsOf(scope, node.list, {where: node.where, sort: node.sort || (node.part === "timeline" ? {column: node.by} : null)});
+// What a table or list has besides its rows: the find field, group headings, the lines that add a row, "No rows", the total.
+function around(node, scope, any) {
+  const groups = node.by ? partGroups(node, scope, shownRows(node, scope)).length : 0, adds = node.fixed ? 0 : groups && !columnOf(node, node.by).expr ? groups : 1;
+  return (node.search ? SIZE.search : 0) + groups * SIZE.group + adds * SIZE.row + (node.fixed && !any ? SIZE.row : 0) + (node.total ? SIZE.row : 0);
+}
 function heightOf(node, spec, scope, width) {
   const stack = (list, s = spec, sc = scope, w = width) => list.reduce((n, c) => n + heightOf(c, s, sc, w), 0) + SIZE.gap * Math.max(0, list.length - 1);
   switch (node.part) {
     case "table": {
       const {columns} = tableWidths(node, scope, width);
       const rows = shownRows(node, scope).reduce((n, {row}) => n + Math.max(1, ...columns.map(({column, width: w}) => ["text", "long"].includes(column.type.t) ? linesOf(show(rowValue(node.def, column, row, scope)), w - 17) : 1)) * SIZE.line + (SIZE.row - SIZE.line), 0);
-      return SIZE.head + rows + (node.fixed ? 0 : SIZE.row) + (rows || !node.fixed ? 0 : SIZE.row);
+      return SIZE.head + rows + around(node, scope, rows);
     }
     case "list": {
-      const {lead, box, rest} = leadOf(node), room = width - (box ? 30 : 0) - (node.fixed ? 0 : 44) - rest.reduce((n, c) => n + columnWidth(c, scope).width, 0) - 17, rows = shownRows(node, scope);
-      return rows.reduce((n, {row}) => n + linesOf(show(rowValue(node.def, lead, row, scope)), Math.max(80, room)) * SIZE.line + (SIZE.row - SIZE.line), 0) + (node.fixed ? rows.length ? 0 : SIZE.row : SIZE.row);
+      const {lead, box, rest} = leadOf(node), room = width - (box ? 30 : 0) - (node.fixed ? 0 : 44) - rest.reduce((n, c) => n + widthIn(node, c, scope).width, 0) - 17, rows = shownRows(node, scope);
+      return rows.reduce((n, {row}) => n + linesOf(show(rowValue(node.def, lead, row, scope)), Math.max(80, room)) * SIZE.line + (SIZE.row - SIZE.line), 0) + around(node, scope, rows.length);
     }
     case "board": {
       const options = optionsOf(columnOf(node, node.by).type, scope), rows = shownRows(node, scope), w = (width + 10) / Math.max(1, options.length) - 10, {lead, rest} = leadOf(node);
@@ -280,10 +366,11 @@ function heightOf(node, spec, scope, width) {
     case "use": return (node.label ? SIZE.heading + 8 : 0) + stack(node.def.spec.view, node.def.spec, inner(scope, node));
     case "stat": return SIZE.stat;
     case "progress": return SIZE.progress;
+    case "chart": { const {line, points, more, name} = chartOf(node, scope); return (name ? SIZE.chartHead : 0) + (!points.length ? SIZE.row : line ? SIZE.plot : points.length * SIZE.bar + (more ? SIZE.line : 0)); }
     case "heading": return SIZE.heading;
     case "divider": return 1;
     case "text": case "note": return linesOf(sayWords(node.words, scope), width) * SIZE.line;
-    case "field": case "slider": case "switch": case "segments": {
+    case "field": case "slider": case "counter": case "switch": case "segments": {
       const body = node.type.t === "long" ? Math.max(3, linesOf(scope.data?.[node.name] || "", width - 20)) * SIZE.line + 12 : SIZE.control;
       return (node.inRow || node.type.t === "long") && node.type.t !== "check" && !(node.part === "segments" && !node.labelled) ? body + SIZE.label + 4 : body;
     }
@@ -310,16 +397,23 @@ export function outline(spec, data, {rows: most = 5} = {}) {
       case "table": case "list": case "timeline": {
         const rows = shownRows(node, scope), columns = [...(node.part === "timeline" ? [columnOf(node, node.by)] : []), ...shownColumns(node)], all = (readAt(scope.data, node.list) || []).length;
         say(`${node.part} ${node.list}${node.labelled ? ` "${node.label}"` : ""}: ${rows.length}${rows.length === all ? "" : ` of ${all}`} row${all === 1 ? "" : "s"}; ${columns.map(c => c.name).join(" | ")}`);
-        for (const {row} of rows.slice(0, most)) say(`  ${columns.map(c => c.type.t === "check" ? (rowValue(node.def, c, row, scope) ? "[x]" : "[ ]") : show(rowValue(node.def, c, row, scope), c.type) || "–").join(" | ")}`);
-        if (rows.length > most) say(`  … ${rows.length - most} more`); break;
+        const line = (row, pad) => { const t = rowTone(node, row, scope); say(`${pad}${columns.map(c => { const v = rowValue(node.def, c, row, scope); return c.type.t === "check" ? v ? "[x]" : "[ ]" : show(typeof v === "number" ? tidy(v) : v, c.type) || "–"; }).join(" | ")}${t ? ` [${t}]` : ""}`); };
+        const some = (list, pad) => { for (const {row} of list.slice(0, most)) line(row, pad); if (list.length > most) say(`${pad}… ${list.length - most} more`); };
+        const sums = list => node.total.map(name => `${name} ${totalOf(node, columnOf(node, name), list, scope).text}`).join(", ");
+        if (node.search) say("  find field");
+        if (["table", "list"].includes(node.part) && node.by) for (const g of partGroups(node, scope, rows)) { say(`  ${g.name} (${g.rows.length})${node.total ? `: ${sums(g.rows)}` : ""}`); some(g.rows, "    "); }
+        else some(rows, "  ");
+        if (node.total) say(`  total: ${sums(rows)}`); break;
       }
       case "board": { const rows = shownRows(node, scope), {lead} = leadOf(node);
         say(`board ${node.list} by ${node.by}: ${optionsOf(columnOf(node, node.by).type, scope).map(o => { const list = rows.filter(({row}) => row[node.by] === o.value); return `${o.value} (${list.length})${list.length ? ` ${list.slice(0, 3).map(({row}) => show(rowValue(node.def, lead, row, scope))).join(", ")}${list.length > 3 ? ", …" : ""}` : ""}`; }).join(" / ")}`); break; }
       case "calendar": { const rows = shownRows(node, scope).filter(({row}) => row[node.by]); say(`calendar ${node.list} by ${node.by}: ${rows.length} dated`); break; }
       case "progress": { const {value, max, text} = progressOf(node, scope); say(`progress${node.labelled ? ` "${node.label}"` : ""}: ${text} (${max ? Math.round(value / max * 100) : 0}%)${tone(node, scope)}`); break; }
       case "stat": say(`stat${node.label ? ` "${node.label}"` : ""}: ${show(tidy(run(node.expr, scope)), node.type) || "–"}${tone(node, scope)}`); break;
+      case "chart": { const {line, points, more, name, say: read} = chartOf(node, scope), of = line && points.length > 6 ? [...points.slice(0, 2), null, ...points.slice(-2)] : points;
+        say(`chart ${node.source} by ${node.by}${name ? ` "${name}"` : ""}, ${line ? "a line" : "bars"}: ${of.map(p => p ? `${p.name} ${read(p.value)}` : "…").join(", ") || "nothing to show yet"}${more ? `, and ${more} more` : ""}`); break; }
       case "text": case "note": case "heading": say(`${node.part}: ${sayWords(node.words, scope)}${tone(node, scope)}`); break;
-      case "field": case "slider": case "switch": case "segments": say(`${node.part} "${node.label}": ${show(readAt(scope.data, node.name), node.type) || "–"}`); break;
+      case "field": case "slider": case "counter": case "switch": case "segments": say(`${node.part} "${node.label}": ${show(readAt(scope.data, node.name), node.type) || "–"}`); break;
       case "button": say(`button "${node.label}"`); break;
       case "use": say(`use ${node.saved}${node.label ? ` "${node.label}"` : ""}`); walk(node.def.spec.view, inner(scope, node), `${pad}  `); break;
       case "fold": say(`fold "${node.label}" ${foldOpen(node, scope.data) ? "open" : "closed"}`); walk(node.children, scope, `${pad}  `); break;
@@ -336,7 +430,7 @@ export function progressOf(node, scope) {
     return {value: done, max: all, text: `${done} of ${all}`};
   }
   const value = Number(run(node.expr, scope)) || 0, max = node.of ? Number(run(node.of, scope)) || 0 : node.type.max ?? 1;
-  return {value, max, text: node.of || node.type.max !== undefined ? `${show(tidy(value), node.type)} of ${show(tidy(max), node.type)}` : `${Math.round(value * 100)}%`};
+  return {value, max, text: node.of || node.type.max !== undefined && !node.type.bar ? `${show(tidy(value), node.type)} of ${show(tidy(max), node.type)}` : node.type.bar ? show(tidy(value), node.type) : `${Math.round(value * 100)}%`};
 }
 /** The widget an item holds, read: its description compiled and its data, or null. */
 const read = new Map();

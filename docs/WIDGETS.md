@@ -23,13 +23,13 @@ One line each. A list is `name(column type, column type)`; rows follow it as `- 
 A single value is `budget number $ = 1200`. A formula is `left = budget - sum(costs, actual)`.
 
 Types: `text` (when none is given), `long`, `number` (`number $`, `number kg`, `1..5` for a range), `check`, `date`, `time`,
-`rating`, `tags`, `link`, options `todo|doing|done:good` (a tone after `:`), and `people.name` (options from another list).
-Several columns can share a type: `mon tue wed check`. A column can be a formula of its row: `cost = price * count`.
+`rating`, `tags`, `link` (`Docs https://…`), `progress` (0 to 100 as a bar; `done progress read of pages` works it out), options `todo|doing|done:good` (a tone after `:`), and `people.name` (options from another list).
+Several columns can share a type: `mon tue wed check` (options after a colon: `mon tue: off|half|full`). A column can be a formula of its row: `cost = price * count`.
 
 Conditions and formulas: `= != < <= > >= and or not + - * /`, `today`, `today+7`, `yes`, `no`, `blank`, option words as they
 are (quote ones with spaces: `"in progress"`). A name means the row's column first, then a single value.
 Functions: `count(L where c)`, `sum(L where c, expr)`, `avg min max` alike, `first(L sort column, expr)`, `if(c, a, b)`,
-`round(x, 1)`, `days(date)` (days from today, negative when past). Blanks count as 0 in sums and are left out of averages.
+`count(mon, tue, wed)` (how many are yes or filled), `round(x, 1)`, `days(date)` (days from today, negative when past). Blanks count as 0 in sums and are left out of averages.
 
 ## Parts, after `---`
 
@@ -39,7 +39,7 @@ Functions: `count(L where c)`, `sum(L where c, expr)`, `avg min max` alike, `fir
 - Values: `field x`, `slider x` (needs a range), `counter x` (− and +), `switch x`, `segments x` (options side by side; good as a filter).
 - Readouts: `progress L where cond`, `progress x of y`, `stat expr "Label"`, `text "{count(L)} left"`, `note "…"`,
   `heading "…"`, `chart sum(L, expr) by column` (bars; a line when the column is a date). Colour is for meaning:
-  `good when cond`, `warn when cond`, `bad when cond`.
+  `good when cond`, `warn when cond`, `bad when cond`, also on a list, for its rows: `table stock bad when left < wanted`.
 - Layout, with the parts inside indented two spaces: `row` (side by side), `column`, `tabs` holding `tab "Name"`, `fold "Name"`, `divider`.
 - `button "Label" action; action`. Actions: `set x = expr`, `set L.column = expr where cond`, `add L a | {expr}`, `remove L where cond`.
 - `use saved-name as short`: a saved widget as a part; its data is `short.name`.

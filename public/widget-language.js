@@ -21,26 +21,31 @@ export const TYPES = {
   number: {what: "a number; add a range or a unit", example: "cost number $, effort number 0..10, weight number kg"},
   check: {what: "yes or no, as a checkbox", example: "done check"},
   date: {what: "a day, YYYY-MM-DD; also today, today+3", example: "due date"},
+  time: {what: "a time of day, HH:MM on a 24-hour clock; 9.30pm is read too", example: "start time"},
   rating: {what: "1 to 5 stars; rating 3 for another top", example: "taste rating"},
   tags: {what: "several short words, comma separated", example: "labels tags"},
-  choice: {what: "one of a few options, written with |; a tone after : colours one; list.column offers that column's values", example: "status todo|doing|done:good, who people.name"},
+  link: {what: "a web or mail address, with words before it if you like: Docs https://example.com", example: "site link"},
+  progress: {what: "0 to 100 with a small bar, set by hand; or worked out as progress x of y", example: "done progress, read_so_far progress read of pages"},
+  choice: {what: "one of a few options, written with |; a tone after : colours one; list.column offers that column's values; several columns share options after a colon", example: "status todo|doing|done:good, who people.name, mon tue wed: off|half|full"},
 };
 const TYPE_WORDS = {string: "text", textarea: "long", notes: "long", num: "number", int: "number", integer: "number", money: "number", checkbox: "check",
-  bool: "check", boolean: "check", day: "date", stars: "rating", labels: "tags"};
+  bool: "check", boolean: "check", day: "date", stars: "rating", labels: "tags", clock: "time", url: "link", email: "link", percent: "progress", phone: "text"};
 
-const LIST_CLAUSES = ["where", "sort", "show", "fixed"], TONE_CLAUSES = ["good", "warn", "bad"];
+const TONE_CLAUSES = ["good", "warn", "bad"], LIST_CLAUSES = ["where", "sort", "show", "fixed", ...TONE_CLAUSES], ROW_CLAUSES = ["by", "total", "search"];
 export const PARTS = {
-  table: {group: "Lists", form: "table L", what: "rows and columns, each cell its type's control, with adding, removing and reordering", clauses: LIST_CLAUSES, example: "table tasks where status != done sort due show task, due"},
-  list: {group: "Lists", form: "list L", what: "one compact line a row: its checkbox, its text, the other columns small at the end", clauses: LIST_CLAUSES, example: "list items"},
+  table: {group: "Lists", form: "table L", what: "rows and columns, each cell its type's control, with adding, removing and reordering", clauses: [...LIST_CLAUSES, ...ROW_CLAUSES], example: "table costs by kind total planned, actual search"},
+  list: {group: "Lists", form: "list L", what: "one compact line a row: its checkbox, its text, the other columns small at the end", clauses: [...LIST_CLAUSES, ...ROW_CLAUSES], example: "list items by bag"},
   board: {group: "Lists", form: "board L by column", what: "a column for each option of a choice column; rows are cards that move between them", clauses: ["by", ...LIST_CLAUSES], example: "board tasks by status"},
-  calendar: {group: "Lists", form: "calendar L by column", what: "a month with the rows marked on their date; the chosen day's rows below it", clauses: ["by", "where", "show", "fixed"], example: "calendar events by day"},
-  timeline: {group: "Lists", form: "timeline L by column", what: "rows in date order down a line, dated on the left", clauses: ["by", "where", "show"], example: "timeline milestones by when"},
+  calendar: {group: "Lists", form: "calendar L by column", what: "a month with the rows marked on their date; the chosen day's rows below it", clauses: ["by", "where", "show", "fixed", ...TONE_CLAUSES], example: "calendar events by day"},
+  timeline: {group: "Lists", form: "timeline L by column", what: "rows in date order down a line, dated on the left", clauses: ["by", "where", "show", ...TONE_CLAUSES], example: "timeline milestones by when"},
   field: {group: "Values", form: "field name", what: "a value's own control with its label: a text field, number, checkbox, select, date, stars or tags", clauses: [], example: "field budget"},
   slider: {group: "Values", form: "slider name", what: "a number with a range, as a slider", clauses: [], example: "slider weight \"Price weight\""},
+  counter: {group: "Values", form: "counter name", what: "a number between a − and a + key; Shift steps by 10", clauses: [], example: "counter glasses \"Glasses today\""},
   switch: {group: "Values", form: "switch name", what: "a check value, as a switch", clauses: [], example: "switch urgent"},
   segments: {group: "Values", form: "segments name", what: "a choice value, as a row of segments: a filter at the top of a list", clauses: [], example: "segments person"},
   progress: {group: "Readouts", form: "progress L where cond, or progress x of y", what: "a bar with its count", clauses: ["where", "of", ...TONE_CLAUSES], example: "progress sum(costs, actual) of budget bad when over"},
   stat: {group: "Readouts", form: "stat expr \"Label\"", what: "one large figure", clauses: TONE_CLAUSES, example: "stat budget - spent \"Left\" bad when spent > budget"},
+  chart: {group: "Readouts", form: "chart sum(L where cond, expr) by column", what: "a bar for each value of the column, or a line when it is a date; count, avg, min and max work the same way", clauses: ["by"], example: "chart sum(costs, actual) by kind \"Spent\""},
   text: {group: "Readouts", form: "text \"Words with {expr}\"", what: "a line of words", clauses: TONE_CLAUSES, example: "text \"{count(tasks where late)} late\""},
   heading: {group: "Readouts", form: "heading \"Words\"", what: "a small heading", clauses: [], example: "heading \"This week\""},
   note: {group: "Readouts", form: "note \"Words\"", what: "quieter words", clauses: TONE_CLAUSES, example: "note \"Resets on Monday\""},
@@ -55,10 +60,10 @@ export const PARTS = {
 };
 const PART_WORDS = {kanban: "board", columns: "row", checklist: "list", h: "heading", title: "heading", label: "note", metric: "stat", accordion: "fold", section: "fold",
   collapsible: "fold", separator: "divider", input: "field", select: "field", check: "field", checkbox: "field", toggle: "switch", segmented: "segments", radio: "segments",
-  group: "column", grid: "row", meter: "progress", caption: "note", rating: "field", number: "field", date: "field", value: "stat", number_input: "field"};
+  group: "column", grid: "row", meter: "progress", caption: "note", rating: "field", number: "field", date: "field", value: "stat", number_input: "field", stepper: "counter", graph: "chart", plot: "chart", bars: "chart"};
 
 export const FUNCTIONS = {
-  count: "count(L where cond): how many rows",
+  count: "count(L where cond): how many rows; count(mon, tue, wed) of values: how many are yes or filled in",
   sum: "sum(L where cond, expr): added up over the rows",
   avg: "avg(L where cond, expr): the average, blanks left out",
   min: "min(L where cond, expr): the smallest, or the soonest date; min(a, b) of values",
@@ -103,6 +108,41 @@ const dayNumber = iso => { const [y, m, d] = iso.split("-").map(Number); return 
 const isDay = v => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v);
 const addDays = (iso, n) => new Date((dayNumber(iso) + n) * 864e5).toISOString().slice(0, 10);
 
+// ---- Times and links: "09:30", and "https://…" with words before it ----
+
+const isTime = v => typeof v === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v);
+function readTime(input) {
+  const s = String(input).toLowerCase().replace(/\s+/g, ""), m = /^(\d{1,2})(?:[:.h]?([0-5]\d))?(?::[0-5]\d)?h?(?:([ap])\.?m?\.?)?$/.exec({noon: "12:00", midnight: "0:00"}[s] || s);
+  const hour = m && Number(m[1]);
+  if (!m || (m[3] ? hour < 1 || hour > 12 : hour > 23)) fail(`"${input}" is not a time. Write HH:MM on a 24-hour clock, or 9:30pm.`);
+  return `${pad(m[3] ? hour % 12 + (m[3] === "p" ? 12 : 0) : hour)}:${m[2] || "00"}`;
+}
+/** The address in one word, completed where people leave its start out; null when it is not one. */
+function address(word) {
+  const s = word.replace(/^<|>$/g, "");
+  const url = /^(?:https?:\/\/|mailto:)/i.test(s) ? s : /^[^\s@:/]+@[^\s@:/]+\.[^\s@:/]+$/.test(s) ? `mailto:${s}` : /^(?:localhost|127\.0\.0\.1)(?::\d+)?(?:[/?#]|$)/.test(s) ? `http://${s}`
+    : /^(?:[\p{L}\d-]+\.)+\p{L}{2,}(?::\d+)?(?:[/?#]|$)/u.test(s) ? `https://${s}` : null;
+  if (!url) { if (/^[a-z][a-z\d+.-]*:\S/i.test(s)) fail(`${s.split(":")[0]}: links do not open here. Use http, https or mailto.`); return null; }
+  try { const u = new URL(url); return u.host || u.protocol === "mailto:" && u.pathname ? url : null; } catch { return null; }
+}
+function readLink(input) {
+  const s = String(input).replace(/\s+/g, " "), marked = /^\[([^\]]*)\]\((\S+)\)$/.exec(s), at = s.lastIndexOf(" "), cut = s.indexOf(" ");
+  if (s.length > 2000) fail("That link is too long.");
+  let words = marked ? marked[1] : s.slice(0, Math.max(0, at)), url = address(marked ? marked[2] : s.slice(at + 1));
+  if (!url && !marked && cut > 0) { url = address(s.slice(0, cut)); words = s.slice(cut + 1); }
+  if (!url) fail(`"${s.slice(0, 60)}" is not a link. Write https://…, with words before it if you like: Docs https://example.com.`);
+  return `${words.trim()} ${url}`.trim();
+}
+/** A stored link's address and the words it shows: its own, or its host. */
+export function linkOf(value) {
+  if (isBlank(value)) return null;
+  const s = String(value), at = s.lastIndexOf(" "), href = s.slice(at + 1), words = s.slice(0, Math.max(0, at));
+  if (!/^(?:https?:\/\/|mailto:)/i.test(href)) return {href: null, words: s};   // never an address of another kind, however it got here
+  if (words) return {href, words};
+  if (/^mailto:/i.test(href)) return {href, words: href.slice(7).split("?")[0]};
+  try { return {href, words: new URL(href).host.replace(/^www\./, "")}; } catch { return {href: null, words: s}; }
+}
+
 // ---- Values ----
 
 /** The options a choice offers now: its own, or the values of another list's column. */
@@ -143,6 +183,8 @@ export function toValue(type, input, {strict = true} = {}) {
       fail(`"${v}" is not a date. Write YYYY-MM-DD, today or today+3.`);
     }
     // falls through
+    case "time": return isTime(v) ? v : readTime(v);
+    case "link": return readLink(v);
     case "tags": return (Array.isArray(v) ? v : String(v).split(",")).map(s => String(s).trim()).filter(Boolean).slice(0, 50);
     case "choice": {
       if (type.from) return String(v);
@@ -182,9 +224,10 @@ export function show(value, type) {
   if (Array.isArray(value)) return value.join(", ");
   if (typeof value === "number") {
     if (!Number.isFinite(value)) return "";
-    const unit = type?.unit, n = plainNumber(Math.abs(value)), sign = value < 0 && n !== "0" ? "−" : "";
-    return !unit ? sign + n : PREFIX_UNITS.test(unit) ? sign + unit + n : unit === "%" ? `${sign}${n}%` : `${sign}${n} ${unit}`;
+    const unit = type?.unit, money = PREFIX_UNITS.test(unit ?? ""), n = money && Math.round(Math.abs(value) * 100) % 100 ? Math.abs(value).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}) : plainNumber(Math.abs(value), type?.bar ? 0 : 2), sign = value < 0 && n !== "0" ? "−" : "";
+    return !unit ? sign + n : money ? sign + unit + n : unit === "%" ? `${sign}${n}%` : `${sign}${n} ${unit}`;
   }
+  if (type?.t === "link") return linkOf(value).words;
   if (isDay(value)) return showDay(value);
   return String(value);
 }
@@ -203,7 +246,7 @@ export function cell(value) {
 
 // ---- Tokens ----
 
-const TOKEN = /\s*(?:(\d+(?:\.\d+)?|\.\d+)|"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|(\p{L}[\p{L}\p{N}_]*(?:\.\p{L}[\p{L}\p{N}_]*)*|_[\p{L}\p{N}_]*)|(<=|>=|!=|<>|==|&&|\|\||[-+*\/=<>(),;%{}!]))/uy;
+const TOKEN = /\s*(?:(\d+(?:\.\d+)?(?![\d.]*:\d)|\.\d+)|"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|(\p{L}[\p{L}\p{N}_]*(?:\.\p{L}[\p{L}\p{N}_]*)*|_[\p{L}\p{N}_]*)|(<=|>=|!=|<>|==|&&|\|\||[-+*\/=<>(),;%{}!])|(\d{1,2}:\d{2}))/uy;
 function tokens(text) {
   const out = []; TOKEN.lastIndex = 0;
   while (TOKEN.lastIndex < text.length) {
@@ -214,6 +257,7 @@ function tokens(text) {
     if (m[1] !== undefined) out.push({k: "num", v: Number(m[1]), at});
     else if (m[2] !== undefined || m[3] !== undefined) out.push({k: "str", v: (m[2] ?? m[3]).replace(/\\n/g, "\n").replace(/\\(.)/g, "$1"), at});
     else if (m[4] !== undefined) out.push({k: "word", v: m[4], at});
+    else if (m[6] !== undefined) out.push({k: "str", v: readTime(m[6]), at});
     else out.push({k: "op", v: {"==": "=", "<>": "!=", "&&": "and", "||": "or", "!": "not"}[m[5]] || m[5], at});
     out.at(-1).end = TOKEN.lastIndex;
   }
@@ -283,7 +327,7 @@ function parseSort(r) {
   return {column: t.v, desc};
 }
 
-const NUM = {t: "number"}, TEXT = {t: "text"}, CHECK = {t: "check"}, DATE = {t: "date"}, ANY = {t: "any"};
+const NUM = {t: "number"}, TEXT = {t: "text"}, CHECK = {t: "check"}, DATE = {t: "date"}, TIME = {t: "time"}, ANY = {t: "any"};
 // scope: {spec, lists: [def, …]} innermost list last. Resolves every name in place and returns the expression's type.
 function checkExpr(e, scope, want = null) {
   if (Object.hasOwn(e, "lit")) {
@@ -292,7 +336,8 @@ function checkExpr(e, scope, want = null) {
       const hit = optionOf(want, e.lit); if (!hit) fail(`"${e.lit}" is not an option here.${oneOf(e.lit, want.options.map(o => o.value))}`);
       e.lit = hit.value; return want;
     }
-    return typeof e.lit === "number" ? NUM : typeof e.lit === "boolean" ? CHECK : e.lit === null ? ANY : isDay(e.lit) ? DATE : TEXT;
+    if (want?.t === "time" && !isBlank(e.lit) && typeof e.lit !== "boolean") e.lit = readTime(e.lit);   // at < 9 as well as at < 9:30
+    return typeof e.lit === "number" ? NUM : typeof e.lit === "boolean" ? CHECK : e.lit === null ? ANY : isDay(e.lit) ? DATE : isTime(e.lit) ? TIME : TEXT;
   }
   if (e.fn) return checkCall(e, scope);
   if (e.op) {
@@ -305,8 +350,10 @@ function checkExpr(e, scope, want = null) {
       return CHECK;
     }
     const a = checkExpr(e.a, scope), b = e.b && checkExpr(e.b, scope);
+    if (["<", ">", "<=", ">="].includes(e.op)) { if (a.t === "time") checkExpr(e.b, scope, a); else if (b.t === "time") checkExpr(e.a, scope, b); }
     if (["and", "or", "not"].includes(e.op) || ["<", ">", "<=", ">="].includes(e.op)) return CHECK;
     for (const t of [a, b]) if (t && ["choice", "tags"].includes(t.t)) fail(`${e.op === "neg" ? "-" : e.op} needs numbers; ${t.t === "tags" ? "tags are" : "a choice is"} not one.`);
+    if (!(e.op === "+" && [a.t, b.t].includes("text"))) for (const t of [a, b]) if (t && ["time", "link"].includes(t.t)) fail(`${e.op === "neg" ? "-" : e.op} needs numbers; a ${t.t} is not one.`);
     if (e.op === "+" || e.op === "-") {
       if (a.t === "date" && b?.t === "date") return NUM;
       if (a.t === "date" || b?.t === "date") return DATE;
@@ -370,6 +417,9 @@ function checkCall(e, scope) {
     return e.fn === "count" ? NUM : e.fn === "sum" || e.fn === "avg" ? {t: "number", unit: t.unit} : t;
   }
   if (e.where || e.sort) fail(`${head?.word || "The first value"} is not a list.${oneOf(head?.word || "", listNames(scope.spec))}`);
+  // count(mon, tue, wed): of values, as min and max take them. A word that names nothing is a list misspelt.
+  const named = x => { try { return !x.name || !!typeOfName(x, scope); } catch { return true; } };
+  if (e.fn === "count" && head && (e.args.length > 1 || named(head))) { e.args.forEach(a => checkExpr(a, scope)); return NUM; }
   if (["count", "sum", "avg", "first"].includes(e.fn)) fail(`${e.fn} starts with a list${head?.word ? `; ${head.word} is not one` : ""}.${oneOf(head?.word || "", listNames(scope.spec))}`);
   const types = e.args.map(a => checkExpr(a, scope));
   if (e.fn === "if") { need(3); const [, a, b] = types; return a.t === "any" ? b : a.t === "number" && b.t === "number" ? {t: "number", unit: a.unit || b.unit} : a; }
@@ -463,7 +513,7 @@ export function rowsOf(scope, path, {where, sort} = {}) {
   if (sort) {
     const column = def.columns.find(c => c.name === sort.column);
     // Options sort in the order they are written, not by letter.
-    const key = value => column.type.t === "choice" && column.type.options ? (i => i < 0 ? null : i)(column.type.options.findIndex(o => o.value === value)) : value;
+    const key = value => column.type.t === "link" ? show(value, column.type) : column.type.t === "choice" && column.type.options ? (i => i < 0 ? null : i)(column.type.options.findIndex(o => o.value === value)) : value;
     out = out.map(entry => ({...entry, key: key(rowValue(def, column, entry.row, scope))}));
     out.sort((a, b) => { const d = order(a.key, b.key); return (isBlank(a.key) || isBlank(b.key) ? d : sort.desc ? -d : d) || a.index - b.index; });
   }
@@ -473,24 +523,26 @@ export function rowsOf(scope, path, {where, sort} = {}) {
 export function rowValue(def, column, row, scope) {
   return column.expr ? run(column.expr, {...scope, rows: [...scope.rows, {$def: def, $row: row}], depth: scope.depth + 1}) : row[column.name] ?? null;
 }
+/** A list function over these of its rows: all it is about, or a chart's one bar of them. */
+export function overRows(e, rows, scope) {
+  if (e.fn === "count") return rows.length;
+  const def = findDef(scope.spec, e.list), value = ({row}) => run(e.args[0], {...scope, rows: [...scope.rows, {$def: def, $row: row}], depth: scope.depth + 1});
+  if (e.fn === "first") return rows.length ? value(rows[0]) : null;
+  const values = rows.map(value).filter(v => !isBlank(v));
+  if (e.fn === "sum") return values.reduce((n, v) => n + number(v), 0);
+  if (!values.length) return null;
+  if (e.fn === "avg") return values.reduce((n, v) => n + number(v), 0) / values.length;
+  return values.reduce((m, v) => (e.fn === "min" ? order(v, m) < 0 : order(v, m) > 0) ? v : m);
+}
 function runCall(e, scope) {
   if (scope.depth > 40) return null;
-  if (e.list) {
-    const def = findDef(scope.spec, e.list), rows = rowsOf(scope, e.list, e);
-    if (e.fn === "count") return rows.length;
-    const value = ({row}) => run(e.args[0], {...scope, rows: [...scope.rows, {$def: def, $row: row}], depth: scope.depth + 1});
-    if (e.fn === "first") return rows.length ? value(rows[0]) : null;
-    const values = rows.map(value).filter(v => !isBlank(v));
-    if (e.fn === "sum") return values.reduce((n, v) => n + number(v), 0);
-    if (!values.length) return null;
-    if (e.fn === "avg") return values.reduce((n, v) => n + number(v), 0) / values.length;
-    return values.reduce((m, v) => (e.fn === "min" ? order(v, m) < 0 : order(v, m) > 0) ? v : m);
-  }
+  if (e.list) return overRows(e, rowsOf(scope, e.list, e), scope);
   if (e.fn === "if") return truth(run(e.args[0], scope)) ? run(e.args[1], scope) : run(e.args[2], scope);
   const values = e.args.map(a => run(a, scope));
   if (e.fn === "days") return isDay(values[0]) ? dayNumber(values[0]) - dayNumber(today()) : null;
   if (e.fn === "round") { if (isBlank(values[0])) return null; const p = 10 ** Math.max(0, Math.min(6, number(values[1] ?? 0))); return Math.round(number(values[0]) * p) / p; }
   const filled = values.filter(v => !isBlank(v));
+  if (e.fn === "count") return filled.filter(v => v !== false).length;
   return filled.length ? filled.reduce((m, v) => (e.fn === "min" ? order(v, m) < 0 : order(v, m) > 0) ? v : m) : null;
 }
 export const holds = (e, scope) => truth(run(e, scope));
@@ -550,7 +602,8 @@ function parseType(text) {
     return {t: "number", ...(m?.[1] ? {min: Number(m[1]), max: Number(m[2])} : {}), ...(unit ? {unit} : first === "money" ? {unit: "$"} : {})};
   }
   if (word === "rating") { const m = /^(?:\d+\s*\.\.\s*)?(\d+)?$/.exec(tail); if (!m) fail("Write rating, or rating 3 for three stars."); return {t: "rating", min: 0, max: Math.max(2, Math.min(10, Number(m[1] || 5)))}; }
-  if (tail) fail(`${word} takes nothing after it, but found ${tail}.`);
+  if (tail) fail(`${word} takes nothing after it, but found ${tail}.${word === "progress" ? " Write progress, or progress x of y." : ""}`);
+  if (word === "progress") return {t: "number", min: 0, max: 100, unit: "%", bar: true};   // a number in every way but its looks
   return {t: word};
 }
 // "name type = default" (or "name = expr", worked out) with an optional "Label" at the end.
@@ -567,9 +620,26 @@ function parseField(text, {lone = false} = {}) {
   const eq = /(^|\s)=(?!=)\s*/.exec(rest);
   const typeText = (eq ? rest.slice(0, eq.index) : rest).trim(), after = eq ? rest.slice(eq.index + eq[0].length).trim() : null;
   if (after !== null && !typeText) return {name, label: label ?? words(name), formula: after, lone};
+  // "done progress read of pages" is worked out, as the progress part's "x of y" is.
+  const share = /^(?:progress|percent)\s+(.+?)\s+of\s+(.+)$/.exec(typeText);
+  if (share) { if (after !== null) fail(`${name} is worked out; it takes no starting value.`); return {name, label: label ?? words(name), formula: `100 * (${share[1]}) / (${share[2]})`, type: parseType("progress"), lone}; }
   const def = {name, label: label ?? words(name), type: parseType(typeText), lone, labelled: label !== undefined};
   if (after !== null) def.value = toValue(def.type, after.replace(/^"(.*)"$/, "$1"));
   return def;
+}
+const isType = w => Object.hasOwn(TYPES, w) && w !== "choice" || Object.hasOwn(TYPE_WORDS, w);
+// "mon tue wed check": names before one type share it. Options may hold spaces ("status to do|done"), so theirs need a
+// colon: "mon tue wed: off|half|full". A misspelt type ("due dat") is still one column with a mistake, never two columns.
+function parseFields(text, options) {
+  const [head, ...rest] = text.trim().split(/(?=\s=(?!=))/), colon = /^((?:\S+\s+)+[^\s:|]+)\s*:\s+(?!(?:good|warn|bad|info)\b)(.+)$/.exec(head), tokens = (colon ? colon[1] : head).split(/\s+/);
+  let at = colon && !isType(tokens[1]) ? tokens.length : head.includes("|") || tokens.length < 3 || Object.hasOwn(TYPES, tokens[1]) ? -1
+    : tokens.findIndex((w, i) => i > 1 && (isType(w) || /^[\p{L}_][\p{L}\p{N}_]*\.[\p{L}_][\p{L}\p{N}_]*$/u.test(w) || /^-?[\d.]+\.\.-?[\d.]+$/.test(w) && !tokens.slice(1, i).some(n => near(n, [...Object.keys(TYPES), ...Object.keys(TYPE_WORDS)]))));
+  const plain = list => list.every(n => NAME.exec(n)?.[0] === n);
+  if (at < 0 && tokens.length > 2 && !head.includes("|") && !isType(tokens[1]) && plain(tokens)) { const hit = near(tokens.at(-1), Object.keys(TYPES)); if (hit) fail(`No type ${tokens.at(-1)}. Did you mean ${hit}?`); }
+  if (at < 2 || !plain(tokens.slice(0, at))) return [parseField(text, options)];
+  const type = [...(colon ? [colon[2]] : tokens.slice(at)), ...rest].join(" ");
+  if (!rest.length && /"$/.test(type) && !type.includes("|")) fail(`A label is for one column; ${tokens.slice(0, at).join(", ")} share this line's type. Write them apart to label them.`);
+  return tokens.slice(0, at).map(name => parseField(`${name} ${type}`, options));
 }
 /** A row from "a | b | c" (or an array, or an object by column name): the cells given, ready to store. */
 export function parseRow(def, input, {phrases, scope} = {}) {
@@ -668,12 +738,13 @@ function parsePart(text, spec, phrases, scope) {
     node.list = name;
     scope = {...scope, lists: [...scope.lists, def]};
     node.def = def;
-  } else if (["field", "slider", "switch", "segments"].includes(kind)) {
+  } else if (["field", "slider", "counter", "switch", "segments"].includes(kind)) {
     const name = word("a value"), def = findDef(spec, name);
     if (def?.kind !== "value") fail(def?.kind === "list" ? `${name} is a list; use table ${name} or list ${name}.` : def ? `${name} is worked out; show it with stat ${name}.` : `Nothing is named ${name}.${oneOf(name, spec.data.filter(d => d.kind === "value").map(d => d.name))}`);
     node.name = name; node.type = def.type; node.label = def.label;
     const {t} = def.type;
     if (kind === "slider" && (t !== "number" || def.type.min === undefined)) fail(`slider needs a number with a range: ${name} number 0..10.`);
+    if (kind === "counter" && t !== "number") fail(`counter needs a number; ${name} is ${t === "choice" ? "a choice" : t}. Write ${name} number, or ${name} 0..10.`);
     if (kind === "switch" && t !== "check") fail(`switch needs a check; ${name} is ${t}.`);
     if (kind === "segments" && t !== "choice") fail(`segments needs a choice: ${name} todo|doing|done.`);
   } else if (kind === "use") {
@@ -686,6 +757,14 @@ function parsePart(text, spec, phrases, scope) {
   } else if (kind === "stat") {
     if (r.end) fail(`stat needs what to show: ${info.form}.`);
     node.expr = parseExpr(r); node.type = checkExpr(node.expr, scope);
+  } else if (kind === "chart") {
+    const start = r.peek(), named = start?.k === "word" && r.peek(1)?.v !== "(" && findDef(spec, start.v);
+    if (named?.kind === "list") { const n = named.columns.find(c => ["number", "rating"].includes(c.type.t)); fail(`Say what to add up or count: chart ${n ? `sum(${start.v}, ${n.name})` : `count(${start.v})`} by column.`); }
+    if (r.end) fail(`Write ${info.form}.`);
+    node.expr = parseExpr(r); node.source = text.slice(start.at, r.peek()?.at).trim(); node.type = checkExpr(node.expr, scope);
+    if (!node.expr.list || node.expr.fn === "first") fail(`chart draws one count, sum, avg, min or max over a list: ${info.form}.`);
+    if (!["number", "rating", "check", "any"].includes(node.type.t)) fail(`chart needs numbers; ${node.source} gives a ${node.type.t}.`);
+    node.list = node.expr.list; node.def = findDef(spec, node.list);
   } else if (kind === "progress") {
     if (r.end) fail(`Write ${info.form}.`);
     const name = r.peek().k === "word" && findDef(spec, r.peek().v);
@@ -697,10 +776,11 @@ function parsePart(text, spec, phrases, scope) {
   }
   const allowed = info.clauses;
   while (!r.end) {
+    if (r.is("group", "word") && r.peek(1)?.v === "by" && allowed.includes("by")) r.next();   // "group by kind" is "by kind"
     const t = r.peek();
     if (t.k === "str") { r.next(); node.label = t.v; node.labelled = true; continue; }
     if (!allowed.includes(t.v)) {
-      const known = [...LIST_CLAUSES, ...TONE_CLAUSES, "by", "of", "as", "open"].includes(t.v);
+      const known = [...LIST_CLAUSES, ...ROW_CLAUSES, "of", "as", "open"].includes(t.v);
       fail(`${known ? `${kind} does not take ${t.v}` : `Cannot read ${JSON.stringify(r.rest().slice(0, 28))}`}. Write ${info.form}${allowed.length ? `, then any of: ${allowed.map(c => TONE_CLAUSES.includes(c) ? `${c} when cond` : c).join(", ")}, "Label"` : ""}.`);
     }
     r.next();
@@ -709,13 +789,19 @@ function parsePart(text, spec, phrases, scope) {
     else if (t.v === "by") {
       const name = word("a column after by"), column = node.def.columns.find(c => c.name === name);
       if (!column) fail(`${node.list} has no column ${name}.${oneOf(name, node.def.columns.map(c => c.name))}`);
-      const want = kind === "board" ? "choice" : "date";
-      if (column.type.t !== want || column.expr) fail(`${kind} goes by a ${want} column; ${name} is ${column.expr ? "worked out" : column.type.t}.`);
+      const want = {board: "choice", calendar: "date", timeline: "date"}[kind];
+      if (!want) { if (["tags", "long"].includes(column.type.t)) fail(`${name} is ${column.type.t === "tags" ? "tags, several in a row" : "long text"}; ${kind} goes by a column with one short value. Use one of: ${node.def.columns.filter(c => !["tags", "long"].includes(c.type.t)).map(c => c.name).join(", ")}.`); }
+      else if (column.type.t !== want || column.expr) fail(`${kind} goes by a ${want} column; ${name} is ${column.expr ? "worked out" : column.type.t}.`);
       node.by = name;
-    } else if (t.v === "show") {
-      node.show = [];
-      do { const name = word("column names after show"); if (!node.def.columns.some(c => c.name === name)) fail(`${node.list} has no column ${name}.${oneOf(name, node.def.columns.map(c => c.name))}`); node.show.push(name); } while (r.take(","));
-    } else if (t.v === "fixed" || t.v === "open") node[t.v] = true;
+    } else if (t.v === "show" || t.v === "total") {
+      const names = node[t.v] = [];
+      do {
+        const name = word(`column names after ${t.v}`), column = node.def.columns.find(c => c.name === name), adds = c => ["number", "rating", "check", "any"].includes(c.type.t);
+        if (!column) fail(`${node.list} has no column ${name}.${oneOf(name, node.def.columns.filter(c => t.v === "show" || adds(c)).map(c => c.name))}`);
+        if (t.v === "total" && !adds(column)) fail(`total adds up numbers; ${name} is ${column.type.t === "choice" ? "a choice" : column.type.t}. Use one of: ${node.def.columns.filter(adds).map(c => c.name).join(", ") || "none here"}.`);
+        names.push(name);
+      } while (r.take(","));
+    } else if (["fixed", "open", "search"].includes(t.v)) node[t.v] = true;
     else if (t.v === "of") { node.of = parseExpr(r); checkExpr(node.of, scope); }
     else if (t.v === "as") node.as = word("a short name after as");
     else { r.take("when"); (node.tones ||= []).push({tone: t.v, when: parseExpr(r)}); checkExpr(node.tones.at(-1).when, scope); }
@@ -725,6 +811,9 @@ function parsePart(text, spec, phrases, scope) {
     if (fits.length !== 1) fail(`Write ${kind} ${node.list} by column: ${fits.length ? fits.map(c => c.name).join(", ") : `it has no ${want} column`}.`);
     node.by = fits[0].name;
   }
+  if (kind === "chart" && !node.by) fail(`Write chart ${node.source} by column: ${node.def.columns.filter(c => !["tags", "long"].includes(c.type.t)).map(c => c.name).join(", ")}.`);
+  const unseen = node.total?.find(name => node.show && !node.show.includes(name));
+  if (unseen) fail(`total ${unseen}: that column is not shown. Add it to show.`);
   if (kind === "progress" && node.expr && !node.of && !["number", "any"].includes(node.type.t)) fail(`Write ${info.form}.`);
   if (kind === "fold" || kind === "tab") node.labelled = true;
   return node;
@@ -792,9 +881,12 @@ export function compile(text, {uses = {}, depth = 0} = {}) {
       if (Object.hasOwn(PARTS, name) && split < 0 && !m) fail(`Parts go after a line of ---.`);
       if (spec.data.some(d => d.name === name)) fail(`${name} is already used.`);
       if (!m) {
-        const field = parseField(s, {lone: true}); list = null;
-        if (field.formula !== undefined) { const def = {kind: "formula", ...field, type: ANY}; spec.data.push(def); formulas.push({def, index: i, list: null}); }
-        else spec.data.push({kind: "value", ...field});
+        const fields = parseFields(s, {lone: true}); list = null;
+        for (const field of fields) {
+          if (spec.data.some(d => d.name === field.name)) fail(`${field.name} is already used.`);
+          if (field.formula !== undefined) { const def = {kind: "formula", ...field, type: field.type || ANY}; spec.data.push(def); formulas.push({def, index: i, list: null, declared: field.type}); }
+          else spec.data.push({kind: "value", ...field});
+        }
         return;
       }
       if (["id"].includes(name) || Object.hasOwn(WORD_VALUES, name)) fail(`${name} cannot be a name.`);
@@ -802,10 +894,11 @@ export function compile(text, {uses = {}, depth = 0} = {}) {
       spec.data.push(def); list = {def, path: name};
       for (const part of splitTop(m[2], ",").filter(Boolean)) {
         // A column that does not read still holds its place, so its rows and uses are not reported as well.
-        const field = attempt(i, () => parseField(part)) || {name: NAME.exec(part)?.[0] || `column${def.columns.length + 1}`, label: "", type: {t: "any"}};
-        if (def.columns.some(c => c.name === field.name)) fail(`Two columns are named ${field.name}.`);
-        if (field.formula !== undefined) { field.type = ANY; formulas.push({def: field, index: i, list: def}); }
-        def.columns.push(field);
+        for (const field of attempt(i, () => parseFields(part)) || [{name: NAME.exec(part)?.[0] || `column${def.columns.length + 1}`, label: "", type: {t: "any"}}]) {
+          if (def.columns.some(c => c.name === field.name)) fail(`Two columns are named ${field.name}.`);
+          if (field.formula !== undefined) { formulas.push({def: field, index: i, list: def, declared: field.type}); field.type ||= ANY; }
+          def.columns.push(field);
+        }
       }
       if (!def.columns.some(c => c.formula === undefined)) fail(`${name} needs at least one column: ${name}(name, done check).`);
       if (def.columns.length > LIMITS.columns) fail(`At most ${LIMITS.columns} columns.`);
@@ -823,10 +916,10 @@ export function compile(text, {uses = {}, depth = 0} = {}) {
   }); });
   // Worked-out values may name each other in any order: two passes settle their types.
   for (const {def, index} of formulas) attempt(index, () => { const r = new Reader(def.formula, phrases); def.expr = parseExpr(r); if (!r.end) fail(`Cannot read ${JSON.stringify(r.rest().slice(0, 24))} in ${def.name}. For a starting value write a type: ${def.name} text = ${def.formula}.`); });
-  for (const pass of [0, 1]) for (const {def, index, list: owner} of formulas) if (def.expr) {
+  for (const pass of [0, 1]) for (const {def, index, list: owner, declared} of formulas) if (def.expr) {
     const check = () => {
       def.expr = parseExpr(new Reader(def.formula, phrases));   // checking resolves names in place, so each pass starts fresh
-      try { def.type = checkExpr(def.expr, {spec, lists: owner ? [owner] : []}); }
+      try { const type = checkExpr(def.expr, {spec, lists: owner ? [owner] : []}); def.type = declared || type; }
       catch (error) { if (error instanceof Mistake && def.expr.name) error.message += ` For a starting value write a type: ${def.name} text = ${def.formula}.`; throw error; }
     };
     if (pass) attempt(index, check); else try { check(); } catch (error) { if (!(error instanceof Mistake)) throw error; }

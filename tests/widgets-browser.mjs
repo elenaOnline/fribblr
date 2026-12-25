@@ -27,6 +27,18 @@ board tasks by status
 button "Restart": set tasks.status = todo
 fold "As a list"
   list tasks`;
+const DAY = `# Day sheet
+glasses number 0..12 = 5
+steps(what, place hall|garden|foyer, at time, site link, cost number $, ready check)
+- Doors | hall | 9:15 | Plan https://example.com/plan | 20
+- Lunch | garden | 13:00 | | 60.5
+- Setup | hall | 8.30 | | 10
+---
+counter glasses
+table steps by place total cost search
+list steps by place sort at total cost
+chart sum(steps, cost) by place
+chart count(steps) by ready "Ready"`;
 try {
   const file = path.join(root, "config.json"); await main(["init", "--config", file, "--boards", path.join(root, "boards"), "--label", "Widgets"]);
   const config = await loadConfig(file), op = (type, fields) => applyOperation(config, {type, operationId: crypto.randomUUID(), ...fields});
@@ -114,5 +126,42 @@ try {
   await page.goto(`${base}/boards/other/`); await page.locator("#add, [aria-label='Add'], button:has-text('Add')").first().click(); await page.getByRole("menuitem", {name: /^Widget/}).click();
   await page.locator(".widget-dialog label", {hasText: "Weekly chores"}).click(); await page.waitForFunction(() => document.querySelector(".widget-source").value.includes("chores(")); await page.locator(".widget-dialog [type=submit]").click();
   await page.locator("#world .widget .w-table").waitFor(); assert.equal(await page.locator("#world .w-tr").count(), 0, "A saved widget is placed with data of its own");
-  assert.deepEqual(errors, []); console.log("Widgets work by hand: controls, rows, undo, agents, windows, reader and library.");
+
+  await op("createBoard", {id: "day-board", title: "Day board"}); await tool("widget.make", {boardId: "day-board", widget: DAY, x: 0, y: 0});
+  await page.goto(`${base}/boards/day-board/`); await page.locator("#world .w-table .w-tr").first().waitFor();
+  const day = w(page, "day-sheet"), table = day.locator(".w-table"), read = async () => (await getBoardSnapshot(config, "day-board")).items["day-sheet"].content.data, step1 = name => table.locator(".w-tr", {has: page.locator(`textarea[aria-label="What"]`)}).nth(name);
+  const run = () => table.locator(".w-body").evaluate(el => [...el.children].map(c => c.dataset.group ? c.querySelector(".w-group-word").textContent.toUpperCase() : c.dataset.row ? c.querySelector("textarea").value : "+").join(" "));
+  const place = what => async () => (await read()).steps.find(r => r.what === what).place;
+  const fits = () => day.evaluate(el => [el.scrollHeight <= el.clientHeight, el.lastElementChild.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1, el.scrollWidth <= el.clientWidth]);
+
+  step("counter: − and +, Shift for ten, and its range"); assert.deepEqual(await fits(), [true, true, true], "The card is made the right size");
+  const more = day.getByRole("button", {name: "Increase glasses"}); await more.click(); await until(async () => (await read()).glasses, 6); await more.click({modifiers: ["Shift"]}); await until(async () => (await read()).glasses, 12, "It stops at the end of its range");
+  assert.equal(await more.getAttribute("aria-disabled"), "true"); await day.getByRole("button", {name: "Decrease glasses"}).click(); await until(async () => (await read()).glasses, 11);
+
+  step("groups: every option, adding inside one, moving between them by drag and by keys");
+  assert.equal(await run(), "HALL Doors Setup + GARDEN Lunch + FOYER +");
+  await table.getByRole("textbox", {name: "Add to steps, foyer"}).click(); await page.keyboard.type("Coats"); await page.keyboard.press("Enter"); await until(async () => (await read()).steps.at(-1).place, "foyer", "A row added in a group is of that group");
+  await until(run, "HALL Doors Setup + GARDEN Lunch + FOYER Coats +"); await page.waitForTimeout(250); assert.deepEqual(await fits(), [true, true, true]);
+  await step1(1).hover(); const held = await step1(1).locator(".w-grip").boundingBox(), over = await step1(2).boundingBox(); await page.mouse.move(held.x + 8, held.y + 14); await page.mouse.down(); await page.mouse.move(held.x + 10, held.y + 40, {steps: 4}); await page.mouse.move(over.x + 10, over.y + 4, {steps: 6}); await page.mouse.up();
+  await until(run, "HALL Doors + GARDEN Setup Lunch + FOYER Coats +", "A row drags into another group"); await until(place("Setup"), "garden");
+  await step1(1).locator(".w-grip").focus(); await page.keyboard.press("ArrowDown"); await until(run, "HALL Doors + GARDEN Lunch Setup + FOYER Coats +"); await page.keyboard.press("ArrowDown"); await until(run, "HALL Doors + GARDEN Lunch + FOYER Setup Coats +", "Arrows go on into the next group");
+  assert.equal(await page.evaluate(() => document.activeElement.className), "w-grip", "and keep the row in hand"); await until(place("Setup"), "foyer"); await page.keyboard.press("ArrowUp"); await until(run, "HALL Doors + GARDEN Lunch Setup + FOYER Coats +"); await until(place("Setup"), "garden");
+  await page.keyboard.press("Meta+z"); await until(run, "HALL Doors + GARDEN Lunch + FOYER Setup Coats +", "One undo puts back the place and the group");
+  const quiet = day.locator(".w-list"); await quiet.locator(".w-line .w-grip").first().focus(); await page.keyboard.press("ArrowDown"); await until(place("Doors"), "garden", "A sorted list still moves rows between groups"); await page.keyboard.press("Meta+z"); await until(place("Doors"), "hall"); await until(run, "HALL Doors + GARDEN Lunch + FOYER Setup Coats +");
+
+  step("totals and charts follow"); assert.equal(await table.locator(".w-foot .w-out").textContent(), "$90.50");
+  const cost = step1(0).locator('input[aria-label="Cost"]'); await cost.click(); await cost.fill("30"); await page.keyboard.press("Enter"); await until(() => table.locator(".w-foot .w-out").textContent(), "$100.50"); await until(() => table.locator(".w-group .w-out").first().textContent(), "$30");
+  assert.deepEqual(await day.locator(".w-chart").first().locator(".w-bar").evaluateAll(all => all.map(b => b.textContent)), ["hall$30", "garden$60.50", "foyer$10"]);
+
+  step("time and link by hand");
+  const at = step1(0).locator('input[aria-label="At"]'); await at.click(); await at.fill("9.30pm"); await page.keyboard.press("Enter"); await until(async () => (await read()).steps[0].at, "21:30", "A time typed as people write it");
+  await at.click(); await at.fill("25:00"); await page.keyboard.press("Enter"); assert.equal(await at.getAttribute("aria-invalid"), ""); await page.keyboard.press("Escape");
+  await context.route("https://example.com/**", route => route.fulfill({body: "ok"})); const site = step1(0).locator("a.w-link"), [opened] = await Promise.all([context.waitForEvent("page"), site.click()]); assert.equal(opened.url(), "https://example.com/plan", "A click opens the link in a new tab"); await opened.close();
+  await site.focus(); await page.keyboard.press("F2"); await page.keyboard.type("Map example.com/map"); await page.keyboard.press("Enter"); await until(async () => (await read()).steps[0].site, "Map https://example.com/map", "F2 edits it"); assert.equal(await site.textContent(), "Map"); assert.equal(await page.evaluate(() => document.activeElement.className), "w-link");
+  await step1(0).hover(); await step1(0).locator(".w-link-edit").click(); await page.keyboard.type("javascript:alert(1)"); await page.keyboard.press("Enter"); assert.equal(await step1(0).locator(".w-link-input").getAttribute("aria-invalid"), ""); await page.keyboard.press("Escape"); assert.equal((await read()).steps[0].site, "Map https://example.com/map", "Only web and mail addresses");
+
+  step("find: this view only, cleared with Escape"); const field = day.getByRole("searchbox"), saved = JSON.stringify(await read()); await field.click(); await page.keyboard.type("gard");
+  await until(run, "GARDEN Lunch +"); assert.equal(await day.locator(".w-find-count").textContent(), "1 of 4"); assert.equal(await table.locator(".w-foot .w-out").textContent(), "$60.50"); await page.keyboard.press("Escape"); await until(run, "HALL Doors + GARDEN Lunch + FOYER Setup Coats +"); assert.equal(await field.inputValue(), ""); assert.equal(JSON.stringify(await read()), saved, "Finding changes nothing");
+  await page.waitForTimeout(250); assert.deepEqual(await fits(), [true, true, true]);
+  assert.deepEqual(errors, []); console.log("Widgets work by hand: controls, rows, undo, agents, windows, reader and library; groups, totals, find, charts, counter, time and links.");
 } finally { await browser?.close(); if (server) await closeAppServer(server); await rm(root, {recursive: true, force: true, maxRetries: 3, retryDelay: 100}); }

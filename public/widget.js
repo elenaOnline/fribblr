@@ -12,14 +12,15 @@ import "./vendor/ui-sdk/web/tabs.js";
 import "./vendor/ui-sdk/web/collapsible.js";
 import "./vendor/ui-sdk/web/progress.js";
 import "./vendor/ui-sdk/web/calendar.js";
-import {Mistake, holds, optionsOf, rowValue, run, sayWords, scopeOf, show, showDay, today, toValue, findDef} from "./widget-language.js";
-import {SIZE, actionChanges, columnWidth, foldKey, foldOpen, inner, leadOf, progressOf, readAt, shownColumns, shownRows, tableWidths, widthOf} from "./widget-data.js";
+import {Mistake, holds, linkOf, optionsOf, rowValue, run, sayWords, scopeOf, show, showDay, today, toValue, findDef} from "./widget-language.js";
+import {SIZE, actionChanges, chartOf, foldKey, foldOpen, inner, keyOf, leadOf, matching, partGroups, progressOf, readAt, rowTone, shownColumns, shownRows, tableWidths, totalOf, wantedBy, widthIn, widthOf} from "./widget-data.js";
 import {menuRadioGroup, menuSeparator, menuItem, openMenu, openOnChecked, sharedMenu, sharedPopover} from "./popups.js";
 import {onSegmented, segmentedHTML, setSegmented} from "./ui-segmented.js";
 
 const svg = path => `<svg viewBox="0 0 16 16" aria-hidden="true">${path}</svg>`;
 const ICON = {check: svg('<path d="m3.5 8.5 3 3 6-7"/>'), remove: svg('<path d="m4.5 4.5 7 7m0-7-7 7"/>'), grip: svg('<path d="M6 4h.01M6 8h.01M6 12h.01M10 4h.01M10 8h.01M10 12h.01"/>'),
   fold: svg('<path d="m6 4 4 4-4 4"/>'), left: svg('<path d="m10 4-4 4 4 4"/>'), right: svg('<path d="m6 4 4 4-4 4"/>'), up: svg('<path d="m4.5 9.5 3.5-4 3.5 4"/>'), down: svg('<path d="m4.5 6.5 3.5 4 3.5-4"/>'),
+  find: svg('<circle cx="7" cy="7" r="4"/><path d="m10 10 3.5 3.5"/>'), edit: svg('<path d="m3 13 .6-2.8 7-7 2.2 2.2-7 7z"/>'), less: svg('<path d="M4 8h8"/>'), more: svg('<path d="M4 8h8M8 4v8"/>'),
   star: svg('<path d="m8 1.8 1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/>')};
 function h(tag, className = "", attributes = {}, ...children) {
   const el = document.createElement(tag); if (className) el.className = className;
@@ -77,10 +78,13 @@ function textControl({type, label, commit, placeholder = "", compact, onEnter}) 
   });
   return {el, save, update(next) { const text = String(next ?? ""); if (document.activeElement === el && el.value !== value) return; value = text; if (el.value !== text) el.value = text; }};
 }
+const minutes = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3)), clock = n => [n / 60 | 0, n % 60].map(x => String(x).padStart(2, "0")).join(":");
+// A number or a time: typed, or stepped with ↑ and ↓ (by 1, or 5 minutes; Shift by 10, or an hour).
 function numberControl({type, label, commit}) {
-  const el = h("input", "w-number", {type: "text", inputmode: "decimal", role: "spinbutton", "data-w": true, "aria-label": label, "aria-valuemin": type.min, "aria-valuemax": type.max, autocomplete: "off"});
+  const time = type.t === "time", el = h("input", time ? "w-number w-time" : "w-number", {type: "text", "data-w": true, "aria-label": label, autocomplete: "off",
+    ...(time ? {} : {inputmode: "decimal", role: "spinbutton", "aria-valuemin": type.min, "aria-valuemax": type.max})});
   let value = null;
-  const paint = () => { el.value = document.activeElement === el ? value ?? "" : show(value, type); if (value === null) el.removeAttribute("aria-valuenow"); else el.setAttribute("aria-valuenow", value); };
+  const paint = () => { el.value = document.activeElement === el ? value ?? "" : show(value, type); if (time) { el.placeholder = "–"; return; } if (value === null) el.removeAttribute("aria-valuenow"); else { el.setAttribute("aria-valuenow", value); el.setAttribute("aria-valuetext", show(value, type)); } };
   const say = message => { flag(el, "aria-invalid", !!message); el.title = message || ""; };
   const save = () => {
     if (el.value.trim() === String(value ?? "")) return say("");
@@ -93,11 +97,51 @@ function numberControl({type, label, commit}) {
     if (e.key === "Enter") { e.preventDefault(); if (!save()) el.blur(); }
     if (e.key === "Escape") { el.value = value ?? ""; say(""); }
     if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.altKey) {
-      e.preventDefault(); const now = Number(el.value) || 0, step = (e.shiftKey ? 10 : 1) * (e.key === "ArrowUp" ? 1 : -1), next = Math.min(type.max ?? Infinity, Math.max(type.min ?? -Infinity, Math.round((now + step) * 1e6) / 1e6));
+      e.preventDefault(); const up = e.key === "ArrowUp" ? 1 : -1;
+      if (time) { let now = value; try { now = toValue(type, el.value); } catch {} const next = clock((minutes(now ?? "09:00") + (now ? (e.shiftKey ? 60 : 5) * up : 0) + 1440) % 1440); value = next; el.value = next; say(""); commit(next); return; }
+      const now = Number(el.value) || 0, step = (e.shiftKey ? 10 : 1) * up, next = Math.min(type.max ?? Infinity, Math.max(type.min ?? -Infinity, Math.round((now + step) * 1e6) / 1e6));
       value = next; el.value = next; commit(next); paint();
     }
   });
   return {el, update(next) { if (document.activeElement === el && el.value !== String(value ?? "")) { return; } value = next ?? null; paint(); }};
+}
+// A number between a − and a + key. At the end of its range a key stays where it is, and says it does nothing.
+function counterControl({type, label, commit}) {
+  const field = numberControl({type, label, commit: next => { value = next; keys(); commit(next); }}); let value = null;
+  const step = by => { const next = Math.min(type.max ?? Infinity, Math.max(type.min ?? -Infinity, Math.round(((value ?? 0) + by) * 1e6) / 1e6)); if (next === value) return; field.update(next); value = next; keys(); commit(next); };
+  const [less, more] = [["less", "Decrease", -1], ["more", "Increase", 1]].map(([icon, word, by]) => { const key = iconButton("w-key w-step", ICON[icon], `${word} ${label.toLowerCase()}`, {"data-height": "raised"}); key.addEventListener("click", e => step(e.shiftKey ? by * 10 : by)); return key; });
+  const keys = () => { less.setAttribute("aria-disabled", String(type.min !== undefined && (value ?? 0) <= type.min)); more.setAttribute("aria-disabled", String(type.max !== undefined && (value ?? 0) >= type.max)); };
+  field.el.dataset.height = "sunken";
+  return {el: h("div", "w-counter", {role: "group", "aria-label": label}, less, field.el, more), update(next) { value = next ?? null; field.update(next); keys(); }};
+}
+// A number from 0 to 100 with its share drawn: the figure is the control, the bar only shows it.
+function shareControl(options) {
+  const figure = options.worked ? outputControl(options) : numberControl(options), fill = h("span"), el = h("span", "w-share", {}, h("span", "w-share-bar", {"aria-hidden": "true"}, fill), figure.el);
+  return {el, update(next) { figure.update(next); const w = `${Math.max(0, Math.min(100, Number(next) || 0))}%`; if (fill.style.width !== w) fill.style.width = w; }};
+}
+// A link opens with a click or Enter. Its text is edited with the key beside it, or F2; a blank one is a field at once.
+function linkControl({label, commit}) {
+  const link = h("a", "w-link", {"data-w": true, target: "_blank", rel: "noopener noreferrer", draggable: "false", "aria-keyshortcuts": "F2"}), edit = iconButton("w-link-edit", ICON.edit, `Edit ${label.toLowerCase()}`);
+  const input = h("input", "w-link-input", {type: "text", inputmode: "url", "data-w": true, "aria-label": label, placeholder: "–", autocomplete: "off", spellcheck: "false"}), el = h("span", "w-link-cell", {}, link, edit, input);
+  let value = null, editing = false;
+  const say = message => { flag(input, "aria-invalid", !!message); input.title = message || ""; };
+  const paint = () => {
+    const on = linkOf(value), field = editing || !on?.href;
+    link.hidden = edit.hidden = field; input.hidden = !field;
+    if (on?.href) { put(link, on.words); link.href = on.href; link.title = on.href; }
+    if (document.activeElement !== input) input.value = value ?? "";
+  };
+  const save = () => { try { const next = toValue({t: "link"}, input.value); say(""); if (!same(next, value)) { value = next; commit(next); } } catch (error) { if (!(error instanceof Mistake)) throw error; say(error.message); return true; } };
+  const close = focus => { editing = false; if (focus) { input.value = value ?? ""; link.hidden = !value; link.focus({preventScroll: true}); } paint(); };
+  const start = () => { editing = true; paint(); input.focus({preventScroll: true}); input.select(); };
+  edit.addEventListener("click", start);
+  link.addEventListener("keydown", e => { if (e.key === "F2") { e.preventDefault(); start(); } });
+  input.addEventListener("blur", () => { save(); say(""); close(); });
+  input.addEventListener("keydown", e => {
+    if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (!save()) value ? close(true) : input.blur(); }
+    if (e.key === "Escape") { input.value = value ?? ""; say(""); if (value) { e.preventDefault(); close(true); } }
+  });
+  return {el, update(next) { if (document.activeElement === input && input.value !== (value ?? "")) return; value = next ?? null; paint(); }};
 }
 // The element's own property once it runs: the attribute alone does not take back what a click showed.
 const setChecked = (el, value) => { if (el.api) el.checked = value; else el.setAttribute("checked", String(value)); };
@@ -151,28 +195,18 @@ function tagsControl({label, commit}) {
 }
 function outputControl({type}) { const el = h("span", "w-out"); return {el, update(value) { put(el, show(typeof value === "number" ? Math.round(value * 100) / 100 : value, type) || "–"); }}; }
 function controlFor(options) {
+  if (options.type.bar) return shareControl(options);
   if (options.worked) return outputControl(options);
-  return ({number: numberControl, check: checkControl, choice: choiceControl, date: dateControl, rating: ratingControl, tags: tagsControl}[options.type.t] || textControl)(options);
+  return ({number: numberControl, time: numberControl, link: linkControl, check: checkControl, choice: choiceControl, date: dateControl, rating: ratingControl, tags: tagsControl}[options.type.t] || textControl)(options);
 }
 
 // ---- Parts: each is {el, update(scope)} ----
 
 const ROW_KEYS = {ArrowUp: -1, ArrowDown: 1};
-/** What a new row needs so that the part it is added in shows it: "status = todo and who = person" gives both. */
-function wantedBy(where, scope) {
-  const out = {}, walk = e => {
-    if (!e) return;
-    if (e.op === "and") { walk(e.a); walk(e.b); return; }
-    const column = x => x?.at?.column !== undefined && x.at.level === 0 ? x.at.column : null;
-    if (e.op === "=") { const name = column(e.a) || column(e.b), other = column(e.a) ? e.b : e.a; if (name && !column(other)) try { out[name] = run(other, scope); } catch {} }
-    else if (column(e)) out[column(e)] = true;
-  };
-  walk(where); return out;
-}
 
 export class WidgetView {
   constructor(host, session, {onOpen} = {}) {
-    Object.assign(this, {host, session, onOpen, sorts: new Map(), tabs: new Map(), months: new Map()});
+    Object.assign(this, {host, session, onOpen, sorts: new Map(), searches: new Map(), tabs: new Map(), months: new Map()});
     host.classList.add("widget"); host.dataset.liveSafe = "";
     // A control's keys are its own: no board shortcut sees them. Escape hands focus back to the card; ⌘ and ⌃ chords go on (⌘Z undoes).
     host.addEventListener("keydown", e => {
@@ -196,8 +230,8 @@ export class WidgetView {
   // `prefix` is where the part's data lives ("before." inside a used widget); `key` names the part in this view.
   part(node, spec, prefix, key) {
     const make = {table: () => this.table(node, prefix, key), list: () => this.list(node, prefix, key), board: () => this.board(node, prefix, key), calendar: () => this.calendar(node, prefix, key), timeline: () => this.timeline(node, prefix, key),
-      field: () => this.field(node, prefix), slider: () => this.field(node, prefix, "slider"), switch: () => this.field(node, prefix, "switch"), segments: () => this.field(node, prefix, "segments"),
-      progress: () => this.progress(node), stat: () => this.stat(node), text: () => this.words(node), heading: () => this.words(node), note: () => this.words(node),
+      field: () => this.field(node, prefix), slider: () => this.field(node, prefix, "slider"), counter: () => this.field(node, prefix, "counter"), switch: () => this.field(node, prefix, "switch"), segments: () => this.field(node, prefix, "segments"),
+      progress: () => this.progress(node), chart: () => this.chart(node), stat: () => this.stat(node), text: () => this.words(node), heading: () => this.words(node), note: () => this.words(node),
       row: () => this.row(node, spec, prefix, key), column: () => this.group(node, spec, prefix, key), tabs: () => this.tabbed(node, spec, prefix, key), fold: () => this.fold(node, spec, prefix, key),
       divider: () => ({el: h("hr", "w-divider"), update() {}}), button: () => this.button(node, prefix), use: () => this.used(node, prefix, key)}[node.part];
     return make();
@@ -235,12 +269,13 @@ export class WidgetView {
     const path = prefix + node.name, {type, label} = node, commit = value => this.change([{set: path, value}], `Change ${label.toLowerCase()}`);
     const wrap = (control, className = "") => {
       const stacked = (node.inRow || type.t === "long") && type.t !== "check", check = type.t === "check" && kind === "field";
-      if (["text", "long", "number", "tags"].includes(type.t) && kind === "field") control.el.dataset.height = "sunken";
+      if (["text", "long", "number", "tags", "time", "link"].includes(type.t) && kind === "field") control.el.dataset.height = "sunken";
       if (["choice", "date"].includes(type.t) && kind === "field") control.el.dataset.height = "raised";
       const el = h(check ? "label" : "div", `w-field ${stacked ? "w-stacked" : ""} ${check ? "w-field-check" : ""} ${className}`, check ? {"data-w": true} : {});
       const name = h("span", "w-label", {}, label); check ? el.append(control.el, name) : el.append(name, control.el);
       return {el, update: scope => control.update(scope.data?.[node.name] ?? null, scope)};
     };
+    if (kind === "counter") return wrap(counterControl({type, label, commit}), "w-field-counter");
     if (kind === "switch") return wrap(switchControl({label, commit}), "w-field-switch");
     if (kind === "segments") {
       let value, key = "", el; const hold = h("div", "w-segments");
@@ -273,6 +308,28 @@ export class WidgetView {
     const el = h("div", "w-progress", {}, h("div", "w-progress-line", {}, h("span", "w-label", {}, node.labelled ? node.label : ""), text), bar);
     return {el, update: scope => { const p = progressOf(node, scope), share = p.max > 0 ? Math.max(0, Math.min(100, p.value / p.max * 100)) : 0; put(text, p.text); const v = String(Math.round(share * 10) / 10); if (bar.getAttribute("value") !== v) bar.setAttribute("value", v); this.tone(el, node, scope); }};
   }
+  /** Bars are words and lengths in a list; a line is a drawing whose points are read out as its label. */
+  chart(node) {
+    const label = h("span", "w-label"), read = h("span", "w-chart-read"), head = h("div", "w-chart-head", {}, label, read), body = h("div", "w-chart-body"), el = h("div", "w-chart", {}, head, body); let drawn = "";
+    return {el, update: scope => {
+      const chart = chartOf(node, scope), {line, points, more, low, high, name, say} = chart, key = JSON.stringify(chart); if (key === drawn) return; drawn = key;
+      put(label, name); head.hidden = !name; put(read, "");
+      if (!points.length) return body.replaceChildren(h("p", "w-none", {}, "Nothing to show yet"));
+      const span = high - low || 1, at = v => ((v ?? 0) - low) / span * 100, spoken = name || node.source;
+      if (!line) {
+        const bars = points.map(p => { const fill = h("span"); fill.style.left = `${Math.min(at(0), at(p.value))}%`; fill.style.width = `${Math.abs(at(p.value) - at(0))}%`; return h("div", "w-bar", {role: "listitem", "data-tone": p.tone}, h("span", "w-bar-name", {title: p.name}, p.name), h("span", "w-bar-track", {"aria-hidden": "true"}, fill), h("span", "w-bar-value", {}, say(p.value))); });
+        return body.replaceChildren(h("div", "w-bars", {role: "list", "aria-label": spoken}, ...bars), ...(more ? [h("p", "w-chart-more", {}, `${more} more`)] : []));
+      }
+      const day = iso => Date.parse(iso) / 864e5, first = day(points[0].at), days = day(points.at(-1).at) - first, x = p => days ? (day(p.at) - first) / days * 100 : 50, y = p => high === low ? 50 : 100 - at(p.value);
+      const plot = h("div", "w-plot-area", {}, ...points.map((p, i) => { const dot = h("span", "w-point"); dot.style.left = `${x(p)}%`; dot.style.top = `${y(p)}%`; dot.hidden = points.length > 40 && i > 0 && i < points.length - 1; return dot; }));
+      plot.insertAdjacentHTML("afterbegin", `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="${points.map(p => `${x(p)},${y(p)}`).join(" ")}"/></svg>`);
+      // The value under the pointer is written beside the chart's name; nothing pops up over the line.
+      plot.addEventListener("pointermove", e => { const r = plot.getBoundingClientRect(), want = (e.clientX - r.left) / r.width * 100; let i = 0; points.forEach((p, n) => { if (Math.abs(x(p) - want) < Math.abs(x(points[i]) - want)) i = n; }); put(read, `${points[i].name}: ${say(points[i].value)}`); [...plot.querySelectorAll(".w-point")].forEach((dot, n) => flag(dot, "data-on", n === i)); });
+      plot.addEventListener("pointerleave", () => { put(read, ""); plot.querySelector("[data-on]")?.removeAttribute("data-on"); });
+      body.replaceChildren(h("div", "w-plot", {role: "img", "aria-label": `${spoken}. ${points.slice(-60).map(p => `${p.name}: ${say(p.value)}`).join("; ")}`},
+        h("div", "w-plot-scale", {}, h("span", "", {}, say(high)), high === low ? null : h("span", "", {}, say(low))), plot, h("div", "w-plot-days", {}, h("span", "", {}, points[0].name), days ? h("span", "", {}, points.at(-1).name) : null)));
+    }};
+  }
   button(node, prefix) {
     const el = h("button", "w-key w-button", {type: "button", "data-w": true, "data-height": "raised"}, node.label);
     const at = path => prefix + path;
@@ -283,66 +340,132 @@ export class WidgetView {
     return {el, update: s => { scope = s; }};
   }
 
-  // Lists. rows() keeps one element a row, by id: a change to a cell touches that cell.
-  rows(node, prefix, key, {holder, build, order = scope => shownRows(node, scope)}) {
-    const made = new Map(); let held = null;
+  // Lists. rows() keeps one element a row, by id: a change to a cell touches that cell. `lay` puts headings and add lines
+  // between the rows of a grouped list: it takes the rows and returns the run [{id, row} | {id, make, value}].
+  rows(node, prefix, key, {holder, build, order = scope => shownRows(node, scope), lay}) {
+    const made = new Map(); let held = null, groups = new Map(), stored = [];
     holder.addEventListener("focusout", () => setTimeout(() => { if (held && !holder.contains(document.activeElement)) { held = null; this.update(); } }, 0));
     return {made, update: scope => {
       let rows = order(scope);
       // The order holds while you are in the list: the row you are editing does not jump away under you.
-      if (holder.contains(document.activeElement) && held && this.keepOrder !== false) { const at = new Map(held.map((id, i) => [id, i])); rows = rows.map((r, i) => ({r, k: at.get(r.row.id) ?? held.length + i})).sort((a, b) => a.k - b.k).map(x => x.r); }
+      // Not when a row itself was moved (an undo, another window), nor from a row's grip: there the move is the point.
+      const ids = (readAt(scope.data, node.list) || []).map(r => r.id), was = new Set(stored), is = new Set(ids), moved = !same(ids.filter(id => was.has(id)), stored.filter(id => is.has(id))); stored = ids;
+      const active = document.activeElement, hold = holder.contains(active) && !active.closest(".w-grip") && held && !moved && this.keepOrder !== false;
+      if (hold) { const at = new Map(held.map((id, i) => [id, i])); rows = rows.map((r, i) => ({r, k: at.get(r.row.id) ?? held.length + i})).sort((a, b) => a.k - b.k).map(x => x.r); }
       held = rows.map(({row}) => row.id);
-      const want = new Set(held);
+      const run = lay ? lay(rows, scope, hold ? groups : undefined) : rows.map(({row}) => ({id: row.id, row})), want = new Set(run.map(x => x.id));
+      groups = new Map(run.filter(x => x.row).map(x => [x.id, x.in]));
       for (const [id, inst] of made) if (!want.has(id)) { inst.el.remove(); made.delete(id); }
       let cursor = holder.firstElementChild;
-      for (const {row} of rows) {
-        let inst = made.get(row.id);
-        if (!inst) { inst = build(row.id); made.set(row.id, inst); }
+      for (const {id, row, make, value} of run) {
+        let inst = made.get(id);
+        if (!inst) { inst = make ? make() : build(id); made.set(id, inst); }
         if (inst.el !== cursor) { if (inst.el.parentNode === holder && holder.moveBefore) holder.moveBefore(inst.el, cursor); else holder.insertBefore(inst.el, cursor); } else cursor = cursor.nextElementSibling;
-        inst.update(row, scope);
+        inst.update(row || value, scope);
       }
     }};
   }
+  /** What a table or list lays between its rows when it goes by a column, and how a row moves from one group to another. */
+  grouped(node, prefix, {heading, holder, sorted, find}) {
+    const by = node.def.columns.find(c => c.name === node.by), list = prefix + node.list, now = new Map(), movable = !node.fixed && !by.expr, onAdd = () => find?.clear();
+    const adder = to => {   // a line of its list, so it has a row's role there
+      const add = this.adder(node, prefix, {...(to ? {preset: () => ({[by.name]: to.value}), to: to.name} : {}), onAdd}), table = node.part === "table";
+      add.el.setAttribute("role", table ? "row" : "listitem"); if (table) add.el.append(h("div", "w-as-is", {role: "cell"}, ...add.el.childNodes)); return add;
+    };
+    const lay = (rows, scope, kept) => {
+      const groups = partGroups(node, scope, rows, {kept, ...(find?.typed().trim() ? {all: false} : {})}); now.clear();
+      const run = groups.flatMap(g => { now.set(`group:${g.key}`, g); return [{id: `group:${g.key}`, make: () => { const head = heading(g); head.el.dataset.group = `group:${g.key}`; return head; }, value: g}, ...g.rows.map(({row}) => ({id: row.id, row, in: g.value})),
+        ...(movable ? [{id: `add:${g.key}`, make: () => adder(g), value: scope}] : [])]; });
+      if (!node.fixed && !(movable && (groups.length || find?.typed().trim()))) run.push({id: "add:", make: () => adder(), value: scope});
+      return run;
+    };
+    if (!movable) return {lay};
+    // Where a row lands: in the group whose heading is above the place, before the next row there. A sorted list keeps its order, so only the group counts.
+    const kids = el => [...holder.children].filter(c => c !== el && (c.dataset.row || c.dataset.group || c.classList.contains("w-add")));
+    const place = (all, i) => {
+      i = Math.max(1, i); while (all[i - 1].classList.contains("w-add")) i--;
+      const head = all.slice(0, i).findLast(c => c.dataset.group); if (sorted()) { i = all.indexOf(head) + 1; while (all[i]?.dataset.row) i++; }
+      return {group: head.dataset.group, next: all[i] || null, before: all[i]?.dataset.row ?? null};
+    };
+    const drop = (id, to) => { const {value} = now.get(to.group), row = [...now.values()].flatMap(g => g.rows).find(r => r.row.id === id)?.row; this.freeOrder(() => this.change([...(keyOf(row?.[by.name]) === keyOf(value) ? [] : [{set: `${list}.${id}.${by.name}`, value}]), ...(sorted() ? [] : [{move: `${list}.${id}`, before: to.before}])], "Move row")); };
+    const step = (id, el, way) => {
+      const all = kids(el), i = [...holder.children].filter(c => all.includes(c) || c === el).indexOf(el);   // all[i] is what follows the row, all[i - 1] what is above it
+      const heads = all.map((c, n) => c.dataset.group ? n : -1).filter(n => n >= 0), here = heads.findLast(n => n < i);
+      if (!sorted() && all[way < 0 ? i - 1 : i]?.dataset.row) return drop(id, place(all, i + way));
+      const to = heads[heads.indexOf(here) + way]; if (to === undefined) return;
+      drop(id, place(all, way > 0 ? to + 1 : here));
+    };
+    return {lay, move: {step, drop, at: (y, el) => { const all = kids(el), i = all.findIndex(c => { const r = c.getBoundingClientRect(); return y < r.top + r.height / 2; }); return place(all, i < 0 ? all.length : i); }}};
+  }
+  // A line of sums: each under the column it adds up. `name` fills the space before the first of them.
+  sums(node, columns, className, name) {
+    const table = node.part === "table", total = c => node.total?.includes(c.name), {box, lead, rest} = table ? {} : leadOf(node), cells = [];
+    const sum = column => { const el = h("span", "w-out"); cells.push({column, el}); return el; }, gutter = side => node.fixed ? null : h("span", `w-gutter-${side}`, {"aria-hidden": "true"});
+    const slot = (column, el) => { const s = h("span", `${table ? "w-td" : "w-slot"} w-col-${column.type.t}`, table ? {role: "cell"} : {}, el); if (!table) cells.push({column, slot: s}); return s; };
+    if (!table) return {cells, el: h("div", `w-sums w-sums-line ${className}`, {role: "listitem"}, ...(className === "w-group" ? [] : [gutter("left"), box ? slot(box, total(box) ? sum(box) : null) : null]), h("span", "w-slot w-lead", {}, name, total(lead) ? sum(lead) : null), ...(node.total ? rest.map(c => slot(c, total(c) ? sum(c) : null)) : []), node.total ? gutter("right") : null)};
+    let from = node.total ? columns.findIndex(total) : -1; if (from === 0 && className === "w-group") from = columns.findIndex((c, i) => i && total(c));
+    const head = h("span", "w-sum-name", {role: from < 0 ? "cell" : "rowheader"}, name), edge = node.fixed ? 0 : 1;
+    head.style.gridColumn = from < 0 ? "1 / -1" : `1 / span ${from + edge}`;
+    return {cells, el: h("div", `w-sums w-sums-row ${className}`, {role: "row"}, ...(from === 0 ? [gutter("left")] : [head]), ...(from < 0 ? [] : columns.slice(from).map(c => slot(c, total(c) ? sum(c) : null))))};
+  }
+  sumUp({cells}, node, rows, scope) { for (const {column, el, slot} of cells) { if (el) put(el, totalOf(node, column, rows, scope).text); if (slot && column.type.t !== "check") { const w = `${widthIn(node, column, scope).width}px`; if (slot.style.width !== w) slot.style.width = w; } } }
+  heading(node, columns) {
+    return g => {
+      const word = h("span", "w-group-word"), count = h("span", "w-count"), line = this.sums(node, columns, "w-group", h("span", "w-group-name", {"data-tone": g.tone}, h("span", "w-dot", {"aria-hidden": "true"}), word, count));
+      return {el: line.el, update: (group, scope) => { put(word, group.name); put(count, String(group.rows.length)); this.sumUp(line, node, group.rows, scope); }};
+    };
+  }
+  /** The find field over a table or list. What is typed stays in this view and changes nothing. */
+  finder(node, key) {
+    if (!node.search) return null;
+    const input = h("input", "w-find-field", {type: "text", role: "searchbox", "data-w": true, "aria-label": `Find in ${node.def.label.toLowerCase()}`, placeholder: "Find", autocomplete: "off", spellcheck: "false"}), count = h("span", "w-find-count", {role: "status"}), icon = h("span", "w-find-icon"); icon.innerHTML = ICON.find;
+    const el = h("label", "w-find", {"data-w": true, "data-height": "sunken"}, icon, input, count), typed = () => this.searches.get(key) || ""; input.value = typed();
+    const set = text => { this.searches.set(key, text); if (input.value !== text) input.value = text; this.freeOrder(() => this.update()); };
+    input.addEventListener("input", () => set(input.value));
+    input.addEventListener("keydown", e => { if (e.key === "Escape" && input.value) { e.preventDefault(); set(""); } });   // a second Escape goes back to the card
+    return {el, typed, clear: () => { if (typed()) set(""); }, filter: (rows, scope) => { const found = matching(node, scope, rows, typed()); put(count, typed().trim() ? `${found.length} of ${rows.length}` : ""); return found; }};
+  }
   freeOrder(action) { this.keepOrder = false; try { return action(); } finally { this.keepOrder = undefined; } }
   removeRow(path, el) {
-    const next = el.nextElementSibling || el.previousElementSibling, focus = next?.querySelector(".w-remove") || el.parentElement?.parentElement?.querySelector(".w-add textarea, .w-add button");
+    const next = el.nextElementSibling || el.previousElementSibling, focus = next?.querySelector(".w-remove, .w-add-field, .w-add-button") || el.parentElement?.parentElement?.querySelector(".w-add textarea, .w-add button");
     this.change([{remove: path}], "Remove row"); focus?.focus({preventScroll: true});
   }
   // Moves a row among the rows shown: `before` is the id it lands before, null for the end.
   moveRow(list, id, before) { this.freeOrder(() => this.change([{move: `${list}.${id}`, before}], "Move row")); }
-  rowTools(node, prefix, id, el, holder) {
+  rowTools(node, prefix, id, el, holder, groups) {
     const list = prefix + node.list, grip = iconButton("w-grip", ICON.grip, "Move row", {"aria-keyshortcuts": "ArrowUp ArrowDown"}), remove = iconButton("w-remove", ICON.remove, "Remove row");
     remove.addEventListener("click", () => this.removeRow(`${list}.${id}`, el));
-    const step = by => { const ids = [...holder.children].map(c => c.dataset.row), i = ids.indexOf(id), to = i + by; if (to < 0 || to >= ids.length) return; const from = document.activeElement; this.moveRow(list, id, by < 0 ? ids[to] : ids[to + 1] ?? null); from?.isConnected && from.focus({preventScroll: true}); };
-    el.addEventListener("keydown", e => { const by = ROW_KEYS[e.key]; if (!by || !(e.altKey || e.target === grip) || el.closest("[data-sorted]")) return; e.preventDefault(); e.stopPropagation(); step(by); });
-    grip.addEventListener("pointerdown", e => this.dragRow(e, {list, id, el, holder}));
+    const step = by => { if (groups) { const from = document.activeElement; groups.step(id, el, by); return from?.isConnected && from.focus({preventScroll: true}); } const ids = [...holder.children].map(c => c.dataset.row), i = ids.indexOf(id), to = i + by; if (to < 0 || to >= ids.length) return; const from = document.activeElement; this.moveRow(list, id, by < 0 ? ids[to] : ids[to + 1] ?? null); from?.isConnected && from.focus({preventScroll: true}); };
+    el.addEventListener("keydown", e => { const by = ROW_KEYS[e.key]; if (!by || !(e.altKey || e.target === grip) || !groups && el.closest("[data-sorted]")) return; e.preventDefault(); e.stopPropagation(); step(by); });
+    grip.addEventListener("pointerdown", e => this.dragRow(e, {list, id, el, holder, groups}));
     return {grip, remove};
   }
-  dragRow(event, {list, id, el, holder, across}) {
-    if (event.button !== 0 || el.closest("[data-sorted]")) return;
+  dragRow(event, {list, id, el, holder, across, groups}) {
+    if (event.button !== 0 || !groups && el.closest("[data-sorted]")) return;
     event.preventDefault(); const target = event.currentTarget, start = {x: event.clientX, y: event.clientY}, mark = h("div", "w-drop-line"); let active = false, place = null;
     target.setPointerCapture(event.pointerId);
     const move = e => {
       if (!active && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 4) return;
       if (!active) { active = true; el.setAttribute("data-dragging", ""); }
+      if (groups) { place = groups.at(e.clientY, el); holder.insertBefore(mark, place.next); return; }
       const into = across ? across(e) : holder; if (!into) return;
       const rows = [...into.children].filter(c => c.dataset.row && c !== el), next = rows.find(c => { const r = c.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
       place = {holder: into, before: next?.dataset.row ?? null}; into.insertBefore(mark, next || null);
     };
     const end = e => {
       target.removeEventListener("pointermove", move); for (const type of ["pointerup", "pointercancel"]) target.removeEventListener(type, end); window.removeEventListener("keydown", escape, true);
-      mark.remove(); el.removeAttribute("data-dragging"); if (active && place && e.type === "pointerup") across ? across.drop(place) : this.moveRow(list, id, place.before);
+      mark.remove(); el.removeAttribute("data-dragging"); if (active && place && e.type === "pointerup") groups ? groups.drop(id, place) : across ? across.drop(place) : this.moveRow(list, id, place.before);
     };
     const escape = e => { if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); end({type: "cancel"}); } };
     target.addEventListener("pointermove", move); for (const type of ["pointerup", "pointercancel"]) target.addEventListener(type, end); window.addEventListener("keydown", escape, true);
   }
   // The line under a list that adds a row: type its first text and press Enter. Several pasted lines become several rows.
-  adder(node, prefix, preset = () => ({})) {
-    const list = prefix + node.list, lead = node.def.columns.find(c => ["text", "long"].includes(c.type.t) && !c.expr); let scope;
-    const given = () => ({...wantedBy(node.where, scope), ...preset()});
-    if (!lead) { const el = h("div", "w-add", {}, h("button", "w-add-button", {type: "button", "data-w": true}, "Add row")); el.firstChild.addEventListener("click", () => this.change([{add: list, row: given()}], "Add row")); return {el, update: s => { scope = s; }}; }
-    const field = h("textarea", "w-text w-add-field", {rows: 1, "data-w": true, placeholder: "Add", "aria-label": `Add to ${node.def.label.toLowerCase()}`, spellcheck: "false"}), el = h("div", "w-add", {}, field);
-    const add = () => { const lines = field.value.split("\n").map(s => s.trim()).filter(Boolean); if (!lines.length) return; field.value = ""; this.change(lines.map(line => ({add: list, row: {...given(), [lead.name]: line}})), "Add row"); };
+  adder(node, prefix, {preset = () => ({}), to, onAdd} = {}) {
+    const list = prefix + node.list, lead = node.def.columns.find(c => ["text", "long"].includes(c.type.t) && !c.expr && c.name !== node.by), name = `Add to ${node.def.label.toLowerCase()}${to ? `, ${to}` : ""}`; let scope;
+    const given = () => ({...wantedBy(node.where, scope), ...preset()}), change = changes => { this.change(changes, "Add row"); onAdd?.(); };
+    if (!lead) { const el = h("div", "w-add", {}, h("button", "w-add-button", {type: "button", "data-w": true, "aria-label": to && name}, "Add row")); el.firstChild.addEventListener("click", () => change([{add: list, row: given()}])); return {el, update: s => { scope = s; }}; }
+    const field = h("textarea", "w-text w-add-field", {rows: 1, "data-w": true, placeholder: "Add", "aria-label": name, spellcheck: "false"}), el = h("div", "w-add", {}, field);
+    const add = () => { const lines = field.value.split("\n").map(s => s.trim()).filter(Boolean); if (!lines.length) return; field.value = ""; change(lines.map(line => ({add: list, row: {...given(), [lead.name]: line}}))); };
     field.addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing && !e.shiftKey) { e.preventDefault(); add(); } if (e.key === "Escape") field.value = ""; });
     field.addEventListener("blur", add);
     return {el, update: s => { scope = s; }};
@@ -363,44 +486,50 @@ export class WidgetView {
       head.append(cell); return {column, cell, button};
     });
     if (!node.fixed) head.append(h("span", "", {role: "presentation"}));
-    const sortOf = () => this.sorts.get(key) || node.sort;
-    const rows = this.rows(node, prefix, key, {holder: body, order: scope => shownRows({...node, sort: sortOf()}, scope), build: id => {
-      const row = h("div", "w-tr", {role: "row", "data-row": id}), cells = columns.map(column => this.cell(node, prefix, column, id)), tools = node.fixed ? null : this.rowTools(node, prefix, id, row, body);
+    const sortOf = () => this.sorts.get(key) || node.sort, find = this.finder(node, key), onAdd = () => find?.clear();
+    const groups = node.by ? this.grouped({...node, get sort() { return sortOf(); }}, prefix, {heading: this.heading(node, columns), holder: body, sorted: () => !!sortOf(), find}) : null; let shown = [];
+    const rows = this.rows(node, prefix, key, {holder: body, lay: groups?.lay, order: scope => { shown = shownRows({...node, sort: sortOf()}, scope); return shown = find ? find.filter(shown, scope) : shown; }, build: id => {
+      const row = h("div", "w-tr", {role: "row", "data-row": id}), cells = columns.map(column => this.cell(node, prefix, column, id)), tools = node.fixed ? null : this.rowTools(node, prefix, id, row, body, groups?.move);
       row.append(...(tools ? [tools.grip] : []), ...cells.map((c, i) => h("span", `w-td w-col-${columns[i].type.t}`, {role: "cell"}, c.el)), ...(tools ? [tools.remove] : []));
-      return {el: row, update: (r, scope) => cells.forEach(c => c.update(r, scope))};
+      return {el: row, update: (r, scope) => { cells.forEach(c => c.update(r, scope)); this.rowTone(row, node, r, scope); }};
     }});
-    const add = node.fixed ? null : this.adder(node, prefix); if (add) el.append(add.el);
-    const none = h("p", "w-none", {}, "No rows");
-    return {el, update: scope => {
+    const add = node.fixed || node.by ? null : this.adder(node, prefix, {onAdd}), foot = node.total ? this.sums(node, columns, "w-foot", "Total") : null, none = h("p", "w-none", {});
+    if (groups?.move) el.dataset.grouped = ""; if (add) grid.append(add.el); if (foot) grid.append(h("div", "", {role: "rowgroup"}, foot.el));
+    return {el: find ? h("div", "w-found", {}, find.el, el) : el, update: scope => {
       const {columns: widths, need} = tableWidths(node, scope), grow = widths.reduce((n, c) => n + c.grow, 0), spare = `max(0px, 100cqi - ${need}px)`;
       const template = [node.fixed ? "" : "18px", ...widths.map(c => `calc(${c.width}px + ${spare} * ${grow ? c.grow / grow : 1 / widths.length})`), node.fixed ? "" : "26px"].join(" ");
       if (grid.style.getPropertyValue("--cols") !== template) { grid.style.setProperty("--cols", template); grid.style.minWidth = `${need}px`; }
       const sort = sortOf(); flag(el, "data-sorted", !!sort);
       for (const {column, cell, button} of headers) { const on = sort?.column === column.name; on ? cell.setAttribute("aria-sort", sort.desc ? "descending" : "ascending") : cell.removeAttribute("aria-sort"); const want = on ? sort.desc ? "down" : "up" : ""; if ((button.dataset.sort || "") !== want) { button.dataset.sort = want; button.querySelector("svg")?.remove(); if (want) button.insertAdjacentHTML("beforeend", ICON[want]); } }
-      rows.update(scope); add?.update(scope);
-      if (node.fixed && !body.childElementCount) el.append(none); else none.remove();
+      rows.update(scope); add?.update(scope); if (foot) this.sumUp(foot, node, shown, scope);
+      this.none(none, body, node, shown, find);
     }};
   }
+  // Says so when there is nothing: no rows in a list nobody adds to, or none that match what was typed.
+  none(el, body, node, rows, find) { const typed = find?.typed().trim(); if (!rows.length && (typed || node.fixed)) { put(el, typed ? "No matches" : "No rows"); if (el.previousElementSibling !== body) body.after(el); } else el.remove(); }
+  rowTone(el, node, row, scope) { const tone = rowTone(node, row, scope); if (el.dataset.tone !== tone) tone ? el.dataset.tone = tone : delete el.dataset.tone; }
   // One compact line: checkbox, text, the other columns at the end. Also a calendar's day and a timeline.
-  line(node, prefix, id, holder) {
+  line(node, prefix, id, holder, groups) {
     const {lead, box, rest} = leadOf(node), el = h("div", "w-line", {role: "listitem", "data-row": id}), all = [box, lead, ...rest].filter(Boolean).map(column => ({column, ...this.cell(node, prefix, column, id)}));
-    const tools = node.fixed ? null : this.rowTools(node, prefix, id, el, holder);
+    const tools = node.fixed ? null : this.rowTools(node, prefix, id, el, holder, groups);
     if (tools) el.append(tools.grip);
     for (const c of all) { const slot = h("span", `w-slot w-col-${c.column.type.t}${c.column === lead ? " w-lead" : ""}`, {}, c.el); c.slot = slot; el.append(slot); }
     if (tools) el.append(tools.remove);
-    return {el, update: (row, scope) => { for (const c of all) { if (c.column !== lead && c.column !== box) { const w = `${columnWidth(c.column, scope).width}px`; if (c.slot.style.width !== w) c.slot.style.width = w; } c.update(row, scope); } if (box) flag(el, "data-done", row[box.name]); }};
+    return {el, update: (row, scope) => { for (const c of all) { if (c.column !== lead && c.column !== box) { const w = `${widthIn(node, c.column, scope).width}px`; if (c.slot.style.width !== w) c.slot.style.width = w; } c.update(row, scope); } if (box) flag(el, "data-done", row[box.name]); this.rowTone(el, node, row, scope); }};
   }
   list(node, prefix, key) {
-    const body = h("div", "w-lines", {role: "list", "aria-label": node.label || node.def.label}), el = h("div", "w-list", {}, body), rows = this.rows(node, prefix, key, {holder: body, build: id => this.line(node, prefix, id, body)});
-    if (node.sort) el.dataset.sorted = "";
-    const add = node.fixed ? null : this.adder(node, prefix), none = h("p", "w-none", {}, "No rows"); if (add) el.append(add.el);
-    return {el, update: scope => { rows.update(scope); add?.update(scope); if (node.fixed && !body.childElementCount) el.append(none); else none.remove(); }};
+    const body = h("div", "w-lines", {role: "list", "aria-label": node.label || node.def.label}), el = h("div", "w-list", {}, body), find = this.finder(node, key), onAdd = () => find?.clear(); let shown = [];
+    const groups = node.by ? this.grouped(node, prefix, {heading: this.heading(node), holder: body, sorted: () => !!node.sort, find}) : null;
+    const rows = this.rows(node, prefix, key, {holder: body, lay: groups?.lay, order: scope => { shown = shownRows(node, scope); return shown = find ? find.filter(shown, scope) : shown; }, build: id => this.line(node, prefix, id, body, groups?.move)});
+    if (node.sort) el.dataset.sorted = ""; if (groups?.move) el.dataset.grouped = "";
+    const add = node.fixed || node.by ? null : this.adder(node, prefix, {onAdd}), foot = node.total ? this.sums(node, null, "w-foot", "Total") : null, none = h("p", "w-none", {}); if (add) el.append(add.el); if (foot) { foot.el.removeAttribute("role"); el.append(foot.el); }
+    return {el: find ? h("div", "w-found", {}, find.el, el) : el, update: scope => { rows.update(scope); add?.update(scope); if (foot) this.sumUp(foot, node, shown, scope); this.none(none, body, node, shown, find); }};
   }
   timeline(node, prefix, key) {
     const by = node.def.columns.find(c => c.name === node.by), {lead, rest} = leadOf(node), body = h("ol", "w-timeline", {"aria-label": node.def.label});
     const rows = this.rows(node, prefix, key, {holder: body, build: id => {
       const all = [by, lead, ...rest.filter(c => c !== by)].map(column => ({column, ...this.cell(node, prefix, column, id)})), el = h("li", "w-moment", {"data-row": id}, ...all.map((c, i) => h("span", i === 0 ? "w-when" : i === 1 ? "w-lead" : "w-slot", {}, c.el)));
-      return {el, update: (row, scope) => { all.forEach(c => c.update(row, scope)); flag(el, "data-past", row[node.by] && row[node.by] < today()); }};
+      return {el, update: (row, scope) => { all.forEach(c => c.update(row, scope)); flag(el, "data-past", row[node.by] && row[node.by] < today()); this.rowTone(el, node, row, scope); }};
     }});
     const none = h("p", "w-none", {}, "No rows"), el = h("div", "", {}, body);
     return {el, update: scope => { rows.update(scope); if (!body.childElementCount) el.append(none); else none.remove(); }};
@@ -423,7 +552,7 @@ export class WidgetView {
         if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); const next = e.key === "ArrowUp" ? item.previousElementSibling : item.nextElementSibling; if (e.altKey) { const before = e.key === "ArrowUp" ? next?.dataset.row : next?.nextElementSibling?.dataset.row ?? null; if (next) { drop(id, {holder: item.parentElement, before}); item.focus({preventScroll: true}); } } else next?.focus({preventScroll: true}); }
         if (e.key === "Enter") { e.preventDefault(); item.querySelector("textarea")?.focus(); }
       });
-      return {el: item, update: (row, scope) => { item.setAttribute("aria-label", show(row[lead.name]) || "Empty card"); face.update(row, scope); check?.update(row, scope); let any = false; for (const c of more) { const has = !!show(rowValue(node.def, c.column, row, scope)); any ||= has; c.el.hidden = !has; if (has) c.update(row, scope); } small.hidden = !any; if (box) flag(item, "data-done", row[box.name]); }};
+      return {el: item, update: (row, scope) => { item.setAttribute("aria-label", show(row[lead.name]) || "Empty card"); face.update(row, scope); check?.update(row, scope); let any = false; for (const c of more) { const has = !!show(rowValue(node.def, c.column, row, scope)); any ||= has; c.el.hidden = !has; if (has) c.update(row, scope); } small.hidden = !any; if (box) flag(item, "data-done", row[box.name]); this.rowTone(item, node, row, scope); }};
     };
     return {el, update: scope => {
       const rows = shownRows(node, scope), blank = rows.some(({row}) => !row[node.by]); options = [...optionsOf(by.type, scope), ...(blank ? [{value: ""}] : [])];
@@ -431,7 +560,7 @@ export class WidgetView {
       options.forEach((o, i) => {
         let c = columns.get(o.value);
         if (!c) {
-          const count = h("span", "w-count"), cards = h("div", "w-cards", {"data-option": o.value}), head = h("div", "w-board-head", {}, h("span", "w-dot", {"aria-hidden": "true"}), h("span", "", {}, o.value || "None"), count), add = node.fixed || !o.value ? null : this.adder(node, prefix, () => ({[node.by]: o.value}));
+          const count = h("span", "w-count"), cards = h("div", "w-cards", {"data-option": o.value}), head = h("div", "w-board-head", {}, h("span", "w-dot", {"aria-hidden": "true"}), h("span", "", {}, o.value || "None"), count), add = node.fixed || !o.value ? null : this.adder(node, prefix, {preset: () => ({[node.by]: o.value}), to: o.value});
           if (o.tone) head.dataset.tone = o.tone;
           c = {el: h("section", "w-board-column", {"data-height": "sunken", "aria-label": o.value || "None"}, head, cards, add?.el), cards, count, add};
           c.rows = this.rows(node, prefix, `${key}/${o.value}`, {holder: cards, order: s => shownRows(node, s).filter(({row}) => (row[node.by] || "") === o.value), build: id => card(id, cards)}); columns.set(o.value, c);
@@ -445,7 +574,7 @@ export class WidgetView {
     const calendar = newCalendar(this.months.get(key) || today()), body = h("div", "w-lines w-day-rows", {role: "list"}), title = h("span", "w-day"), el = h("div", "w-calendar", {role: "group", "aria-label": node.label || node.def.label}); calendar.setAttribute("data-w", "");
     const day = () => this.months.get(key) || today(), shown = node.show ? node : {...node, show: node.def.columns.filter(c => c.name !== node.by).map(c => c.name)};
     const rows = this.rows(shown, prefix, key, {holder: body, order: s => shownRows(shown, s).filter(({row}) => row[node.by] === day()), build: id => this.line(shown, prefix, id, body)});
-    const add = node.fixed ? null : this.adder(node, prefix, () => ({[node.by]: day()})); let scope;
+    const add = node.fixed ? null : this.adder(node, prefix, {preset: () => ({[node.by]: day()})}); let scope;
     el.append(calendar, title, body, ...(add ? [add.el] : []));
     const mark = () => { if (!scope) return; const dates = new Map(); for (const {row} of shownRows(node, scope)) if (row[node.by]) dates.set(row[node.by], (dates.get(row[node.by]) || 0) + 1); for (const d of calendar.querySelectorAll("ui-calendar-day")) { const n = dates.get(d.getAttribute("value")) || 0; if ((d.dataset.count || "") !== (n ? String(Math.min(n, 3)) : "")) n ? d.dataset.count = Math.min(n, 3) : delete d.dataset.count; } };
     calendar.addEventListener("valuechange", e => { if (e.detail.value) { this.months.set(key, e.detail.value); this.update(); } });
