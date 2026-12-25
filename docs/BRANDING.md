@@ -28,6 +28,8 @@ saved settings, or turn each upstream merge into hundreds of conflicts, and noth
 - **Code comments.** They are developer notes; renaming them would conflict with most upstream changes.
 - **Credit and history:** the licence, the README's note that fribblr is a fork, "upstream Tinka", upstream's
   release numbers ("Tinka 1.3") and links to `github.com/bladnman/tinka`.
+- **Names of functions and constants** in `lib/project.mjs` that upstream also has (`tinkaGuideBlock`,
+  `TINKA_HISTORY_NOTICE`); the text they make says fribblr.
 - **Upstream's own files in a host project.** fribblr never touches an upstream Tinka install's `tinka/`,
   `TINKA.md` or `<!-- tinka:start -->` section; docs that say so fence the passage with `<!-- rebrand:off -->` …
   `<!-- rebrand:on -->`, which the script and the test leave alone.

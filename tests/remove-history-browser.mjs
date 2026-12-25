@@ -1,3 +1,4 @@
+import {operationOf} from './helpers/operations.mjs';
 import {openItemDetails} from './tile-test-helpers.mjs';
 // Focused, external-fixture QA; synthetic clipboard events never touch the OS clipboard.
 import assert from 'node:assert/strict';
@@ -60,7 +61,7 @@ try {
   const page = await context.newPage(), observer = await context.newPage();
   for (const p of [page,observer]) p.on('pageerror',e=>errors.push(e.message));
   const writes = [], key = `tinka/${cfg.workspaceId}/movement-history`;
-  page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/api/operations')writes.push(r.postDataJSON());});
+  page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/api/operations')writes.push(operationOf(r));});
   const state = async()=>page.evaluate(key=>JSON.parse(sessionStorage.getItem(key)||'{"undo":[],"redo":[]}'),key);
   const ready = async p => {
     await p.waitForFunction(()=>document.getElementById('workspace-paste')?.disabled===false);
@@ -77,7 +78,7 @@ try {
   };
   const commit = async(action,type='remove')=>{
     const before=await snapshot(),count=writes.length,previous=await state();
-    const response=page.waitForResponse(r=>r.url()===base+'/api/operations'&&r.request().postDataJSON()?.type===type);
+    const response=page.waitForResponse(r=>r.url()===base+'/api/operations'&&operationOf(r.request())?.type===type);
     await action();const reply=await response,body=await reply.json();assert.equal(reply.status(),200,JSON.stringify(body));assert(body.history);
     await page.waitForFunction(({key,receipt})=>{const s=JSON.parse(sessionStorage.getItem(key)||'{}');return [...s.undo||[],...s.redo||[]].some(e=>JSON.stringify(e.history)===JSON.stringify(receipt));},{key,receipt:body.history});
     await ready(page);const after=await snapshot();assert.equal(after.revision,before.revision+1);assert.deepEqual(writes.slice(count).map(w=>w.type),[type]);
@@ -120,7 +121,7 @@ try {
   for(const [name,markup] of [['input','<input id="qa-edit">'],['textarea','<textarea id="qa-edit"></textarea>'],['contenteditable','<div id="qa-edit" contenteditable="true">text</div>'],['textbox','<div id="qa-edit" role="textbox" tabindex="0">text</div>']]){
     await page.evaluate(html=>document.body.insertAdjacentHTML('beforeend',html),markup);await page.locator('#qa-edit').focus();await noWrite(name,()=>page.keyboard.press('Delete'));await page.locator('#qa-edit').evaluate(el=>el.remove());
   }
-  await page.locator('#board-info-toggle').click();await page.locator('#workspace-search').focus();await noWrite('search editing',()=>page.keyboard.press('Backspace'));await page.locator('#board-info-toggle').click();
+  await page.locator('#chrome-search').click();await page.locator('#navigator-query').focus();await noWrite('search editing',()=>page.keyboard.press('Backspace'));await page.keyboard.press('Escape');
   await openItemDetails(card(ids[0]).locator('[data-item-controls]'));await page.locator('#workspace-item-controls [data-note]').focus();await noWrite('notes editing',()=>page.locator('#workspace-item-controls [data-note]').evaluate(el=>el.dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',bubbles:true,cancelable:true}))));await page.keyboard.press('Escape');
   await card(ids[0]).locator('.workspace-panel-title').click();await page.locator('#reader-dialog[open]').waitFor();await noWrite('reader',()=>page.keyboard.press('Delete'));await page.locator('#close-reader').click();
   await page.evaluate(()=>{const d=document.createElement('dialog');d.id='qa-dialog';d.innerHTML='<button>Modal</button>';document.body.append(d);d.showModal();});await noWrite('dialog',()=>page.keyboard.press('Delete'));await page.locator('#qa-dialog').evaluate(d=>d.remove());
@@ -130,21 +131,21 @@ try {
   const title=await card(ids[0]).locator('.workspace-panel-title').boundingBox();await page.mouse.move(title.x+30,title.y+8);await page.mouse.down();await page.mouse.move(title.x+50,title.y+20,{steps:6});await noWrite('active drag',()=>page.keyboard.press('Delete'));await page.keyboard.press('Escape');await page.mouse.up();
   // Failed requests retain cut/history/placements; real stale mixed batches are atomic.
   await select([ids[0],ids[1]]);assert.equal((await cut()).prevented,true);const beforeFailure=await snapshot(),historyFailure=await state(),pendingFailure=await cutValue();
-  await page.route('**/api/operations',route=>route.request().postDataJSON()?.type==='remove'?route.fulfill({status:409,contentType:'application/json',body:'{"error":"QA stale removal"}'}):route.continue());
-  let response=page.waitForResponse(r=>r.request().postDataJSON()?.type==='remove');await page.keyboard.press('Delete');assert.equal((await response).status(),409);await ready(page);
+  await page.route('**/api/operations',route=>operationOf(route.request())?.type==='remove'?route.fulfill({status:409,contentType:'application/json',body:'{"error":"QA stale removal"}'}):route.continue());
+  let response=page.waitForResponse(r=>operationOf(r.request())?.type==='remove');await page.keyboard.press('Delete');assert.equal((await response).status(),409);await ready(page);
   assert.deepEqual(arrange(await snapshot(),source.boardId),arrange(beforeFailure,source.boardId));assert.deepEqual(await state(),historyFailure);assert.equal(await cutValue(),pendingFailure);await page.locator('.workspace-dialog:is([open],[data-open])').waitFor();await page.keyboard.press('Escape');await page.locator('.workspace-dialog:is([open],[data-open])').waitFor({state:'detached'});await page.unroute('**/api/operations');
   for(const data of [{placementIds:[ids[0],'missing-placement']},{placementIds:[ids[0]],expectedRevision:0}]){const before=await snapshot(),result=await post({type:'remove',boardId:source.boardId,expectedRevision:before.revision,operationId:crypto.randomUUID(),...data});assert(result.status>=400);assert.deepEqual(await snapshot(),before,'Rejected batch changes no metadata');}
   // While one removal is blocked in flight, a second key cannot submit another write.
   // A newer cut from another tab must survive completion of the captured older intent.
   const peer=await context.newPage();await show(peer,source.boardId);await peer.locator(`[data-placement="${survivor.placementIds[0]}"] [data-placement-select]`).click();
   let release,seen;const held=new Promise(r=>release=r),entered=new Promise(r=>seen=r);
-  await page.route('**/api/operations',async route=>{if(route.request().postDataJSON()?.type==='remove'){seen();await held;}await route.continue();});
+  await page.route('**/api/operations',async route=>{if(operationOf(route.request())?.type==='remove'){seen();await held;}await route.continue();});
   await select([ids[0]]);let completion=commit(async()=>{await page.keyboard.press('Delete');await entered;await noWrite('inflight duplicate key',()=>page.keyboard.press('Backspace'));assert.equal((await cut(peer)).prevented,true);release();});await completion;const newerCut=await cutValue();assert(newerCut);assert.notEqual(newerCut,pendingFailure);await page.unroute('**/api/operations');await peer.close();
   // Cancel the newer intent explicitly so Undo addresses this completed removal.
   await page.keyboard.press('Escape');await replay(false);
   // Toolbar confirmation calls the same undoable action, including cancellation.
-  await select([ids[0]]);await noWrite('toolbar opens confirmation only',()=>page.locator('[data-bulk="remove"]').click());await page.locator('.workspace-dialog:is([open],[data-open])').waitFor();await page.keyboard.press('Escape');
-  await page.locator('[data-bulk="remove"]').click();await commit(()=>page.getByRole('button',{name:'Remove from this board',exact:true}).click());await replay(false);
+  await select([ids[0]]);await noWrite('toolbar opens confirmation only',async()=>{await page.locator('[data-selection-more]').click();await page.locator('[data-bulk="remove"]').click();});await page.locator('.workspace-dialog:is([open],[data-open])').waitFor();await page.keyboard.press('Escape');
+  await page.locator('[data-selection-more]').click();await page.locator('[data-bulk="remove"]').click();await commit(()=>page.getByRole('button',{name:'Remove from this board',exact:true}).click());await replay(false);
   assert.equal(await readFile(path.join(boards,'resources/prototype.html'),'utf8'),resource);assert.equal(errors.length,0,errors.join('\n'));
   const receipt={passed:true,fixture,evidence,operations:receipts,guards,exactIdentityGeometryReviewOrder:true,canonicalEditsRetained:true,aliasesChildrenReferencesResourcesRetained:true,collectionCoversLive:true,survivingFrameMounted:true,failedAndStaleAtomic:true,pendingCutUndoAndNewerTabIntent:true,toolbarConfirmedUndo:true,syntheticClipboardOnly:true,errors};
   await writeFile(path.join(evidence,'remove-history-receipt.json'),JSON.stringify(receipt,null,2));console.log(JSON.stringify(receipt));

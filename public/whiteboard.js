@@ -4,7 +4,7 @@ import {arrowBendAt, arrowWeights, boldArrowCaps, defaultArrowBend, resolveEndpo
 import {formatToHTMLString, toggleDecorationTask} from './deco-format.js';
 import {formatTextSelection, textFormatControls} from './deco-editor.js';
 import {textStyleVariables, mountTextAppearance} from './text-appearance.js';
-import {drawingColor, isDrawingColor, isPaletteColor} from './drawing-palette.js';
+import {isDrawingColor, isPaletteColor} from './drawing-palette.js';
 import {appearanceThemes, compositeColor, fallbackDrawingColor, luminance, readableColor, renderDrawingColor, surfaceInk, themeColor, themePaper, unpackColor} from './theme-colors.js';
 import {boardSurfaces, lineSurfacePoints, regionPaper, surfacePoints} from './board-paint.js';
 import {bindDrawingPalette,colorDot,paletteMarkup} from './color-control.js';
@@ -14,12 +14,14 @@ import {stackRank} from './stacking.js';
 import {snapBox, snapDisabled} from './snap-guides.js';
 import {isMacPlatform} from './reader-keys.js';
 import {canContain,containerDropLabel,containerFor,containerPlacementIds,expandContainerSelection,previewContainerMove,previewContainerLayout} from './containers.js';
+import {containerFlow} from './container-flow.js';
 import {containerLayouts,mountContainerLayout} from './container-layout.js';
 import {mountPresetScrub} from './preset-scrub.js';
 import {announce, decorationLabel, sdkCore} from './board-focus.js';
 import {followVisibility} from './ui-toolbar.js';
 import {tips} from './tips.js';
-import {sharedMenu, sharedPopover, openMenu, menuItem, inPopup, openOnArrowDown, tabOutOfPanel, reportPanel} from './popups.js';
+import {sharedMenu, sharedPopover, openMenu, menuItem, openOnArrowDown, tabOutOfPanel, reportPanel} from './popups.js';
+import {whileTyping} from './typed-words.js';
 
 const sides = ['top', 'right', 'bottom', 'left'];
 const shapeNames = {rectangle:'Sticky note', rounded:'Process', diamond:'Decision', ellipse:'Start / end'};
@@ -97,6 +99,16 @@ const isAttachment = endpoint => !!(endpoint?.placementId || endpoint?.decoratio
 const pointOnly = point => ({x:point.x, y:point.y});
 // Key-order independent comparison of saved decoration state.
 const canonical = value => JSON.stringify(value, (key, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0)) : v);
+function sameOverrideMaps(a, b) {
+  const sizeA = a?.size || 0, sizeB = b?.size || 0;
+  if (sizeA !== sizeB) return false;
+  if (!sizeA) return true;
+  for (const [id, valueA] of a) {
+    const valueB = b.get(id);
+    if (!valueB || canonical(valueA) !== canonical(valueB)) return false;
+  }
+  return true;
+}
 
 // The latest board still holds this decoration exactly as an action read it.
 export function decorationUnchanged(d) {
@@ -213,20 +225,32 @@ export function decorationMarkup(d, board, origin, selected=false, overrides, in
 const stackKeys={'stack-front':']','stack-back':'['};
 export class Whiteboard {
   constructor(host) {
-    this.host=host; this.overrides=undefined; this.drag=null;
+    this.host=host; this.overrides=undefined; this.transientOverrides=undefined; this.autoOverrides=null;
+    this.heightCache=new Map(); this.fontsGeneration=0; this.drag=null;
     this.editor=null; this.drafts=new Map(); this.taskActivations=new WeakMap(); this.connectMode=false; this.pendingFrom=null;
     this.draftKey=`tinka/${host.config.workspaceId}/whiteboard-drafts/${host.snapshot.id}`;
+    this.typed=host.typed||null;this.keptDrafts=new Map();this.typing=whileTyping(()=>this.persistDrafts());
     if(!host.hooks.viewOnly){
-      try { for(const [id,draft] of Object.entries(JSON.parse(localStorage.getItem(this.draftKey)||'{}')))
-        if(typeof draft.text==='string')this.drafts.set(id,{...draft,pending:false,error:draft.error||'Save not confirmed. Retry to check this text.'}); } catch {}
+      // Drafts from before Tinka 1.25 lived under one key shared by all tabs.
+      try {
+        for(const [id,draft] of Object.entries(JSON.parse(localStorage.getItem(this.draftKey)||'{}')))
+          if(typeof draft.text==='string')this.drafts.set(id,{...draft,pending:false,returned:true,error:draft.error||'Save not confirmed. Retry to check this text.'});
+        if(this.typed&&this.drafts.size){this.persistDrafts();if(!this.typed.memory.size)localStorage.removeItem(this.draftKey);}
+      } catch {}
     }
   }
   mount() {
-    if (!document.querySelector('link[data-whiteboard-style]')) {
-      const link=document.createElement('link'); link.rel='stylesheet'; link.href='/app/whiteboard.css';
-      link.dataset.whiteboardStyle=''; document.head.append(link);
+    let styleLink=document.querySelector('link[data-whiteboard-style]');
+    if (!styleLink) {
+      styleLink=document.createElement('link'); styleLink.rel='stylesheet'; styleLink.href='/app/whiteboard.css';
+      styleLink.dataset.whiteboardStyle=''; document.head.append(styleLink);
       const format=document.createElement('link');format.rel='stylesheet';format.href='/app/text-format-controls.css';
       document.head.append(format);
+    }
+    if (!styleLink.sheet) styleLink.addEventListener('load',()=>this.refreshStylesLayout(),{once:true});
+    if (document.fonts) {
+      document.fonts.ready?.then(()=>this.refreshStylesLayout());
+      document.fonts.addEventListener?.('loadingdone',()=>this.refreshStylesLayout());
     }
     this.ports=document.createElement('div'); this.ports.className='whiteboard-ports';
     // The connection points are one Tab stop, as the comment pins and the board's items are: the point focused last
@@ -332,11 +356,16 @@ export class Whiteboard {
       const state=sameTarget(snap?.ref,ref)?snap.endpoint.side===side&&(snap.endpoint.offset??.5)===.5?' near snapped':' near':'';
       return `<button type="button" class="whiteboard-port${state}" data-port-side="${side}" data-port="${esc(key)}" tabindex="${key===stop?0:-1}" aria-label="Connect ${esc(this.name(ref))} ${side}" data-tip="${esc(this.name(ref))}: ${side}" style="left:${p.x+origin.x}px;top:${p.y+origin.y}px"></button>`;
     }).join('');
-    if(this.ports.innerHTML!==markup)this.ports.innerHTML=markup;
+    // A render can come at any time (a save, a picture, a live update) while a point has focus: unchanged points are left
+    // alone, and rebuilt or moved ones give the same point its focus back. The hint wrapper makes innerHTML differ from
+    // the markup, so the markup itself is kept to compare.
+    const world=document.getElementById('world'),held=this.ports.contains(document.activeElement)?document.activeElement.dataset.port:null;
+    if(this.portMarkup!==markup){this.portMarkup=markup;this.ports.innerHTML=markup;}
     this.ports.classList.toggle('snapping',!!snap);
     // Decoration patches rewrite class attributes, so the target mark follows each render.
     if(this.drag?.endpoint)this.highlight(snap?.ref);
-    document.getElementById('world').append(this.ports);
+    if(world.lastElementChild!==this.ports)world.append(this.ports);
+    if(held&&!this.ports.contains(document.activeElement))[...this.ports.querySelectorAll('[data-port]')].find(el=>el.dataset.port===held)?.focus({preventScroll:true});
   }
   portKeys(e) {
     if(e.altKey||e.ctrlKey||e.metaKey||e.isComposing)return;
@@ -372,14 +401,111 @@ export class Whiteboard {
   patch(d) {
     const el=document.querySelector(selector(d.id)); if(!el)return;
     const template=document.createElement('template'); template.innerHTML=this.markup(d); const fresh=template.content.firstElementChild;
+    // Whether it is drawn belongs to the view (drawn-cards.js), not to the drawing.
+    if(el.classList.contains('is-away'))fresh.classList.add('is-away');
     for(const attr of [...el.attributes])if(!fresh.hasAttribute(attr.name))el.removeAttribute(attr.name);
     for(const attr of fresh.attributes)if(el.getAttribute(attr.name)!==attr.value)el.setAttribute(attr.name,attr.value);
     el.classList.toggle('whiteboard-editing',this.editor?.id===d.id);
     // The session owns the exact textarea value, native selection and focus.
     if(this.editor?.id!==d.id) this.host.reconcileChildren(el,fresh);
   }
+  isAutoText(d) { return d?.type==='text'&&!d.sticker&&d.textSizing==='auto'; }
+  draftTextFor(d) {
+    const held=this.drafts.get(d.id),draft=d.sticker||held?.nativeText&&d.type!=='text'?null:held;
+    return draft?{...d,text:draft.text}:d;
+  }
+  renderedDecoration(d) { return d?{...d,...this.autoOverrides?.decorations?.get(d.id)}:d; }
+  renderedPlacement(p) { return p?{...p,...this.autoOverrides?.placements?.get(p.id)}:p; }
+  renderedBoard(board=this.host.snapshot) {
+    const decos=this.autoOverrides?.decorations,places=this.autoOverrides?.placements;
+    if(!decos?.size&&!places?.size)return board;
+    return {
+      ...board,
+      decorations:decos?.size?(board.decorations||[]).map(d=>decos.has(d.id)?{...d,...decos.get(d.id)}:d):board.decorations,
+      placements:places?.size?(board.placements||[]).map(p=>places.has(p.id)?{...p,...places.get(p.id)}:p):board.placements,
+    };
+  }
+  effectiveOverrides(overrides) {
+    const auto=this.autoOverrides;
+    if(!auto?.decorations.size&&!auto?.placements.size)return overrides;
+    if(!overrides)return auto;
+    const decorations=new Map(auto.decorations);
+    for(const [id,patch] of overrides.decorations||[]) {
+      const base=decorations.get(id);
+      decorations.set(id,base?{...base,...patch}:patch);
+    }
+    const placements=new Map(auto.placements);
+    for(const [id,patch] of overrides.placements||[]) {
+      const base=placements.get(id);
+      placements.set(id,base?{...base,...patch}:patch);
+    }
+    return {decorations,placements};
+  }
+  clearAutoFit() {
+    this.autoOverrides=null;
+    this.overrides=this.effectiveOverrides(this.transientOverrides);
+  }
+  refreshAutoFit() {
+    const board=this.host.snapshot,decorations=board.decorations||[];
+    const nextDecorations=new Map(),nextPlacements=new Map();
+    const byId=new Map(decorations.map(d=>[d.id,d]));
+    const placementsById=new Map((board.placements||[]).map(p=>[p.id,p]));
+    let hasAutoChild=false;
+    for(const d of decorations) {
+      if(!this.isAutoText(d))continue;
+      if(this.editor?.id===d.id) {
+        const existing=this.autoOverrides?.decorations?.get(d.id);
+        if(existing?.height!==undefined)nextDecorations.set(d.id,{height:existing.height});
+        continue;
+      }
+      const height=this.measureTextHeight(this.draftTextFor(d));
+      if(height!==null&&height!==d.height) {
+        nextDecorations.set(d.id,{height});
+        hasAutoChild=true;
+      }
+    }
+    for(const parent of decorations) {
+      if(!parent.container?.children?.length)continue;
+      const children=parent.container.children;
+      const autoMember=children.some(ref=>typeof ref==='string'&&this.isAutoText(byId.get(ref)));
+      if(!hasAutoChild&&!autoMember)continue;
+      const members=children.map(ref=>{
+        if(typeof ref==='string'){const d=byId.get(ref);return d?{...d,...nextDecorations.get(d.id)}:null;}
+        const p=ref?.placementId?placementsById.get(ref.placementId):null;
+        return p&&!p.removedAt&&!p.deletedAt?p:null;
+      });
+      if(members.some(member=>!member))continue;
+      const {width,height,positions}=containerFlow(parent,members);
+      if(width!==parent.width||height!==parent.height)nextDecorations.set(parent.id,{...nextDecorations.get(parent.id),width,height});
+      for(const [index,ref] of children.entries()) {
+        const pos=positions[index],member=members[index];
+        if(pos.x===member.x&&pos.y===member.y)continue;
+        if(typeof ref==='string')nextDecorations.set(ref,{...nextDecorations.get(ref),x:pos.x,y:pos.y});
+        else if(ref?.placementId)nextPlacements.set(ref.placementId,{x:pos.x,y:pos.y});
+      }
+    }
+    const changed=!sameOverrideMaps(this.autoOverrides?.decorations,nextDecorations)||
+      !sameOverrideMaps(this.autoOverrides?.placements,nextPlacements);
+    this.autoOverrides=nextDecorations.size||nextPlacements.size?{decorations:nextDecorations,placements:nextPlacements}:null;
+    this.overrides=this.effectiveOverrides(this.transientOverrides);
+    return changed;
+  }
+  refreshStylesLayout() {
+    this.fontsGeneration++;
+    if(this.host.mode!=='canvas'||this.drag?.active)return;
+    const changed=this.refreshAutoFit();
+    if(changed)this.host.applyAutoTextLayout?.();
+    if(this.editor)this.previewEditorHeight(this.editor);
+  }
+  syncLayout(forceLayout=false) {
+    const changed=this.refreshAutoFit();
+    if((changed||forceLayout)&&this.host.mode==='canvas'&&!this.drag?.active)this.host.applyAutoTextLayout?.();
+    else this.host.syncGeometry();
+  }
   sync(overrides) {
-    this.overrides=overrides; this.reconcileSelection();
+    if(overrides!==this.overrides)this.transientOverrides=overrides;
+    this.overrides=this.effectiveOverrides(this.transientOverrides);
+    this.reconcileSelection();
     for(const d of this.host.snapshot.decorations)this.patch(d);
     if(this.recoverButton)this.recoverButton.hidden=!this.orphanDraft();
     this.renderPorts(); this.renderToolbar();
@@ -424,8 +550,9 @@ export class Whiteboard {
   renderToolbar() {
     const list=this.selectedDecorations(),d=list[0],multi=list.length>1,ref=this.selectedRef(),draft=!multi&&d&&this.drafts.get(d.id);
     // The bar steps aside while a drag is under way, as in FigJam or Miro.
-    this.toolbar.hidden=this.host.hooks.viewOnly||this.host.mode!=='canvas'||!d||!!this.drag?.active||
-      (!multi&&d.sticker&&!this.objectMenuActions(list).length);
+    // (written only when it changes: this runs on every step of a drag, and any write to `hidden` restyles)
+    const off=this.host.hooks.viewOnly||this.host.mode!=='canvas'||!d||!!this.drag?.active||
+      (!multi&&d.sticker&&!this.objectMenuActions(list).length);if(this.toolbar.hidden!==!!off)this.toolbar.hidden=!!off;
     if(this.toolbar.hidden){this.closeMenu();this.positionStickerRotation();return;}
     const line=!multi&&d.type==='line',style=list.map(d=>[d.id,d.color,d.route,d.thickness,d.dashed,d.startArrow,d.endArrow,d.shape,d.textSize,d.textAlign,
       this.containerLayoutDrafts?.get(d.id)?.pending.layout??d.container?.layout]);
@@ -505,7 +632,7 @@ export class Whiteboard {
           extra:popup('text-box'),
         })+more)+pending;
     }
-    const arrange=multi&&this.host.arrangeObjects().length>1?button('arrange','Arrange: align, distribute, tidy',icon(icons.arrange),{extra:' aria-haspopup="dialog" aria-expanded="false"'}):'';
+    const arrange=multi&&this.host.arrangeObjects().length>1?button('arrange','Arrange: align, distribute, tidy',icon(icons.arrange),{extra:' aria-haspopup="menu" aria-expanded="false"'}):'';
     if(list.every(d=>d.type==='line')) {
       const routes=choice('Arrow route','route',list.every(d=>(d.route||'straight')===(first.route||'straight'))?first.route||'straight':undefined,[['straight','Straight'],['elbow','Elbow'],['curved','Curve']].map(([value,label])=>[value,label,icon(icons[value])]));
       const edit=!multi?button('edit','Edit arrow label',icon(icons.label)):'';
@@ -531,11 +658,12 @@ export class Whiteboard {
     let patch;
     if(action==='reverse') {
       if(d.type!=='line')return null;
-      const r=resolveLine(d,this.host.snapshot),from=d.to?structuredClone(d.to):pointOnly(r.to),to=d.from?structuredClone(d.from):pointOnly(r.from),g=resolveLine({...d,from,to},this.host.snapshot);
+      const board=this.renderedBoard();
+      const r=resolveLine(d,board),from=d.to?structuredClone(d.to):pointOnly(r.to),to=d.from?structuredClone(d.from):pointOnly(r.from),g=resolveLine({...d,from,to},board);
       return {from,to,...lineBox(g.from,g.to),...(d.bend!==undefined?{bend:-d.bend}:{})};
     }
     if(action==='route'&&value==='curved'&&d.route!=='curved'&&d.bend===undefined) {
-      const {from,to}=resolveLine(d,this.host.snapshot);
+      const {from,to}=resolveLine(d,this.renderedBoard());
       return {route:value,bend:defaultArrowBend(from,to)};
     }
     patch=action==='color'?{color:value}:action==='route'?{route:value}:action==='thickness'?{thickness:value}
@@ -783,7 +911,7 @@ export class Whiteboard {
         }
         session.previewingCaption=true;
         const entries=session.ids.map(id=>this.find(id)).filter(Boolean).map(d=>
-          [d.id,this.fitAutoText(d.id,{textSize:adjusted(d,next,delta)})]);
+          [d.id,{...this.renderedDecoration(d),...this.fitAutoText(d.id,{textSize:adjusted(d,next,delta)},{alwaysHeight:true})}]);
         this.host.syncGeometry({decorations:new Map(entries)});
       },
       commit:(next,{preset,delta})=>this.applyObjectFormat(session,'size',d=>preset??adjusted(d,next,delta),{finishAfterClose:true}),
@@ -880,7 +1008,7 @@ export class Whiteboard {
       this.menu.replaceChildren();
     }
     const wasOpen=!this.menu.hidden;
-    this.menu.hidden=true;this.toolbar?.querySelector('[data-whiteboard-action=more]')?.setAttribute('aria-expanded','false');
+    if(wasOpen)this.menu.hidden=true;this.toolbar?.querySelector('[data-whiteboard-action=more]')?.setAttribute('aria-expanded','false');
     if(wasOpen)reportPanel(this.menu,false);
     const opener=this.toolbar?.querySelector(`[data-whiteboard-action=${trigger}]`);
     opener?.setAttribute('aria-expanded','false');
@@ -980,15 +1108,15 @@ export class Whiteboard {
     }
     const from=this.pendingFrom;this.pendingFrom=null;
     if(JSON.stringify(from)===JSON.stringify(endpoint)){this.renderPorts();return;}
-    const p=resolveEndpoint(from,this.host.snapshot),q=resolveEndpoint(endpoint,this.host.snapshot);
+    const p=resolveEndpoint(from,this.renderedBoard()),q=resolveEndpoint(endpoint,this.renderedBoard());
     await this.createLine({...lineBox(p,q),from,to:endpoint});
   }
   async save(id,patch,options,unchanged,extra) {
     this.host.decorationCommitting=true;
     const fitted=this.fitAutoText(id,patch),text=this.find(id);
     const operation={boardId:this.host.snapshot.id,decorationId:id,patch:fitted,...extra};
-    if(fitted!==patch&&text)this.syncDragGeometry(text,{...text,...fitted});
-    try{await (unchanged?this.host.writeArrangement('updateDecoration',operation,unchanged):this.host.client.write('updateDecoration',operation,options));await this.host.refresh({saveReview:false});}
+    if(fitted!==patch&&text)this.syncDragGeometry(text,{...this.renderedDecoration(text),...fitted});
+    try{await (unchanged?this.host.writeArrangement('updateDecoration',operation,unchanged):this.host.writeStructural('updateDecoration',operation,options));await this.host.refresh({saveReview:false});}
     catch(error){if(fitted!==patch)this.host.syncGeometry();throw error;}
     finally{this.host.decorationCommitting=false;this.host.hooks.liveReady?.();}
   }
@@ -1000,12 +1128,19 @@ export class Whiteboard {
     if(height!==null&&height!==text.height)
       await this.save(id,{height},undefined,decorationUnchanged(text));
   }
-  fitAutoText(id,patch) {
-    if('height' in patch||!Object.keys(patch).some(key=>['text','textSize','textFace','textBorder','textPadding','textSizing'].includes(key)))return patch;
+  fitAutoText(id,patch,{alwaysHeight=false}={}) {
+    if('height' in patch||!Object.keys(patch).some(key=>['text','width','textSize','textFace','textBorder','textPadding','textSizing'].includes(key)))return patch;
     const text=this.find(id);
-    if(text?.type!=='text'||(patch.textSizing??text.textSizing)!=='auto')return patch;
+    if(text?.type!=='text'||text.sticker)return patch;
+    if((patch.textSizing??text.textSizing)!=='auto') {
+      if(patch.textSizing==='fixed'&&text.textSizing==='auto') {
+        const height=this.renderedDecoration(text).height;
+        return alwaysHeight||height!==text.height?{...patch,height}:patch;
+      }
+      return patch;
+    }
     const height=this.measureTextHeight({...text,...patch});
-    return height===null||height===text.height?patch:{...patch,height};
+    return height===null||(!alwaysHeight&&height===text.height)?patch:{...patch,height};
   }
   previewTextStyle(id,patch) {
     if(patch===null){
@@ -1015,7 +1150,7 @@ export class Whiteboard {
     const text=this.find(id);
     if(text?.type!=='text'||text.sticker)return;
     this.textStylePreview=id;
-    this.syncDragGeometry(text,{...text,...this.fitAutoText(id,patch)});
+    this.syncDragGeometry(text,{...this.renderedDecoration(text),...this.fitAutoText(id,patch,{alwaysHeight:true})});
   }
   previewEditorHeight(session) {
     const saved=this.find(session.id);
@@ -1037,25 +1172,46 @@ export class Whiteboard {
       height=Math.min(100000,Math.max(20,height));
       if(height===session.previewHeight)return;
       session.previewHeight=height;
-      this.syncDragGeometry(saved,{...saved,height});
+      this.syncDragGeometry(saved,{...this.renderedDecoration(saved),height});
     });
   }
   measureTextHeight(text) {
     const element=document.querySelector(selector(text.id));
-    if(!element)return null;
+    const host=element?null:document.getElementById('world');
+    if(!element&&!host)return null;
+    const interactive=!this.host.hooks.viewOnly&&!this.drafts.get(text.id)?.error;
+    const styleLoaded=!!document.querySelector('link[data-whiteboard-style]')?.sheet;
+    const cacheKey=JSON.stringify([
+      text.text??'',text.width,text.textSize??'medium',text.textFace??'serif',
+      text.textPadding??null,text.textBorder?.style??null,text.textAlign??'left',
+      interactive,styleLoaded,this.fontsGeneration,
+    ]);
+    if(this.heightCache.has(cacheKey))return this.heightCache.get(cacheKey);
     // Use saved logical width, without a scrollbar or canvas zoom calculation.
     const sample=document.createElement('template');
-    sample.innerHTML=decorationMarkup(text,this.host.snapshot,{x:0,y:0});
+    sample.innerHTML=decorationMarkup(text,this.host.snapshot,{x:0,y:0},false,undefined,interactive);
     const box=sample.content.firstElementChild;
     const label=box.querySelector(':scope > [data-decoration-label]');
     box.removeAttribute('data-decoration');
     box.style.visibility='hidden';
     box.inert=true;
     Object.assign(label.style,{height:'auto',overflow:'hidden'});
-    element.after(box);
+    if(element)element.after(box);else host.append(box);
     const measured=parseFloat(getComputedStyle(label).height);
+    let height=Number.isFinite(measured)?Math.min(100000,Math.max(20,Math.ceil(measured))):null;
+    if(height!==null) {
+      box.style.height=`${height}px`;
+      label.style.height='';
+      label.style.overflow='';
+      if(label.scrollHeight>label.clientHeight&&label.clientWidth>=label.scrollWidth)
+        height=Math.min(100000,height+(label.scrollHeight-label.clientHeight));
+    }
     box.remove();
-    return Number.isFinite(measured)?Math.min(100000,Math.max(20,Math.ceil(measured))):null;
+    if(height!==null) {
+      if(this.heightCache.size>=500)this.heightCache.clear();
+      this.heightCache.set(cacheKey,height);
+    }
+    return height;
   }
   async createContainer(screen, selected=[]) {
     const board=this.host.snapshot;
@@ -1104,7 +1260,8 @@ export class Whiteboard {
     for(const entry of entries) {
       if(entry.type!=='text'||entry.sticker)continue;
       const height=this.measureTextHeight(entry);
-      if(height>entry.height)fit.set(entry.id,{...entry,height});
+      if(height!==null&&(entry.textSizing==='auto'?height!==entry.height:height>entry.height))
+        fit.set(entry.id,{...entry,height});
     }
     return fit;
   }
@@ -1148,10 +1305,10 @@ export class Whiteboard {
       }
       return;
     }
-    const parent=this.find(id);
+    const parent=this.renderedDecoration(this.find(id));
     if(!parent?.container)return;
     // The size control may also have a queued change to the other dimension.
-    const geometry=previewContainerLayout(this.host.snapshot,parent,{gap:patch.gap,padding:patch.padding});
+    const geometry=previewContainerLayout(this.renderedBoard(),parent,{gap:patch.gap,padding:patch.padding});
     if(!geometry)return;
     this.layoutSpacingPreview={id,placements:geometry.originalPlacements};
     this.host.positionContainerCards(geometry.placements);
@@ -1180,7 +1337,7 @@ export class Whiteboard {
   }
   async createLine(patch) {
     const d={...patch,id:patch.id||crypto.randomUUID(),type:'line',text:patch.text||'',color:patch.color||'palette:sage',endArrow:patch.endArrow??true,route:patch.route||'curved'};
-    if(d.route==='curved'&&d.bend===undefined){const {from,to}=resolveLine(d,this.host.snapshot);d.bend=defaultArrowBend(from,to);}
+    if(d.route==='curved'&&d.bend===undefined){const {from,to}=resolveLine(d,this.renderedBoard());d.bend=defaultArrowBend(from,to);}
     await this.host.writeArrangement('createDecoration',{boardId:this.host.snapshot.id,decoration:d},endpointsUnchanged(d,this.host.snapshot));
     this.host.activeDecoration=d.id;this.connectMode=false;this.pendingFrom=null;this.hint.hidden=true;
     await this.host.refresh({saveReview:false});this.sync();
@@ -1195,21 +1352,73 @@ export class Whiteboard {
     }
     const id=this.host.activeDecoration;if(!id)return;
     this.cancelEdit({focus:false});this.host.activeDecoration=null;this.connectMode=false;this.pendingFrom=null;
-    await this.host.client.write('removeDecoration',{boardId:this.host.snapshot.id,decorationId:id});await this.host.refresh({saveReview:false});this.sync();
+    await this.host.writeStructural('removeDecoration',{boardId:this.host.snapshot.id,decorationId:id});await this.host.refresh({saveReview:false});this.sync();
   }
+  // Everything typed and not yet saved, the open editor included, as it is right now.
   persistDrafts() {
-    try { localStorage.setItem(this.draftKey,JSON.stringify(Object.fromEntries([...this.drafts].map(([id,draft])=>[id,{...draft,pending:false}])))); } catch {}
+    this.typing.stop();if(!this.typed)return;
+    const now=new Map([...this.drafts].map(([id,{pending,returned,...draft}])=>[id,draft])),session=this.editor;
+    if(session&&(session.textarea.value!==session.initialValue||this.drafts.has(session.id))) {
+      const prior=this.drafts.get(session.id),text=session.textarea.value===session.initialValue?session.original:session.textarea.value;
+      now.set(session.id,{text,original:prior?.original??session.baseText,nativeText:session.rich,source:prior?prior.source:session.source,...(prior?.conflict?{conflict:true}:{})});
+    }
+    for(const id of this.keptDrafts.keys())if(!now.has(id)){this.typed.drop(`text:${id}`);this.keptDrafts.delete(id);}
+    for(const [id,draft] of now) {
+      const stamp=JSON.stringify(draft);
+      if(this.keptDrafts.get(id)!==stamp){this.typed.put(`text:${id}`,draft);this.keptDrafts.set(id,stamp);}
+    }
+  }
+  // Words left behind by a reload, a closed tab, a crash or an update. Where the board still has the
+  // text they were typed over, they are saved by themselves; where it changed, both texts are kept.
+  takeDraft(id,value) {
+    if(typeof value.text!=='string'||this.drafts.has(id)||this.editor?.id===id)return false;
+    const {at,...draft}=value;
+    this.drafts.set(id,{...draft,pending:false,returned:true,error:draft.error||'Save not confirmed. Retry to check this text.'});this.keptDrafts.set(id,'');return true;
+  }
+  // A draft from another page may be saved only over the text it was typed on.
+  readyDraft(id,draft) {
+    delete draft.returned;
+    if((this.find(id)?.text??'')!==draft.original){draft.conflict=true;draft.error='Text changed elsewhere. Review before retrying.';return false;}
+    draft.source=this.host.client.captureStructural('updateDecoration',{boardId:this.host.snapshot.id,decorationId:id,patch:{text:''}},this.host.structuralSource());
+    draft.operationId=crypto.randomUUID();draft.conflict=false;draft.error=null;return true;
+  }
+  async restoreDrafts() {
+    if(this.host.hooks.viewOnly||!this.typed||this.restoring)return;
+    this.restoring=true;
+    try {
+      await this.typed.claim((key,value)=>{
+        return key.startsWith('text:')&&this.takeDraft(key.slice(5),value);
+      });
+      const save=[];let changed=0,gone=false;
+      for(const [id,draft] of [...this.drafts]) {
+        if(!draft.returned||draft.pending||this.editor?.id===id)continue;
+        delete draft.returned;
+        const d=this.find(id),saved=d?.text??'';
+        if(!d||draft.nativeText&&d.type!=='text'){gone=true;continue;}
+        if(saved===draft.text){this.drafts.delete(id);continue;}
+        if(this.readyDraft(id,draft))save.push([id,draft]);else changed++;
+      }
+      this.persistDrafts();this.syncLayout();
+      if(save.length)await this.host.history.group('Typed words',async()=>{for(const [id] of save)await this.saveDraft(id);});
+      const back=save.filter(([id,draft])=>this.drafts.get(id)!==draft).length,entry=this.host.history.state.undo.at(-1);
+      if(back)toast(back===1?'The words you were typing are back.':`The words you were typing are back in ${back} places.`,{action:'Undo',run:()=>{
+        if(this.host.history.state.undo.at(-1)===entry)return this.host.replayMovement('undo',{explicit:true});
+        toast('The board has changed since. Use Undo in the top bar.');
+      }});
+      else if(changed)toast('Someone changed a text you were typing in. Your words are kept: press Retry on it to see both.',{seconds:12});
+      else if(gone)toast('Something you were typing in is no longer on the board. Your words are kept.',{action:'See them',seconds:30,run:()=>this.recoverText()});
+    } finally {this.restoring=false;}
   }
   orphanDraft() {
-    return [...this.drafts].find(([id,draft])=>draft.nativeText&&this.find(id)?.type!=='text');
+    return [...this.drafts].find(([id,draft])=>{const d=this.find(id);return !d||draft.nativeText&&d.type!=='text';});
   }
   recoverText() {
     const orphan=this.orphanDraft();if(!orphan)return;
     const [id,draft]=orphan;
-    const dialog=makeDialog('Recover unsaved text',`<p>This Text block is no longer on the board. Copy the draft to keep working.</p><label>Your text<textarea readonly>${esc(draft.text)}</textarea></label><button type="button" data-discard-text-draft>Discard draft</button>`);
+    const dialog=makeDialog('Recover unsaved text',`<p>${this.find(id)?'This is no longer a Text block.':'What you were writing on is no longer on the board.'} Copy your words to keep working.</p><label>Your text<textarea readonly>${esc(draft.text)}</textarea></label><button type="button" data-discard-text-draft>Discard draft</button>`);
     dialog.querySelector('[data-discard-text-draft]').onclick=()=>{
       if(this.drafts.get(id)===draft)this.drafts.delete(id);
-      this.persistDrafts();this.sync();
+      this.persistDrafts();this.syncLayout();
       dialog.querySelector('.workspace-close').click();
     };
   }
@@ -1226,7 +1435,7 @@ export class Whiteboard {
     }
     const original=d.text??'', next=toggleDecorationTask(original,Number(task.dataset.decoTask));
     if(next===null)return;
-    this.drafts.set(d.id,{text:next,original,nativeText:true,operationId:crypto.randomUUID(),pending:false,error:null});
+    this.drafts.set(d.id,{text:next,original,nativeText:true,source:this.host.client.captureStructural('updateDecoration',{boardId:this.host.snapshot.id,decorationId:d.id,patch:{text:''}},this.host.structuralSource()),operationId:crypto.randomUUID(),pending:false,error:null});
     await this.saveDraft(d.id);
   }
   setTextPreview(session,show) {
@@ -1248,6 +1457,9 @@ export class Whiteboard {
     if(this.editor){this.editor.nextEdit={id,select};this.commitEdit({focus:false});return;}
     const d=this.find(id),element=document.querySelector(selector(id));if(!d||d.sticker||!element)return;
     this.select(id);this.cancel();
+    // Words a closed tab left for this text are in the editor when it opens.
+    this.typed?.claimLeft((key,value)=>key===`text:${id}`&&this.takeDraft(id,value));
+    const back=this.drafts.get(id),brought=!!back?.returned&&!back.pending;if(brought){if(back.text===(d.text??'')){this.drafts.delete(id);this.persistDrafts();}else this.readyDraft(id,back);}
     const existingDraft=this.drafts.get(id);
     if(existingDraft?.pending)return;
     if(existingDraft?.nativeText&&d.type!=='text'){toast('Open Inspector → Edit to recover the earlier Text draft first.');return;}
@@ -1255,7 +1467,7 @@ export class Whiteboard {
     const form=document.createElement('form');form.className='whiteboard-editor';
     form.innerHTML=`<textarea name="text" aria-label="${esc(rich?'Text block':d.type==='line'?'Arrow label':d.shape==='rectangle'?'Sticky note text':'Object text')}" spellcheck="true"></textarea>`;
     const textarea=form.querySelector('textarea');textarea.value=original;
-    const session={id,original,baseText:existingDraft?.original??d.text??'',initialValue:textarea.value,form,textarea,rich,composing:false,requested:false,finishing:false,finishFocus:false};
+    const session={id,original,source:this.host.client.captureStructural('updateDecoration',{boardId:this.host.snapshot.id,decorationId:d.id,patch:{text:''}},this.host.structuralSource()),baseText:existingDraft?.original??d.text??'',initialValue:textarea.value,form,textarea,rich,composing:false,requested:false,finishing:false,finishFocus:false,brought};
     if(rich){
       form.classList.add('whiteboard-markdown-editor');textarea.placeholder='Write something';
       const preview=document.createElement('div');preview.className='deco-body whiteboard-text-preview';preview.hidden=true;
@@ -1268,6 +1480,7 @@ export class Whiteboard {
       });
     }
     this.editor=session;element.append(form);element.classList.add('whiteboard-editing');
+    textarea.addEventListener('input',()=>this.typing.soon());
     if(rich&&d.textSizing==='auto'){
       textarea.addEventListener('input',()=>this.previewEditorHeight(session));
       this.previewEditorHeight(session);
@@ -1318,11 +1531,11 @@ export class Whiteboard {
     document.querySelector(selector(session.id))?.classList.remove('whiteboard-editing');
     if(text!==session.original||this.drafts.has(session.id)) {
       const prior=this.drafts.get(session.id);
-      this.drafts.set(session.id,{text,original:prior?.original??session.baseText,nativeText:session.rich,
-        operationId:prior?.text===text?prior.operationId:crypto.randomUUID(),pending:false,error:null});
-      this.persistDrafts();
+      this.drafts.set(session.id,{text,original:prior?.original??session.baseText,nativeText:session.rich,source:prior ? prior.source : session.source,
+        operationId:prior?.text===text&&prior.operationId||crypto.randomUUID(),pending:false,error:null});
     }
-    this.host.syncGeometry();
+    this.persistDrafts();
+    this.syncLayout(session.previewHeight!==undefined);
     if(session.finishFocus&&this.host.activeDecoration===session.id)restoreFocus(document.querySelector(selector(session.id)));
     if(session.nextEdit)this.beginEdit(session.nextEdit.id,session.nextEdit.select);
     if(this.drafts.has(session.id))await this.saveDraft(session.id);
@@ -1332,9 +1545,13 @@ export class Whiteboard {
     const session=this.editor;if(!session||session.finishing)return;
     session.finishing=true;this.editor=null;cancelAnimationFrame(session.heightFrame);session.binding.destroy();session.form.remove();
     document.querySelector(selector(session.id))?.classList.remove('whiteboard-editing');
-    // A draft that predates this session is still recoverable after cancel.
-    if(this.drafts.has(session.id)){const draft=this.drafts.get(session.id);draft.text=session.original;this.persistDrafts();}
-    this.host.syncGeometry();if(focus)restoreFocus(document.querySelector(selector(session.id)));
+    // Words that came back as this editor opened are what is being cancelled. Any other draft that
+    // predates this session is still recoverable.
+    if(session.brought)this.drafts.delete(session.id);
+    else if(this.drafts.has(session.id)){const draft=this.drafts.get(session.id);draft.text=session.original;}
+    this.persistDrafts();
+    this.syncLayout(session.previewHeight!==undefined);
+    if(focus)restoreFocus(document.querySelector(selector(session.id)));
     this.host.drainGeometryRefresh();this.host.hooks.liveReady?.();
   }
   async saveDraft(id,{retry=false,reviewed=false}={}) {
@@ -1343,39 +1560,40 @@ export class Whiteboard {
       try { await this.host.refresh({saveReview:false}); }
       catch { toast('Could not read the latest text. Your draft is still here.');return; }
       if(this.drafts.get(id)!==draft||draft.pending)return;
-      if(draft.nativeText&&this.find(id)?.type!=='text'){this.sync();return;}
+      if(draft.nativeText&&this.find(id)?.type!=='text'){this.syncLayout();return;}
       const saved=this.find(id)?.text??'';
-      if(saved===draft.text){this.drafts.delete(id);this.persistDrafts();this.sync();return;}
-      if(saved!==draft.original&&!reviewed) {
-        makeDialog('Review changed text',`<p>This object's saved text changed elsewhere. Review both versions before saving.</p><label>Saved text<textarea readonly>${esc(saved)}</textarea></label><label>Your text<textarea name="text">${esc(draft.text)}</textarea></label><button type="submit" class="workspace-primary">Save reviewed text</button>`,async values=>{
-          draft.text=String(values.get('text')??'');draft.original=saved;draft.operationId=crypto.randomUUID();draft.error=null;
+      if(saved===draft.text){this.drafts.delete(id);this.persistDrafts();this.syncLayout();return;}
+      if((saved!==draft.original||draft.conflict||!draft.source)&&!reviewed) {
+        makeDialog('Review changed text',`<p>${!draft.source ? 'This draft has no saved conflict facts. Review the current text before saving.' : saved!==draft.original ? "This object's saved text changed elsewhere. Review both versions before saving." : "This object's arrangement changed elsewhere. Review its current board before saving this text."}</p><label>Saved text<textarea readonly>${esc(saved)}</textarea></label><label>Your text<textarea name="text">${esc(draft.text)}</textarea></label><button type="submit" class="workspace-primary">Save reviewed text</button>`,async values=>{
+          draft.text=String(values.get('text')??'');draft.original=saved;draft.source=this.host.client.captureStructural('updateDecoration',{boardId:this.host.snapshot.id,decorationId:id,patch:{text:''}},this.host.structuralSource());draft.operationId=crypto.randomUUID();draft.error=null;draft.conflict=false;
           await this.saveDraft(id,{reviewed:true});
           if(draft.error)throw new Error(draft.error);
         });return;
       }
     }
     const d=this.find(id), nativeText=draft.nativeText||d?.type==='text';
-    if(nativeText&&d?.type!=='text'){this.sync();return;}
+    if(nativeText&&d?.type!=='text'){this.syncLayout();return;}
     if(nativeText&&(d.text??'')!==draft.original){
-      draft.error='Text changed elsewhere. Review before retrying.';this.persistDrafts();this.sync();return;
+      draft.error='Text changed elsewhere. Review before retrying.';draft.conflict=true;this.persistDrafts();this.syncLayout();return;
     }
-    const expectedRevision=nativeText?this.host.snapshot.revision:undefined;
-    draft.pending=true;draft.error=null;this.persistDrafts();this.sync();
+    const source=draft.source || {revision:-1};
+    draft.pending=true;draft.error=null;this.persistDrafts();this.syncLayout();
+    let previewedMove=false;
     try {
       const patch=this.fitAutoText(id,{text:draft.text});
-      if(patch.height!==undefined)this.syncDragGeometry(d,{...d,...patch});
-      await this.host.client.write('updateDecoration',{boardId:this.host.snapshot.id,decorationId:id,patch},{operationId:draft.operationId,expectedRevision});
+      if(patch.height!==undefined){previewedMove=true;this.syncDragGeometry(d,{...this.renderedDecoration(d),...patch});}
+      await this.host.writeStructural('updateDecoration',{boardId:this.host.snapshot.id,decorationId:id,patch},{operationId:draft.operationId},source);
       if(this.find(id))Object.assign(this.find(id),patch);
       if(this.drafts.get(id)===draft)this.drafts.delete(id);
       await this.host.refresh({saveReview:false});
     }catch(error){
-      draft.pending=false;draft.error=error.conflict?'Text changed elsewhere. Review before retrying.':'Could not save text. Retry when the connection is available.';
+      draft.pending=false;draft.conflict=!!error.conflict;draft.error=error.conflict?'Text changed elsewhere. Review before retrying.':'Could not save text. Retry when the connection is available.';
       if(nativeText&&error.conflict){
         try { await this.host.refresh({saveReview:false}); } catch {}
         if(this.find(id)?.type!=='text')toast('Open Inspector → Edit to recover your unsaved text.');
       }
     }
-    finally{draft.pending=false;this.persistDrafts();this.host.syncGeometry();this.host.hooks.liveReady?.();}
+    finally{draft.pending=false;this.persistDrafts();this.syncLayout(previewedMove);this.host.hooks.liveReady?.();}
   }
   // Where a dragged arrow end would attach: an exact port within reach first,
   // else the smallest target under (or just outside) the pointer, on its nearest side.
@@ -1415,7 +1633,7 @@ export class Whiteboard {
       if(e.target.closest('#viewport')&&!e.target.closest('.whiteboard-ports'))this.clearSelection({finishEdit:true,focus:false});
       return;
     }
-    if(this.host.mode!=='canvas'||e.button!==0||e.isPrimary===false||document.querySelector('dialog[open],ui-dialog-content[data-open][aria-modal=true],ui-alert-dialog-content[data-open]')||this.host.pointerGesture||this.host.movePending)return;
+    if(this.host.mode!=='canvas'||e.button!==0||e.isPrimary===false||document.querySelector('dialog[open],ui-dialog-content[data-open][aria-modal=true],ui-alert-dialog-content[data-open]')||this.host.pointerGesture||this.host.movePending||this.host.arranging>1)return;
     const task=e.target.closest('[data-deco-task]');
     if(task){this.captureTask(task);return;}
     if(e.target.closest('input,textarea,[contenteditable]'))return;
@@ -1434,11 +1652,13 @@ export class Whiteboard {
     }
     const point=this.host.canvasPoint({x:e.clientX,y:e.clientY});
     if(port) {
-      const ref=JSON.parse(port.dataset.port),from=this.pendingFrom||ref,p=resolveEndpoint(from,this.host.snapshot);
+      const ref=JSON.parse(port.dataset.port),from=this.pendingFrom||ref,p=resolveEndpoint(from,this.renderedBoard());
       d={id:crypto.randomUUID(),type:'line',text:'',color:'palette:sage',endArrow:true,route:'curved',...lineBox(p,p),from,to:pointOnly(p)};
       this.drag={d,creating:true,endpoint:'to',port:ref,choosing:!!this.pendingFrom};
     } else {
-      this.select(d.id);this.drag={d:structuredClone(d),endpoint,resize,bending,rotating};
+      this.select(d.id);
+      const box=this.renderedDecoration(d);
+      this.drag={d:structuredClone(d),box:structuredClone(box),endpoint,resize,bending,rotating};
     }
     Object.assign(this.drag,{pointerId:e.pointerId,x:e.clientX,y:e.clientY,point,active:false,zoom:this.host.hooks.zoom()});
     this.host.decorationGesture=true;this.host.updateHistoryControls();e.preventDefault();e.stopImmediatePropagation();
@@ -1447,29 +1667,29 @@ export class Whiteboard {
     const g=this.drag;if(!g||e.pointerId!==g.pointerId)return;
     if(!g.active&&Math.hypot(e.clientX-g.x,e.clientY-g.y)<5)return;
     g.active=true;e.preventDefault();e.stopImmediatePropagation();
-    const dx=(e.clientX-g.x)/g.zoom,dy=(e.clientY-g.y)/g.zoom,d=g.d;
+    const dx=(e.clientX-g.x)/g.zoom,dy=(e.clientY-g.y)/g.zoom,d=g.d,startBox=g.box||d,board=this.renderedBoard();
     if(g.rotating) {
       const point=this.host.canvasPoint({x:e.clientX,y:e.clientY});
-      const turn=(d.rotation||0)+stickerDirection(point,d)-stickerDirection(g.point,d);
+      const turn=(d.rotation||0)+stickerDirection(point,startBox)-stickerDirection(g.point,startBox);
       const rotation=stickerAngle(e.shiftKey?Math.round(turn/15)*15:turn);
-      g.next={...d,rotation};
+      g.next={...startBox,rotation};
       this.hint.hidden=false;this.hint.textContent=`${rotation}°`;
     } else if(g.endpoint) {
-      const p=this.host.canvasPoint({x:e.clientX,y:e.clientY}),hit=this.snapAt(p),snap=hit?.endpoint,r=resolveLine(d,this.host.snapshot);
+      const p=this.host.canvasPoint({x:e.clientX,y:e.clientY}),hit=this.snapAt(p),snap=hit?.endpoint,r=resolveLine(d,board);
       g.snap=hit;this.highlight(hit?.ref);
       const from=g.endpoint==='from'?snap||p:d.from||pointOnly(r.from),to=g.endpoint==='to'?snap||p:d.to||pointOnly(r.to);
-      g.next={...d,from,to};const geometry=resolveLine(g.next,this.host.snapshot);Object.assign(g.next,lineBox(geometry.from,geometry.to));
+      g.next={...d,from,to};const geometry=resolveLine(g.next,board);Object.assign(g.next,lineBox(geometry.from,geometry.to));
       if(g.creating)g.next.bend=defaultArrowBend(geometry.from,geometry.to);
       this.hint.hidden=false;this.hint.textContent=snap?`Release to attach to ${this.name(snap)} (${snap.side})`:'Release to leave this end free.';
     } else if(g.bending) {
-      const resolved=resolveLine(d,this.host.snapshot);
+      const resolved=resolveLine(d,board);
       const point=linePath(resolved,d.route,d.bend).bendPoint;
       g.next={...d,bend:arrowBendAt(resolved,{x:point.x+dx,y:point.y+dy})};
     } else if(d.type==='line') {
       if(isAttachment(d.from)||isAttachment(d.to)) {
         g.blocked=true;this.hint.hidden=false;this.hint.textContent='Drag an endpoint to move or detach it.';return;
       }
-      const r=resolveLine(d,this.host.snapshot),from={x:Math.round(r.from.x+dx),y:Math.round(r.from.y+dy)},to={x:Math.round(r.to.x+dx),y:Math.round(r.to.y+dy)};
+      const r=resolveLine(d,board),from={x:Math.round(r.from.x+dx),y:Math.round(r.from.y+dy)},to={x:Math.round(r.to.x+dx),y:Math.round(r.to.y+dy)};
       g.next={...d,...lineBox(from,to),from,to};
     } else {
       // Smart guides: edges and centres snap to other objects (⌘/Ctrl held turns it off).
@@ -1477,19 +1697,25 @@ export class Whiteboard {
       const proportional=!!(g.resize?.length===2&&(d.sticker||e.shiftKey));
       if(!g.creating&&!proportional&&!snapDisabled(e,isMacPlatform())) {
         g.snapTargets||=this.host.snapTargets(new Set(containerPlacementIds(d.container)),new Set(expandContainerSelection(this.host.snapshot.decorations,[d.id])));
-        const proposed=g.resize?resizeDecoration(d,g.resize,dx,dy,false):{...d,x:d.x+dx,y:d.y+dy};
+        const proposed=g.resize?resizeDecoration(startBox,g.resize,dx,dy,false):{...startBox,x:startBox.x+dx,y:startBox.y+dy};
         const r=snapBox(proposed,g.snapTargets,6/g.zoom,{resize:g.resize||false});
         sx+=r.dx;sy+=r.dy;this.host.showGuides(r.guides);
       } else this.host.showGuides([]);
       const geometry=g.resize
-        ? resizeDecoration(d,g.resize,Math.round(sx),Math.round(sy),proportional)
-        : {x:Math.round(d.x+sx),y:Math.round(d.y+sy)};
-      g.next={...d,...geometry};
-      if(g.resize&&d.textSizing==='auto'&&(geometry.width!==d.width||geometry.height!==d.height))g.next.textSizing='fixed';
+        ? resizeDecoration(startBox,g.resize,Math.round(sx),Math.round(sy),proportional)
+        : {x:Math.round(startBox.x+sx),y:Math.round(startBox.y+sy)};
+      const horizontalAutoText=!!(g.resize&&!/[ns]/.test(g.resize)&&this.isAutoText(d));
+      if(horizontalAutoText) {
+        const height=this.measureTextHeight({...startBox,...geometry});
+        if(height!==null)geometry.height=height;
+      }
+      g.next={...startBox,...geometry};
+      if(g.resize&&!horizontalAutoText&&d.textSizing==='auto'&&(geometry.width!==startBox.width||geometry.height!==startBox.height))
+        g.next.textSizing='fixed';
     }
     if(g.creating) {
       const old=document.querySelector(selector(d.id));
-      if(old)old.remove();document.getElementById('world').insertAdjacentHTML('beforeend',decorationMarkup(g.next,this.host.snapshot,this.host.origin,true));
+      if(old)old.remove();document.getElementById('world').insertAdjacentHTML('beforeend',decorationMarkup(g.next,this.host.snapshot,this.host.origin,true,this.overrides));
     }
     this.syncDragGeometry(d,g.next);
     if(!g.endpoint&&!g.resize&&!g.creating&&!g.bending&&!g.rotating){
@@ -1508,7 +1734,8 @@ export class Whiteboard {
     return {member,inside,source,hit:this.host.containerDragTarget(member,screen,allowed)};
   }
   syncDragGeometry(previous,next) {
-    const overrides=previewContainerMove(this.host.snapshot,previous,next||previous);
+    const base=this.renderedDecoration(previous);
+    const overrides=previewContainerMove(this.renderedBoard(),base,next||base);
     this.host.positionContainerCards(overrides.placements);
     this.host.syncGeometry(next?overrides:undefined);
   }
@@ -1545,7 +1772,23 @@ export class Whiteboard {
       else if(done.bending)await this.save(done.d.id,{bend:done.next.bend},undefined,decorationUnchanged(done.d));
       else if(drop?.source||drop?.hit&&!drop.hit.blocked)await this.host.transferContainerMember(drop.member,drop.source,drop.hit,done.next);
       // A dragged drop may come forward (the store's drop rule); a resize never reorders.
-      else {const {id,...patch}=done.next;await this.save(id,patch,undefined,decorationUnchanged(done.d),done.resize?undefined:{restack:'drop'});}
+      else {
+        const startBox=done.box||done.d;
+        let patch;
+        if(done.resize){
+          patch={x:done.next.x,y:done.next.y,width:done.next.width,height:done.next.height,
+            ...(done.next.textSizing!==done.d.textSizing?{textSizing:done.next.textSizing}:{})};
+          if(patch.x===startBox.x&&patch.y===startBox.y&&patch.width===startBox.width&&patch.height===startBox.height&&!('textSizing' in patch))patch=null;
+        }else if(done.d.type==='line'){
+          // Only what the drag changed: a color or caption may have been saved meanwhile.
+          const changed=Object.entries(done.next).filter(([key,value])=>JSON.stringify(value)!==JSON.stringify(done.d[key]));
+          patch=changed.length?Object.fromEntries(changed):null;
+        }else{
+          patch={x:done.next.x,y:done.next.y};
+          if(patch.x===startBox.x&&patch.y===startBox.y)patch=null;
+        }
+        if(patch)await this.save(done.d.id,patch,undefined,decorationUnchanged(done.d),done.resize?undefined:{restack:'drop'});
+      }
     } catch(error){if(done.creating)document.querySelector(selector(done.d.id))?.remove();showFailure(error);this.host.rebuild();}
     finally{this.host.decorationCommitting=false;this.host.hooks.liveReady?.();this.host.drainGeometryRefresh();}
   }
@@ -1600,14 +1843,15 @@ export class Whiteboard {
     if(e.repeat||this.host.commandBusy()||this.host.decorationCommitting)return true;
     const d=this.find(handle.closest('[data-decoration]')?.dataset.decoration);
     if(d?.type!=='line')return true;
-    const geometry=resolveLine(d,this.host.snapshot),step=e.shiftKey?10:1;
+    const board=this.renderedBoard();
+    const geometry=resolveLine(d,board),step=e.shiftKey?10:1;
     const shifted=point=>({x:point.x+(direction?.[0]||0)*step,y:point.y+(direction?.[1]||0)*step});
     let patch;
     if(endpoint){
       if(detach&&!isAttachment(d[endpoint]))return true;
       const from=endpoint==='from'?shifted(geometry.from):d.from||pointOnly(geometry.from);
       const to=endpoint==='to'?shifted(geometry.to):d.to||pointOnly(geometry.to);
-      const next=resolveLine({...d,from,to},this.host.snapshot);
+      const next=resolveLine({...d,from,to},board);
       patch={from,to,...lineBox(next.from,next.to)};
     }else{
       const {bendPoint}=linePath(geometry,d.route,d.bend);
@@ -1618,7 +1862,7 @@ export class Whiteboard {
     this.save(d.id,patch,undefined,decorationUnchanged(d)).then(()=>{
       if(document.activeElement===document.body||document.activeElement===handle)
         restoreFocus(document.querySelector(selector(d.id))?.querySelector(endpoint?`[data-endpoint="${endpoint}"]`:'[data-arrow-bend]'));
-      const point=endpoint&&resolveLine(this.find(d.id)||d,this.host.snapshot)[endpoint];
+      const point=endpoint&&resolveLine(this.find(d.id)||d,this.renderedBoard())[endpoint];
       announce(endpoint?`Arrow ${endpoint==='from'?'start':'end'} ${detach?'detached':'moved'} to ${Math.round(point.x)}, ${Math.round(point.y)}.`:'Arrow bend moved.');
     }).catch(showFailure);
     return true;
@@ -1633,15 +1877,18 @@ export class Whiteboard {
     if(this.host.commandBusy()||this.host.decorationCommitting||this.host.keysBusy?.())return true;
     const d=this.find(handle.closest('[data-decoration]')?.dataset.decoration);
     if(!d||d.type==='line'||d.container)return true;
-    const step=e.shiftKey?10:1;
-    const patch=resizeDecoration(d,'se',direction[0]*step,direction[1]*step,!!d.sticker);
-    if(patch.width===d.width&&patch.height===d.height)return true;
-    if(d.textSizing==='auto')patch.textSizing='fixed';
+    // From the box as drawn. A text block that fits its words keeps doing so as its width changes, as when its side is
+    // dragged; a change of its height makes it a fixed one.
+    const step=e.shiftKey?10:1,box=this.renderedDecoration(d);
+    const patch=resizeDecoration(box,'se',direction[0]*step,direction[1]*step,!!d.sticker);
+    if(patch.width===box.width&&patch.height===box.height)return true;
+    if(this.isAutoText(d)&&!direction[1])delete patch.height;
+    else if(d.textSizing==='auto')patch.textSizing='fixed';
     const work=async()=>{
       await this.save(d.id,patch,undefined,decorationUnchanged(d));
       const sdk=await sdkCore();
       sdk.keepFocus(()=>document.querySelector(selector(d.id))?.querySelector('[data-decoration-resize="se"]'));
-      sdk.announce(sdk.resizeMessage({label:decorationLabel(d),handle:'se',box:{x:patch.x,y:patch.y,width:Math.round(patch.width),height:Math.round(patch.height)}}));
+      sdk.announce(sdk.resizeMessage({label:decorationLabel(d),handle:'se',box:{x:patch.x,y:patch.y,width:Math.round(patch.width),height:Math.round(patch.height??this.renderedDecoration(this.find(d.id)||d).height)}}));
     };
     this.host.keyMoveRunning?this.host.keyMoveRunning(work):work().catch(showFailure);
     return true;

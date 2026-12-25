@@ -1,3 +1,4 @@
+import {openSelectionMore} from './tile-test-helpers.mjs';
 // Item kinds on the page: data-kind / data-family on cards, the reader and Home; the
 // kind legend in the board's foot (light one, dim the rest, nothing moves, counts
 // follow adds and removals); the kinds line on Home; printed shortcut keycaps.
@@ -130,10 +131,10 @@ try {
   const searchFocus=await page.evaluate(()=>document.activeElement?.id);assert.equal(searchFocus,'navigator-query');
   await onBoard();await page.keyboard.press(`${mod}+k`);await settle();
   assert.equal(await page.evaluate(()=>document.activeElement?.id),searchFocus);keyed.push('search');
-  // Details… on the selection bar: the selected item's details.
+  // Details… in the selection bar's More menu: the selected item's details.
   await onBoard();await noteCard.locator('[data-placement-select]').click();
-  const details=page.locator('#workspace-selection button',{hasText:'Details'});
-  assert.equal(await cap(details),mac?'⌘I':'Ctrl+I');
+  const more=action=>page.locator(`.selection-actions-menu [data-selection-action="${action}"]`),details=more('details');
+  await openSelectionMore(page);assert.equal(await details.locator('ui-menu-shortcut').textContent(),mac?'⌘I':'Ctrl+I');
   const panelTitle=()=>page.locator('#workspace-item-controls h2').textContent();
   await details.click();await settle();assert.equal(await panelTitle(),'note-1');
   await page.locator('#workspace-item-controls [data-context-close]').click();await settle();
@@ -149,16 +150,16 @@ try {
   await onBoard();await page.keyboard.press(`${mod}+d`);
   await page.waitForFunction(n=>document.querySelectorAll('#world .workspace-card').length===n,total+1,{timeout:10000});keyed.push('duplicate');
   await onBoard();await page.keyboard.press('Escape');await settle();
-  // Edit document on the selection bar: the selected Markdown document opens for editing in place.
+  // Edit document in the same menu: the selected Markdown document opens for editing in place.
   const doc=await op('createItem',{boardId:'mixed',item:{id:'doc-2',title:'doc-2',content:{kind:'markdown',resource:{rootId:'assets',path:'a.md'}}},placement:{x:1100,y:400,width:320,height:240,presentation:{mode:'card'}}});
   const docCard=page.locator(`[data-placement="${doc.placementIds[0]}"]`);await docCard.waitFor({timeout:10000});
   await docCard.locator('[data-placement-select]').click();
-  const edit=page.locator('#workspace-selection [data-edit-document]');
-  assert.equal(await cap(edit),'E');
+  const edit=more('edit-document');
+  await openSelectionMore(page);assert.equal(await edit.locator('ui-menu-shortcut').textContent(),'E');
   await edit.click();await page.waitForFunction(id=>document.querySelector(`[data-placement="${id}"]`)?.classList.contains('doc-editing'),doc.placementIds[0],{timeout:10000});
   await onBoard();await page.keyboard.press('Escape');
   await page.waitForFunction(id=>!document.querySelector(`[data-placement="${id}"]`)?.classList.contains('doc-editing'),doc.placementIds[0],{timeout:10000});
-  if(!await page.locator('#workspace-selection [data-edit-document]:visible').count())await docCard.locator('[data-placement-select]').click();
+  if(!await docCard.evaluate(el=>el.classList.contains('selected')))await docCard.locator('[data-placement-select]').click();
   await onBoard();await page.keyboard.press('e');
   await page.waitForFunction(id=>document.querySelector(`[data-placement="${id}"]`)?.classList.contains('doc-editing'),doc.placementIds[0],{timeout:10000});keyed.push('edit document');
   await onBoard();await page.keyboard.press('Escape');
@@ -215,6 +216,8 @@ try {
     const colour=str=>{paint.clearRect(0,0,1,1);paint.fillStyle=str.replace(/\s*-?[\d.]+px/g,'').trim();paint.fillRect(0,0,1,1);return [...paint.getImageData(0,0,1,1).data].slice(0,3).join(',');};   // any notation (rgb, color(srgb), oklch) to r,g,b
     return {family:e.dataset.family,front:colour(parts[1]),ring:colour(parts[2]),side:px(parts[3])[1],height:e.getBoundingClientRect().height/parseFloat(getComputedStyle(document.getElementById('viewport')).getPropertyValue('--canvas-zoom')||1),edge:colour(edge),edgeRaw:edge};}));
   const zoomTo=z=>page.evaluate(z=>{const b=document.createElement('button');b.dataset.zoomTo=String(z);b.hidden=true;document.getElementById('zoom-menu').append(b);b.click();b.remove();},z);
+  // Something far off, so the board's floor (where all of it fits) leaves room for 10%.
+  await op('createDecoration',{boardId:'mixed',decoration:{id:'far',type:'text',text:'Far off',x:16000,y:0}});await page.locator('[data-decoration="far"]').waitFor({state:'attached'});
   for(const z of [.25,.45,.7,1,2]){
     await zoomTo(z);await page.waitForTimeout(250);
     for(const c of await slab()){

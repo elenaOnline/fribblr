@@ -43,7 +43,7 @@ try{
   }};
  };
  const deco=id=>page.locator(`[data-decoration="${id}"]`);
- // The title Matt dragged: a text decoration.
+ // The title a person dragged: a text decoration.
  let u=await undoRedo('Text title',s=>s.d[title]);await drag(deco(title));await u.after();
  u=await undoRedo('Shape',s=>s.d[sticky]);await drag(deco(sticky));await u.after();
  u=await undoRedo('Arrow',s=>s.d[arrow]);await page.keyboard.press('Escape');
@@ -60,6 +60,8 @@ try{
  u=await undoRedo('Card after clicking Fit',s=>s.p[other]);await drag(page.locator(`.workspace-card[data-placement="${other}"] .workspace-item-footer`).first());
  await page.locator('#fit').click();await page.waitForTimeout(150);await u.after();
  // The title again, after a click on the + zoom button.
+ // (the last undo's toast stands under the top bar, over the title: closed first)
+ await page.evaluate(()=>{window.toastClosed=import('/app/toasts.js').then(m=>{m.dismissToast();});});await page.waitForTimeout(500);
  u=await undoRedo('Text title after clicking +',s=>s.d[title]);await drag(deco(title),-60,40);
  await page.locator('#zoom-plus').click();await page.waitForTimeout(150);await u.after();
  assert.deepEqual(errors,[]);checks++;

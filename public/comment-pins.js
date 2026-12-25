@@ -4,7 +4,7 @@
 // you") and "Send to agent", which marks open threads sent and copies a prompt.
 // Thread cards (reading, replying, new threads) live in comment-thread.js.
 import {pointAnchorAt, resolveCommentPoint, alongAnchorAt} from './feedback-geometry.js';
-import {toast, dismissToast, makeDialog, escape as esc} from './workspace.js';
+import {toast, dismissToast, makeDialog, escape as esc, commentFacts} from './workspace.js';
 import {decorationBounds} from './whiteboard-geometry.js';
 import {tips, setTip} from './tips.js';
 import {sharedMenu, openMenu, menuCheckbox, menuGroup, menuItem, inPopup, openOnArrowDown} from './popups.js';
@@ -28,7 +28,7 @@ export const commentApi = {
     return threads;
   },
   // "Send to agent" sets status sent and addresses the thread to the agent.
-  send: (client, threadId, actor) => client.write('setCommentStatus', {threadId, actor, status:'sent', to:{kind:'agent'}}),
+  send: (client, thread, actor) => client.guarded('setCommentStatus', {threadId:thread.id, actor, status:'sent', to:{kind:'agent'}}, commentFacts(thread,thread,['status','to'])),
   // Arrow pins ride along the line: `along` is a fraction (0–1) of its drawn length;
   // x/y keep the last place for when the arrow is gone.
   arrowAnchor: ({decorationId, along, offset, x, y}) => ({kind:'decoration', decorationId, along, ...(offset ? {offset} : {}), x, y}),
@@ -55,6 +55,7 @@ export const COMMENT_ICON = ICON.comment;
 // Thread cards come from comment-thread.js; until it is present, the Comments panel stands in.
 let threadModule;
 const threadCards = () => threadModule ||= import('./comment-thread.js').catch(() => null);
+const refreshOpenCard = () => threadModule?.then(cards => cards?.refreshThreadCard?.());
 
 export class CommentPins {
   constructor(board) {
@@ -164,6 +165,7 @@ export class CommentPins {
     try { const threads = await commentApi.list(this.client, boardId);if (boardId !== this.snapshot.id) return;this.threads = threads; }
     catch (error) { console.warn('Comments unavailable:', error.message); }
     this.sync();this.renderBar();if (this.layerMenu?.root.open) this.renderMenu();
+    refreshOpenCard();
     if (!this.linkHandled) { this.linkHandled = true;this.openLinked(); }
   }
   // A thread link (…/boards/BOARD/#comments/ID, from the inbox and the agent prompt) pans to
@@ -179,11 +181,11 @@ export class CommentPins {
   pinned() { return this.threads.filter(commentApi.pinned); }
   // Where a thread's pin sits now, in board units: the shared helper places point and arrow
   // anchors exactly as the server computes anchorPoint.
-  point(t, overrides) { return resolveCommentPoint(t.anchor, this.snapshot, overrides); }
+  point(t, overrides = this.board.whiteboard?.overrides) { return resolveCommentPoint(t.anchor, this.snapshot, overrides); }
   waiting() { return this.threads.filter(t => ['addressed','question'].includes(this.status(t))); }
   unsent() { return this.threads.filter(t => this.status(t) === 'open' && !commentApi.isAgent(t) && commentApi.forAgent(t)); }
   // ---- pins
-  sync(overrides) {
+  sync(overrides = this.board.whiteboard?.overrides) {
     if (!this.layer) return;
     if (this.layer.parentNode !== this.world) this.world.append(this.layer);
     this.layer.hidden = !this.visible || this.board.mode !== 'canvas';
@@ -333,12 +335,13 @@ export class CommentPins {
   // or a plain board point.
   anchorFor(clientX, clientY, hit) {
     const point = this.board.canvasPoint({x:clientX, y:clientY});
-    const line = hit?.ref.decorationId && this.snapshot.decorations.find(d => d.id === hit.ref.decorationId && d.type === 'line');
+    const board = this.board.whiteboard?.renderedBoard() || this.snapshot;
+    const line = hit?.ref.decorationId && board.decorations.find(d => d.id === hit.ref.decorationId && d.type === 'line');
     if (line) {
-      const at = alongAnchorAt(point, line, this.snapshot);
+      const at = alongAnchorAt(point, line, board, this.board.whiteboard?.overrides);
       return commentApi.arrowAnchor({decorationId:line.id, along:Math.round(at.along * 10000) / 10000, offset:at.offset, x:point.x, y:point.y});
     }
-    return pointAnchorAt(point, this.snapshot, hit ? hit.ref : {});
+    return pointAnchorAt(point, board, hit ? hit.ref : {});
   }
   // What is under a screen point, looking past the pins themselves.
   targetAt(x, y) {
@@ -484,7 +487,7 @@ export class CommentPins {
     let copied = false;
     try { await navigator.clipboard.writeText(prompt);copied = true; } catch {}
     let marked = 0;
-    for (const t of threads) { try { await commentApi.send(this.client, t.id, actor);marked++; } catch (error) { toast(`Could not mark a comment sent. ${error.message}`); } }
+    for (const t of threads) { try { await commentApi.send(this.client, t, actor);marked++; } catch (error) { toast(`Could not mark a comment sent. ${error.message}`); } }
     await this.reload();
     if (copied) toast('Copied: paste into your agent');
     else showPromptFallback(prompt, marked);

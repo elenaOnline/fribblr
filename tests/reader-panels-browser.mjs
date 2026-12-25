@@ -134,6 +134,7 @@ try{
  eq(await page.locator('#zoom-menu-toggle').textContent(),'100%','0 on the map shows the board at 100%');
  eq(await page.locator('#view-announce').textContent(),'Zoom 100%','…and says so');
  await page.locator('[data-map-fit="board"]').focus();await page.keyboard.press('ArrowRight');
+ ok(await page.locator('[data-map-pin]').evaluate(el=>el===document.activeElement),'→ goes to Keep the map solid');await page.keyboard.press('ArrowRight');
  ok(await page.locator('[data-map-close]').evaluate(el=>el===document.activeElement),'→ moves along the map\'s head');
  await page.keyboard.press('Escape');await map.waitFor({state:'hidden'});
  eq(await focused(),'board-map-toggle','Escape from the map\'s head closes it and focus goes to its toggle');

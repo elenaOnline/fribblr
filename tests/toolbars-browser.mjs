@@ -44,6 +44,7 @@ try{
 
  // ---- the canvas tools rail: one toolbar, the tool choices are toggle groups, arrows never press ----
  const rail=page.locator('#edit-tools');
+ await page.locator('#viewport').focus();await key('a');await rail.waitFor({state:'visible'}); // kept open (it rests behind the Tools handle)
  eq(await rail.evaluate(el=>el.tagName.toLowerCase()),'ui-toolbar','the tools rail is a ui-toolbar');
  eq(await rail.getAttribute('role'),'toolbar');eq(await rail.getAttribute('aria-label'),'Canvas tools');
  eq((await stops('#edit-tools button')).filter(t=>t===0).length,1,'one Tab stop in the rail');

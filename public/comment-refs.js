@@ -136,28 +136,73 @@ export function openRef(board, ref) {
 }
 
 // ---------- the composer ----------
-/** {text, refs} from a composer: each chip becomes its "@label" text plus a ref. */
-export function composerValue(el) {
-  const refs = [], keyOf = new Map();
-  let text = "";
+// What a composer holds, in order: each character, line break or chip (its "@label"), with the point
+// just after it. Leading white space and a third line break in a row are left out.
+function pieces(el) {
+  const all = [];
+  const add = (text, node, offset, ref) => {
+    if (/^\s$/.test(text) && !all.length || text === "\n" && all.at(-1)?.text === "\n" && all.at(-2)?.text === "\n") return;
+    all.push({text, node, offset, ref});
+  };
   const walk = node => {
-    for (const child of node.childNodes) {
-      if (child.nodeType === 3) { text += child.nodeValue.replace(/​/g, ""); continue; }
-      if (child.nodeType !== 1) continue;
+    [...node.childNodes].forEach((child, i) => {
+      if (child.nodeType === 3) { for (let at = 0; at < child.length; at++) { const ch = child.nodeValue[at]; if (ch !== "\u200b") add(ch === "\u00a0" ? " " : ch, child, at + 1); } return; }
+      if (child.nodeType !== 1) return;
       if (child.classList.contains("cref")) {
         let ref; try { ref = cleanRef(JSON.parse(child.dataset.ref)); } catch {}
-        if (!ref) continue;
-        const key = `${ref.kind}:${ref.boardId || ""}:${ref.id}`;
-        if (!keyOf.has(key) && refs.length < 20) { keyOf.set(key, refs.length); refs.push(ref); }
-        text += "@" + ref.label; continue;
+        if (ref) add("@" + ref.label, node, i + 1, ref);
+        return;
       }
-      if (child.tagName === "BR") { text += "\n"; continue; }
-      if (/^(DIV|P)$/.test(child.tagName) && text && !text.endsWith("\n")) text += "\n";
+      if (child.tagName === "BR") return add("\n", node, i + 1);
+      if (/^(DIV|P)$/.test(child.tagName) && all.length && all.at(-1).text !== "\n") add("\n", child, 0);
       walk(child);
-    }
+    });
   };
   walk(el);
-  return {text:text.replace(/ /g, " ").replace(/\n{3,}/g, "\n\n").trim(), refs};
+  return all;
+}
+/** {text, refs} from a composer: each chip becomes its "@label" text plus a ref. */
+export function composerValue(el) {
+  const refs = [], keys = new Set(), all = pieces(el);
+  for (const {ref} of all) {
+    const key = ref && `${ref.kind}:${ref.boardId || ""}:${ref.id}`;
+    if (ref && !keys.has(key) && refs.length < 20) { keys.add(key); refs.push(ref); }
+  }
+  return {text:all.map(piece => piece.text).join("").trim(), refs};
+}
+// How many pieces a message's text takes up at the front of a composer, or -1 when it is not there.
+function front(all, text) {
+  let n = 0, at = 0;
+  for (; at < text.length; n++) { if (!all[n] || !text.startsWith(all[n].text, at)) return -1; at += all[n].text.length; }
+  return n;
+}
+/** Whether the composer still starts with `text`; with `before`, also that the selection starts after it. */
+export function startsWithSent(el, text, {before = false} = {}) {
+  const all = pieces(el), n = front(all, text), s = getSelection();
+  if (n < 0 || !before || !n || !s.rangeCount || !el.contains(s.anchorNode)) return n >= 0;
+  const {startContainer, startOffset} = s.getRangeAt(0);
+  return countBefore(el, all, startContainer, startOffset) >= n;
+}
+function countBefore(el, all, node, offset) {
+  const range = document.createRange(); range.setStart(el, 0); range.setEnd(node, offset);
+  return all.filter(piece => range.comparePoint(piece.node, piece.offset) <= 0).length;
+}
+/** Take a sent message off the front of a composer, leaving what was typed after it and the caret in
+ *  it. A composer that no longer starts with the message is left alone. */
+export function dropSent(el, text) {
+  const all = pieces(el); let n = front(all, text);
+  if (n < 1) return;
+  while (all[n] && /^\s$/.test(all[n].text)) n++;
+  if (n === all.length) return el.replaceChildren();
+  const s = getSelection(), field = document.activeElement?.closest?.("input,textarea,select");
+  const caret = !field && s.rangeCount && el.contains(s.anchorNode) && el.contains(s.focusNode)
+    ? [[s.anchorNode, s.anchorOffset], [s.focusNode, s.focusOffset]].map(point => countBefore(el, all, ...point) - n) : null;
+  // The rest moves to nodes of its own, so an undo cannot reach into the part that was cut.
+  const range = document.createRange(); range.setStart(all[n - 1].node, all[n - 1].offset); range.setEnd(el, el.childNodes.length);
+  el.replaceChildren(range.extractContents());
+  if (!caret) return;
+  const rest = pieces(el), point = count => { const at = rest[Math.min(count, rest.length) - 1]; return count > 0 ? [at.node, at.offset] : [rest[0].node, rest[0].ref ? rest[0].offset - 1 : 0]; };
+  s.setBaseAndExtent(...point(caret[0]), ...point(caret[1]));
 }
 export function setComposerValue(el, board, text = "", refs = []) {
   el.replaceChildren(renderBody(board, text, refs.map(ref => ({...ref, exists:true, currentLabel:undefined}))));
@@ -170,14 +215,15 @@ export const composerEmpty = el => !el.textContent.replace(/​/g, "").trim() &&
  *  A name may hold spaces (@Round item D): the list stays open while what follows the @ still matches something, and
  *  closes once a space has made it match nothing, so the rest is plain text (as Slack and Notion mentions do).
  *  `first()` may return {label, refs}: a group listed before the others (pointing lists the selected items first).
- *  Returns {close, open}. */
-export function attachPicker(el, board, {onChange = () => {}, first = null} = {}) {
+ *  With `host` the menu goes there and the composer keeps its place in the page (a box inside a list that is updated in
+ *  place). Returns {close, find, remove, open}. */
+export function attachPicker(el, board, {onChange = () => {}, first = null, host = null} = {}) {
   const menu = document.createElement("ui-trigger-menu");
   const content = document.createElement("ui-trigger-menu-content");
   content.className = "cref-picker"; content.setAttribute("aria-label", "Reference");
   content.setAttribute("side", "bottom"); content.setAttribute("align", "start"); content.setAttribute("side-offset", "6"); content.setAttribute("collision-padding", "8");
   menu.append(content);
-  el.before(menu); menu.append(el); // content first: a menu connected without one makes its own
+  if (host) host.append(menu); else { el.before(menu); menu.append(el); } // content first: a menu connected without one makes its own
   let flat = [], opened = false;
   const fill = () => {
     const groups = refCandidates(board), top = first?.(), key = r => `${r.kind}:${r.id}`, lead = new Set((top?.refs || []).map(key));
@@ -293,5 +339,7 @@ export function attachPicker(el, board, {onChange = () => {}, first = null} = {}
   });
   menu.addEventListener("itemselect", event => { event.preventDefault(); choose(flat[+event.detail.value]); });
   fill();
-  return {close() { menu.api?.close?.({reason:"imperative"}); }, get open() { return opened; }};
+  // Code changed the composer's text (a sent message left it): read the typed @ again.
+  const find = () => { const now = textOf(); if (now === last) return; const {range:r, inserted} = diff(last, now); last = now; emit({type:"input", range:r, inserted, user:false}); onSelection(); };
+  return {close() { menu.api?.close?.({reason:"imperative"}); }, find, remove() { menu.api?.close?.({reason:"imperative"}); if (host) menu.remove(); }, get open() { return opened; }};
 }

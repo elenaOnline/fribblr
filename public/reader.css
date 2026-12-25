@@ -99,6 +99,10 @@ button.reader-file-version-detail > span { display: flex; flex-wrap: wrap; align
 
 /* The canvas: the window is a sheet that pans and zooms; the page never zooms. */
 #reader-dialog .reader-main { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; }
+/* A pan changes these on every step and only the stage's own background reads them. Inheriting them
+   would restyle everything in the opened item each time. */
+@property --reader-pattern-x { syntax: "*"; inherits: false; }
+@property --reader-pattern-y { syntax: "*"; inherits: false; }
 #reader-dialog .reader-stage {
   position: relative; flex: 1; min-width: 0; min-height: 0; display: block; padding: 0; overflow: hidden; outline: none; touch-action: none;
   background-color: var(--ground); background-image: none;
@@ -118,8 +122,9 @@ button.reader-file-version-detail > span { display: flex; flex-wrap: wrap; align
 #reader-dialog #reader-window[data-size="standard"] { width: 1000px; height: 720px; }
 #reader-dialog #reader-window[data-size="wide"] { width: 1380px; height: 840px; }
 #reader-dialog #active-reader { border-radius: var(--shape-slab); }
-/* a document fitted to the stage fills it: square lower corners, so no sliver of the clipped side shows in them */
-#reader-dialog #reader-window[data-flush="true"], #reader-dialog #reader-window[data-flush="true"] #active-reader { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+/* a document fitted to the stage, or a filled page, is flush with it: square, and no side of the slab in sight */
+#reader-dialog #reader-window[data-flush="true"] { border-radius: 0; box-shadow: none; }
+#reader-dialog #reader-window[data-flush="true"] #active-reader { border-radius: 0; }
 .reader-pan-shield { position: absolute; inset: 0; z-index: 2; cursor: grab; }
 .reader-pan-shield[hidden] { display: none; }
 
@@ -131,6 +136,8 @@ button.reader-file-version-detail > span { display: flex; flex-wrap: wrap; align
 #reader-dialog .reader-footer > * { pointer-events: auto; }
 #reader-dialog .reader-zoom-menu { width: 288px; max-height: calc(100dvh - var(--reader-header-h, 56px) - 84px); overflow: auto; overscroll-behavior: contain; }
 #reader-dialog .reader-zoom-menu .reader-sizes { display: flex; }
+/* "Saved size" is the longest Window choice: each keeps its words on one line and shares the rest. */
+#reader-dialog .reader-zoom-menu .reader-sizes > ui-segmented-control-item { flex: 1 1 auto; padding: 0 4px; white-space: nowrap; }
 #reader-dialog .reader-zoom-menu .reader-custom-size small { margin-left: auto; color: var(--ink-2); font: 400 11px/1 var(--type-mono); }
 #reader-dialog .reader-zoom-menu .reader-custom-size[aria-pressed="true"] { background: var(--surface-chosen); color: var(--ink); }
 #reader-dialog .reader-zoom-menu a.tk-mi { text-decoration: none; }
@@ -198,7 +205,8 @@ button.reader-file-version-detail > span { display: flex; flex-wrap: wrap; align
   #reader-header .identity { display: contents; }
   #reader-header .reader-title-row { order: 9; flex: 1 1 100%; flex-wrap: nowrap; }
   #reader-header .reader-path { flex: 1 1 120px; margin-left: 0; }
-  #reader-header .reader-up { max-width: none; flex: 1 1 auto; }
+  #reader-header .reader-up { max-width: none; flex: 0 1 auto; }  /* as wide as its words: the empty bar beside it is not a link */
+  #reader-header .reader-up::after { content: none; }  /* its divider stood between it and the title, which is on the next row */
   #reader-header .chrome-actions { margin-left: auto; }
 }
 @media (max-width: 720px) {
@@ -210,15 +218,22 @@ button.reader-file-version-detail > span { display: flex; flex-wrap: wrap; align
   .reader-path-pop, #reader-info.calm-side { animation: none; }
 }
 
-/* Explicit Window choices keep corner resizing; Fit is the borderless resource. */
-#reader-dialog #reader-window[data-size="fit"] { resize: none; }
-#reader-dialog #reader-window:not([data-size="fit"]) { min-width: 240px; min-height: 200px; }
+/* Explicit Window choices keep corner resizing; Fit and Fill are the borderless resource. */
+#reader-dialog #reader-window:is([data-size="fit"], [data-size="fill"]) { resize: none; }
+#reader-dialog #reader-window:not([data-size="fit"]):not([data-size="fill"]) { min-width: 240px; min-height: 200px; }
+/* Fill, beside Fit in the pill: on while the page fills the window (the theme's pressed key). */
+#reader-dialog .zoom-pill .reader-fill[hidden], #reader-dialog .reader-zoom-menu .reader-fill-item[hidden] { display: none; }
+/* The view in use (Fit width, Fit page, Fill) is marked in the % popover; each fit shows its zoom. */
+#reader-dialog .reader-zoom-menu :is([data-reader-fit], .reader-fill-item)[aria-pressed="true"] { background: var(--surface-chosen); color: var(--ink); }
+#reader-dialog .reader-zoom-menu .fit-zoom { margin-left: auto; margin-right: 10px; color: var(--ink-2); font: 400 11px/1 var(--type-mono); font-variant-numeric: tabular-nums; }
+#reader-dialog .reader-zoom-menu .fit-zoom:empty { display: none; }
+#reader-dialog .reader-zoom-menu .fit-zoom:not(:empty) + .tk-kbd { margin-left: 0; }
 
 /* Expand (the Tinka actions toolbar): icon and label; the label goes at narrow widths, as Find's does. Its pressed look
    is the theme's pressed key (aria-pressed). */
 #reader-header .reader-expand { display: inline-flex; align-items: center; gap: 6px; }
 #reader-header .reader-expand svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-@media (max-width: 1100px) { #reader-header .reader-expand { width: var(--control-h); padding: 0; justify-content: center; } #reader-header .reader-expand-label { display: none; } }
+@media (max-width: 1100px) { #reader-header .reader-expand { width: var(--control-h); padding: 0; justify-content: center; } #reader-header :is(.reader-expand-label, .reader-expand > .keycap-printed) { display: none; } }
 /* The pill's − while expanded at the floor: unavailable (aria-disabled from its toolbar part), still reachable. */
 #reader-dialog .reader-footer .zoom-pill .tk-btn[aria-disabled="true"] { color: color-mix(in srgb, var(--ink-2) 40%, transparent); cursor: default; }
 #reader-dialog .reader-footer .zoom-pill .tk-btn[aria-disabled="true"]:is(:hover, :active) { background-color: transparent; box-shadow: none; translate: none; }

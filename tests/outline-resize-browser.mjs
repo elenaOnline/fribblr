@@ -39,11 +39,11 @@ try{
     assert.deepEqual(await geometry(),expected);
   };
   await shape.locator('.deco-body').click();
-  await toolbar.getByRole('button',{name:'Connect',exact:true}).waitFor();
+  await page.locator('.whiteboard-port').first().waitFor();  // the connection points stand around a selected shape
   assert.equal(await shape.locator('[data-decoration-resize]').count(),8);
   assert.equal(await shape.locator('button[data-decoration-resize]').count(),0);
-  assert.equal(await page.locator('.whiteboard-port').count(),0);
-  assert.equal(await toolbar.locator('button').count(),3);
+  assert.equal(await page.locator('.whiteboard-port').count(),4);
+  await toolbar.waitFor();
   assert.equal(await shape.locator('.deco-body').innerText(),'2');
 
   const drag=async(direction,dx,dy,shift=false)=>{
@@ -65,7 +65,6 @@ try{
     await page.keyboard.press('Control+z');await waitGeometry(expected);
   }
 
-  await toolbar.getByRole('button',{name:'Connect',exact:true}).click();
   const port=page.locator('.whiteboard-port[data-port-side=top]');
   await port.waitFor();
   const boundsAtZoom=()=>port.evaluate(el=>{

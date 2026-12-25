@@ -50,6 +50,10 @@ import {domSnap, noteSnap, noteMapping, notePreview, pageMapping, resolveFrame, 
 import {linkTree, pick, pickPoint, pickUnderline, ladder, describeTake, outlineOf, F_MIN} from './pointing-snap-tree.js';
 import {pixelSnap} from './pointing-snap-pixels.js';
 
+// The image a card shows, once it is the file itself: a large board shows small copies and pictures of its pages
+// (drawn-cards.js), and neither has the file's pixels to point in.
+const cardImage = area => { const img = area?.querySelector('img:not(.workspace-page-picture)'); return img?.naturalWidth > 0 && (!img.dataset.full || img.getAttribute('src') === img.dataset.full) ? img : null; };
+
 const TOOLS = [
   {id: 'marquee', label: 'Marquee', code: 'KeyM', keys: 'Alt+M', icon: '<rect x="3.5" y="4.5" width="13" height="11" rx="1" stroke-dasharray="2.4 2"/>'},
   {id: 'lasso', label: 'Lasso', code: 'KeyL', keys: 'Alt+L', icon: '<path d="M6.5 14.5C3.6 13.4 2.6 10.7 3.6 8.3 4.9 5.3 9 3.6 12.8 4.6c3.4.9 4.6 3.8 3 6.3-1.4 2.2-4.6 3.3-7.6 2.8"/><path d="M8.3 13.6c-.6 1.3-.3 2.6.9 3.1"/>'},
@@ -416,8 +420,8 @@ class PointingMode {
       const i = intersectRect(want, b); return i && i.w >= 1 && i.h >= 1 ? i : null;
     };
     const kind = kindOf(c.item), px = n => Math.max(0, Math.round(n));
-    const img = kind === 'image' && area.querySelector('img');
-    if (img?.naturalWidth > 0) {
+    const img = kind === 'image' && cardImage(area);
+    if (img) {
       // Where the picture's pixels are inside the <img> box (object-fit), as the crop reads them (pointing-crop.js).
       const shown = img.getBoundingClientRect(), nw = img.naturalWidth, nh = img.naturalHeight, fit = getComputedStyle(img).objectFit || 'fill';
       let cw = shown.width, ch = shown.height;
@@ -482,8 +486,8 @@ class PointingMode {
       this.sheet = r.sheet; this.ctx = r.ctx; this.sheet.hidden = false; this.sheet.dataset.tool = this.tool;
       // Zooming out never leaves the item while pointing (as on the board); leaving the mode gives it back.
       if (!this.savedReader || this.savedReader.key !== r.key) this.savedReader = {key: r.key, frame: info.frame, view: {...info.canvas.view}, fitted: info.canvas.fitted, expanded: !!info.canvas.expanded, scroll: r.scroll()};
-      // The composer now floats over the stage's foot: fit keeps the item above it (reader-canvas.js coverBottom), and
-      // the item can be moved up from under it.
+      // The composer now floats over the stage's foot: the item keeps its size and place, and can be moved up from
+      // under it (reader-canvas.js coverBottom).
       info.canvas.locked = true; info.canvas.gate?.reset?.(); if (info.canvas.resize) info.canvas.resize(); else info.canvas.apply?.();
     } else {
       const footer = document.querySelector('.canvas-footer');
@@ -521,6 +525,7 @@ class PointingMode {
     this.picker?.close();
     this.gallery.close(); this.pickMark(null);
     this.active = false;
+    clearTimeout(this.cardHoldTimer); this.holding = null; this.board.drawnCards?.release();
     pointingGuard.handler = null;
     this.readerKey?.setAttribute('aria-pressed', 'false');
     document.body.classList.remove('pointing-on');
@@ -685,6 +690,7 @@ class PointingMode {
     if (e.button !== 0 && !pan) return;
     this.setRaw(rawHeld(e));
     this.hoverSnap = null;
+    if (!pan) { this.holding = null; this.holdCard(this.thingAt(e.clientX, e.clientY, this.candidates(v), v)); }
     this.gesture = {id: e.pointerId, tool: this.tool, pan, x0: e.clientX, y0: e.clientY, lastX: e.clientX, lastY: e.clientY,
       start: p, at: this.stamp(e.timeStamp), t0: e.timeStamp, moved: false, len: 0, ext: 0, px: e.clientX, py: e.clientY,
       points: [[p.x, p.y]], list: pan ? null : this.candidates(v), version: 0};
@@ -719,7 +725,7 @@ class PointingMode {
       if (g.moved) {
         const dx = e.clientX - g.lastX, dy = e.clientY - g.lastY;
         // In the opened item a drag moves the content under the hand (its scroll), then the window (the reader's pan).
-        if (this.reader) { const left = this.reader.scrollBy(e.clientX, e.clientY, -dx, -dy); if (left.dx || left.dy) this.reader.info.canvas.panBy(-left.dx, -left.dy); this.schedule(); }
+        if (this.reader) { this.reader.move(e.clientX, e.clientY, -dx, -dy); this.schedule(); }
         else this.board.hooks.shiftViewport?.(dx, dy);
       }
       g.lastX = e.clientX; g.lastY = e.clientY;
@@ -999,7 +1005,7 @@ class PointingMode {
   }
   // The box a card's picture is drawn in (object-fit taken into account), in board units; null when it shows none.
   pictureBox(c) {
-    const img = c?.el?.querySelector?.('.workspace-card-preview img'); if (!img?.naturalWidth) return null;
+    const img = cardImage(c?.el?.querySelector?.('.workspace-card-preview')); if (!img) return null;
     const r = img.getBoundingClientRect(), fit = getComputedStyle(img).objectFit || 'fill', nw = img.naturalWidth, nh = img.naturalHeight;
     let w = r.width, h = r.height;
     if (fit === 'contain' || fit === 'scale-down' || fit === 'cover') { const k0 = (fit === 'cover' ? Math.max : Math.min)(r.width / nw, r.height / nh), k = fit === 'scale-down' ? Math.min(1, k0) : k0; w = nw * k; h = nh * k; }
@@ -1288,11 +1294,22 @@ class PointingMode {
   }
   // Ask the sources to get ready for a card or the opened item (once each).
   prepareFor(c) {
-    // A card by its element; the opened item by what it shows now (its frame stays as the user steps).
-    const shown = c?.reader ? this.reader?.current() : null, key = c?.reader ? shown?.img || shown?.doc : c?.el;
+    // A card by the page or the image it runs (which may only now have taken its picture's place); the opened item by what it shows now (its frame stays as the user steps).
+    const shown = c?.reader ? this.reader?.current() : null, key = c?.reader ? shown?.img || shown?.doc : c?.el?.querySelector('.workspace-card-preview iframe') || cardImage(c?.el) || c?.el;
     if (!key || this.prepared.has(key)) return;
     this.prepared.add(key);
     for (const s of this.snapSources) if (s.prepare && (!s.accepts || s.accepts(c))) { try { s.prepare(c); } catch {} }
+  }
+  // A card a large board draws as a picture brings its live page or its original image while it is pointed at
+  // (drawn-cards.js `hold`); until that is there, pointing names the item and the spot on it. `wait`: only once the
+  // pointer has stayed, so crossing a board starts no pages.
+  holdCard(c, wait = 0) {
+    const id = !this.reader && c?.kind === 'placement' ? c.id : null;
+    if (id === this.holding) return;
+    clearTimeout(this.cardHoldTimer); this.holding = id;
+    if (!id) return;
+    const hold = () => this.board.drawnCards?.hold(id, () => { if (!this.active) return; this.prepareFor({...c, el: this.world.querySelector(`.workspace-card[data-placement="${CSS.escape(id)}"]`) || c.el}); this.refreshSnap(); });
+    if (wait) this.cardHoldTimer = setTimeout(hold, wait); else hold();
   }
   // Each source's request for a gesture on one card (or inside the opened item), with the way back to board units.
   innerRequests(tool, hits, field, g = this.gestureGeometry(tool, field), {hover = false} = {}) {
@@ -1396,8 +1413,8 @@ class PointingMode {
       let sx = 0, sy = 0; try { sx = frame.contentWindow?.scrollX || 0; sy = frame.contentWindow?.scrollY || 0; } catch {}
       return {unit: 'page', frame, scale: k * v.zoom, toLocal: p => { const [x, y] = scr(p); return [(x - r.left) * k + sx, (y - r.top) * k + sy]; }, toBoard: ([x, y]) => brd([r.left + (x - sx) / k, r.top + (y - sy) / k])};
     }
-    const img = area?.querySelector('img');
-    if (img?.naturalWidth > 0) {
+    const img = cardImage(area);
+    if (img) {
       const shown = img.getBoundingClientRect(), nw = img.naturalWidth, nh = img.naturalHeight, fit = getComputedStyle(img).objectFit || 'fill';
       let cw = shown.width, ch = shown.height;
       if (fit === 'contain' || fit === 'scale-down' || fit === 'cover') { const k0 = (fit === 'cover' ? Math.max : Math.min)(shown.width / nw, shown.height / nh), k = fit === 'scale-down' ? Math.min(1, k0) : k0; cw = nw * k; ch = nh * k; }
@@ -1428,6 +1445,7 @@ class PointingMode {
       if (!this.active || this.gesture || !this.pointer) return;
       const v = this.view(), hit = this.thingAt(this.pointer.x, this.pointer.y, this.hoverList ||= this.candidates(v), v);
       if (hit) this.prepareFor(hit);
+      this.holdCard(hit, 120);
       let snap = null;
       if (hit && !this.raw && hit.kind === 'placement') {
         const p = this.toBoard(this.pointer.x, this.pointer.y, v);

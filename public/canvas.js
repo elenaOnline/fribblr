@@ -1,4 +1,5 @@
-import {writesReady} from './update-hold.js';
+import {setSlabZoom, setViewScale} from './view-scale.js';
+import {swapFetch, setPageVersion, waitForWritesIdle} from './update-hold.js';
 import {TileNotes} from './tile-ui.js';
 import {ProjectNavigator} from './navigator.js';
 import {mountAppearance} from './appearance.js';
@@ -8,12 +9,12 @@ import { openRemovalPrompt } from './agent-prompt.js';
 import { WorkspaceBoard } from './workspace-board.js';
 import { contentURL, enableOrganization, makeDialog } from './workspace.js';
 import { validTextAnchor } from './markdown-document.js';
-import {bindCommitShortcut,commitShortcutLabel,setCommitHint} from './interaction.js';
-import {clampZoom, FIT_MAX_ZOOM, LARGE_BOARD_ZOOM, sameView, sliderFromZoom, zoomFromSlider, stepSliderZoom, wheelZoomFactor, wheelSource, zoomOutGate, boardZoomFloor} from './canvas-zoom.js';
+import {bindCommitShortcut,setCommitHint} from './interaction.js';
+import {clampZoom, FIT_MAX_ZOOM, mapWantedByBoard, sameView, sliderFromZoom, zoomFromSlider, stepSliderZoom, wheelZoomFactor, wheelSource, zoomOutGate, boardZoomFloor} from './canvas-zoom.js';
 import {LeaveBand} from './leave-band.js';
 import {BoardMap} from './board-map.js';
 import {decorationBounds} from './whiteboard-geometry.js';
-import {ReaderCanvas, contentScrolls} from './reader-canvas.js';
+import {ReaderCanvas, contentScrolls, STEADY_PAUSE} from './reader-canvas.js';
 import {ReaderResourceSurface} from './reader-resource-surface.js';
 import {ReaderPath} from './reader-path.js';
 import {trapTab, rememberOpener, openerToReturnTo} from './reader-dialog.js';
@@ -22,12 +23,16 @@ import {headerToolbar,setItemDisabled} from './header-toolbar.js';
 import './vendor/ui-sdk/web/pagination.js';
 import {isMacPlatform, readerCommand, stepModifierLabel} from './reader-keys.js';
 import {boardStepCommand, boardStepTarget, isSteppable} from './board-step.js';
+import {stepSequence} from './reading-order.js';
 import {quietPointerFocus} from './pointer-focus.js';
+import {readerFocus} from './reader-focus.js';
+import {closeLayer, nativeLayer} from './page-layers.js';
 import {voteTotals} from './feedback.js';
 import {markKind} from './kinds.js';
 import './keycaps.js';
 import {followVisibility, setPressed, onPress} from './ui-toolbar.js';
 import {inPopup, openOnArrowDown, guardMenu, menuRadioGroup, sharedMenu, openMenu, menuItem, menuLink, menuSeparator, openOnChecked} from './popups.js';
+import {sdkPopupOpen} from './ui-sdk.js';
 import {segmentedHTML, setSegmented, focusSegmented} from './ui-segmented.js';
 import {tips, setTip} from './tips.js';
 import {fileVersion, fileVersions, modifiedTime, nearbyFileVersions} from './version-stack.js';
@@ -43,7 +48,7 @@ const dialog = $('reader-dialog');
 const slider = $('zoom-slider');
 const sizeMenu = $('size-menu');
 const geometry = { pad: 70, gap: 68, cardWidth: 1000, rowHeight: 1220 };
-const SIZE_NAMES = { fit: 'Fit', custom: 'Custom', compact: 'Compact', standard: 'Standard', wide: 'Wide' };
+const SIZE_NAMES = { fill: 'Fill', fit: 'Saved size', custom: 'Custom', compact: 'Compact', standard: 'Standard', wide: 'Wide' };
 const boardMatch = location.pathname.match(/^\/boards\/([a-z0-9][a-z0-9-]*)\/?$/);
 const boardId = boardMatch?.[1];
 const boardApi = `/api/boards/${encodeURIComponent(boardId || '')}`;
@@ -63,6 +68,8 @@ let appConfig;
 let rounds = [];
 let revisions = {};
 let all = [];
+// A graph board's Tinkas in the order Next follows (reading-order.js); `all` keeps the saved order.
+let steps = [];
 let currentRound = 0;
 let zoom = .5;
 let notes = {};
@@ -144,6 +151,7 @@ function replaceFrame(frame, url) {
 function readRound() {
   all = rounds.flatMap((round, row) => (round.concepts || []).map((concept, col) => ({ ...concept, round: round.id, row, col, key: concept.key || `${round.id}/${concept.id}` })));
   if (graph) { const order=graph.snapshot.reviewOrder;all.sort((a,b)=>order.indexOf(a.placement.id)-order.indexOf(b.placement.id)); }
+  if (graph) { const place = new Map(stepSequence(graph.snapshot, new Set(all.map(c => c.placement.id))).map((id, index) => [id, index])); steps = [...all].sort((a, b) => place.get(a.placement.id) - place.get(b.placement.id)); }
 }
 
 async function fetchBoard() {
@@ -151,7 +159,7 @@ async function fetchBoard() {
   if (!response.ok) throw new Error(`Board metadata unavailable (${response.status})`);
   const data = await response.json();
   if (data.schemaVersion === 2) {
-    if (!graph) graph = new WorkspaceBoard(appConfig, data, { concepts:()=>all, active:()=>active, zoom:()=>zoom, shiftOrigin:(dx,dy)=>{if(dx||dy){view.x-=dx*zoom;view.y-=dy*zoom;resting=false;shiftSavedViews(dx,dy);}}, shiftViewport:(dx,dy)=>{if(dx||dy)moveView(view.x+dx,view.y+dy);}, holdView:()=>{resting=false;}, revealPlacements:revealPlacements, revealTarget:placement=>{const fit=Math.min((viewport.clientWidth-80)/placement.width,(viewport.clientHeight-80)/placement.height,1);changeZoom(fit);const rect=world.getBoundingClientRect(),region=viewport.getBoundingClientRect();moveView(view.x+region.left+viewport.clientWidth/2-(rect.left+(placement.x+graph.origin.x+placement.width/2)*zoom),view.y+region.top+viewport.clientHeight/2-(rect.top+(placement.y+graph.origin.y+placement.height/2)*zoom));}, preview:(c,version)=>previewHref(c,version,'paper',100,versionStamp(version,liveSnapshot?.items?.[c.graphItem.id])), layout:()=>{ if(resting)rest();else applyView(); contentChanged(); }, mode:mode=>{ if(mode==='canvas'){zoom=1;settleCushion();}else{viewport.scrollLeft=0;viewport.scrollTop=0;} requestAnimationFrame(syncMapAvailability); }, fit:(kind,area)=>runFit(kind==='smart'?smartFitTarget():kind,area), toggleMap:()=>setMapOpen(!boardMap.visible,{remember:true}), reloadReader:()=>loadRevision(), saveStatus:setSaveStatus, openOwner:()=>{const c=graph.ownerConcept();if(c)openReader(c.key);}, closeReader:()=>closeReader(), flushNotes:flushNoteEdits, liveReady:()=>{void drainLiveUpdates().catch(()=>{});}, data:acceptGraphData, editNote:(key,anchor)=>openTileNote(key,anchor), readerChanged:()=>{if(active&&dialog.open)renderReaderChrome();}, currentView:()=>({zoom,x:view.x,y:view.y,resting,round:rounds[currentRound]?.id}), zoomOutChanged:()=>{boardMinusState=null;applyView();}, viewOnly:overview });
+    if (!graph) graph = new WorkspaceBoard(appConfig, data, { concepts:()=>all, active:()=>active, zoom:()=>zoom, shiftOrigin:(dx,dy)=>{if(dx||dy){view.x-=dx*zoom;view.y-=dy*zoom;resting=false;shiftSavedViews(dx,dy);}}, shiftViewport:(dx,dy)=>{if(dx||dy)moveView(view.x+dx,view.y+dy);}, holdView:()=>{resting=false;}, revealPlacements:revealPlacements, frame:placements=>{const to=fitSelectionView(placements,fitArea(),1);if(to){zoom=to.zoom;moveView(to.x,to.y);}}, revealTarget:placement=>{const fit=Math.min((viewport.clientWidth-80)/placement.width,(viewport.clientHeight-80)/placement.height,1);changeZoom(fit);const rect=world.getBoundingClientRect(),region=viewport.getBoundingClientRect();moveView(view.x+region.left+viewport.clientWidth/2-(rect.left+(placement.x+graph.origin.x+placement.width/2)*zoom),view.y+region.top+viewport.clientHeight/2-(rect.top+(placement.y+graph.origin.y+placement.height/2)*zoom));}, preview:(c,version)=>previewHref(c,version,'paper',100,versionStamp(version,liveSnapshot?.items?.[c.graphItem.id])), layout:()=>{ if(resting)rest();else applyView(); contentChanged(); }, mode:mode=>{ if(mode==='canvas'){zoom=1;settleCushion();}else{viewport.scrollLeft=0;viewport.scrollTop=0;} requestAnimationFrame(syncMapAvailability); }, fit:(kind,area)=>runFit(kind==='smart'?smartFitTarget():kind,area), toggleMap:()=>setMapOpen(!boardMap.visible,{remember:true}), reloadReader:()=>loadRevision(), saveStatus:setSaveStatus, fitFoot:() => fitFooter(), openOwner:()=>{const c=graph.ownerConcept();if(c)openReader(c.key);}, closeReader:()=>closeReader(), flushNotes:flushNoteEdits, liveReady:()=>{void drainLiveUpdates().catch(()=>{});}, data:acceptGraphData, editNote:(key,anchor)=>openTileNote(key,anchor), readerChanged:()=>{if(active&&dialog.open)renderReaderChrome();}, currentView:()=>({zoom,x:view.x,y:view.y,resting,round:rounds[currentRound]?.id}), zoomOutChanged:()=>{boardMinusState=null;applyView();}, viewOnly:overview });
     graph.hooks.revealBox = revealBox;
     graph.hooks.restoreView = restoreBoardView;
     // Pointing mode's zoom chords (⌥= ⌥− ⌥0 ⌥1, pointing-mode.js): the board's own steps, 100% and fit, announced.
@@ -159,6 +167,8 @@ async function fetchBoard() {
     // Pointing inside the opened item (pointing-reader.js): what the reader shows, and its view.
     graph.hooks.reader = readerPointing;
     if (overview) graph.mode = 'canvas';
+    // Known pictures first, so a large board does not start every page just to stop it again.
+    else if (graph.mode === 'canvas' && !board) await Promise.race([graph.drawnCards.first(data), new Promise(resolve => setTimeout(resolve, 1500))]);
     return graph.adapt(data);
   }
   if (!Array.isArray(data.rounds)) throw new Error('The board manifest is invalid.');
@@ -171,7 +181,8 @@ async function loadAppTitle() {
   const config = await response.json();
   if (!config.workspaceId || !config.projectLabel) throw new Error('Workspace identity unavailable.');
   appConfig = config;
-  projectNavigator ||= new ProjectNavigator(config,{boardId,beforeNavigate:async()=>{if(graph){if(await graph.saveReview([], {})===false)throw Error('Save or retry your feedback before leaving.');}else await flushNoteEdits();saveNavigatorView();},reveal:id=>graph?.revealPlacement(id),outline:()=>graph?.outline?.()||[],selection:()=>[...(graph?.selection||[])]}).mount(document.querySelector('#canvas-header .brand'));
+  setPageVersion(config.version);
+  projectNavigator ||= new ProjectNavigator(config,{boardId,beforeNavigate:async()=>{if(graph){if(await graph.saveReview([], {})===false)throw Error('Save or retry your feedback before leaving.');}else await flushNoteEdits();saveNavigatorView();},board:{reveal:id=>graph?.revealPlacement(id),revealRun:ids=>graph?.revealRun(ids),revealDrawing:id=>graph?.revealDrawing(id),fit:()=>{if(dialog.open)closeReader();if(graph?.mode==='canvas')fitBoard();},dim:ids=>graph?.dimOthers(ids),point:id=>graph?.pointOut(id),busy:()=>!!(pointers.size||graph?.pointerGesture||graph?.decorationGesture),selection:()=>[...(graph?.selection||[])]}}).mount(document.querySelector('#canvas-header .brand'));
   workspaceId = config.workspaceId;
   appTitle = `fribblr / ${config.projectLabel}`;
   const prefix = `tinka/${config.workspaceId}/${boardId}`;
@@ -196,13 +207,13 @@ function updateMetadata() {
   $('board-number').hidden = !boardNumber;
   setTip($('board-title'), title);
   if (active) renderReaderChrome();
-  $('board-description').textContent = board.description || 'Working experiments and the questions they invite.';
-  $('experiment-count').textContent = `${all.length} ${all.length === 1 ? 'experiment' : 'experiments'}`;
+  $('board-description').textContent = board.description || 'Working pages and the questions they invite.';
+  $('experiment-count').textContent = `${all.length} ${all.length === 1 ? 'item' : 'items'}`;
   $('round-count').textContent = `${rounds.length} ${rounds.length === 1 ? 'exploration' : 'explorations'}`;
 }
 
 function buildCanvas() {
-  if (graph) { graph.build(all); wireReaderReview(); updateMetadata(); renderNav(); applyNotes(); projectNavigator?.refresh?.(); if (!landed) { landed = true; requestAnimationFrame(landFromChild); } return; }
+  if (graph) { graph.build(all); wireReaderReview(); updateMetadata(); renderNav(); applyNotes(); if (!landed) { landed = true; requestAnimationFrame(landFromChild); } return; }
   const retainedLegacy=new Map([...world.querySelectorAll(".concept-card")].map(card=>[card.dataset.key,card.querySelector("iframe")]));
   const cards = round => all.filter(concept => concept.round === round.id).map(concept => {
     const previewSource=previewHref(concept,null,concept.tone==='night'?'night':'paper');
@@ -274,9 +285,12 @@ function sharpenAfterZoom() {
 function applyView() {
   if (graph?.mode === 'grid') { plane.style.transform='none'; world.style.transform='none'; syncViewChrome(); return; }
   Object.assign(view, clampView(view));
+  // Read before anything is written: afterwards each read would lay the board out again.
+  const size = { width: viewport.clientWidth, height: viewport.clientHeight };
   plane.style.transform = `translate(${Math.round(view.x)}px, ${Math.round(view.y)}px)`;
   world.style.transform = `scale(${zoom})`;
   sharpenAfterZoom();
+  graph?.drawnCards.moved({ x: view.x, y: view.y, zoom, ...size });
   const percent = Math.round(zoom * 100);
   slider.value = String(sliderFromZoom(zoom));
   slider.setAttribute('aria-valuetext', `${percent} percent`);
@@ -489,7 +503,7 @@ function revealBox(box, { padding = 24 } = {}) {
   const area = fitArea();
   // The floating footer and the edit tools rail sit over the canvas's bottom edge: the revealed item stays clear of both.
   const bottom = viewport.getBoundingClientRect().bottom;
-  const bottomInset = Math.max(0, ...[document.querySelector('.canvas-footer'), document.getElementById('edit-tools')]
+  const bottomInset = Math.max(0, ...[".canvas-footer", "#edit-tools", "#edit-tools-handle"].map(name => document.querySelector(name))
     .filter(el => el && !el.hidden && el.getClientRects().length).map(el => bottom - el.getBoundingClientRect().top));
   const left = view.x + (box.x + graph.origin.x) * zoom, top = view.y + (box.y + graph.origin.y) * zoom;
   const width = box.width * zoom, height = box.height * zoom;
@@ -521,7 +535,9 @@ function revealPlacements(placements) {
   if (Math.abs(dx)>.5 || Math.abs(dy)>.5) moveView(view.x+dx,view.y+dy);
 }
 
-// Fits use the canvas left of an open board map on desktop widths.
+// Fits use the canvas left of an open board map on desktop widths. A resting map is
+// faint and click-through, but it turns solid as the pointer approaches, so fitted
+// work kept clear of it never has the map rise over it when you reach for it.
 function fitArea() {
   const right = boardMap?.visible && innerWidth > 720 ? boardMap.el.offsetWidth + 24 : 0;
   return { width: Math.max(160, viewport.clientWidth - right), height: viewport.clientHeight };
@@ -747,12 +763,19 @@ function readerState() {
 }
 
 // Back and Forward render the state in the URL; they never add entries of their own.
+// An older link to a board's tile: open the board, not the tile's empty page.
+function openTileBoard(key) {
+  const item = (all.find(item => item.key === key) || graph?.ownerConcept(key) || graph?.aliasConcept(key))?.graphItem;
+  if (!item?.childBoardId || item.content) return false;
+  location.replace(`/boards/${encodeURIComponent(item.childBoardId)}/`);
+  return true;
+}
 function route() {
   if (!board || location.hash === routedHash) return;
   const state = parseHash();
   if (state.invalid) commitHistory({ view: 'board', round: null }, 'replace');
   routedHash = location.hash;
-  if (state.view === 'experiment') { openReader(state.key, state.revision, { history: 'replace' }); return; }
+  if (state.view === 'experiment') { if (!openTileBoard(state.key)) openReader(state.key, state.revision, { history: 'replace' }); return; }
   if (dialog.open || active) { closeReader({ history: 'none' }); return; }
   const row = rounds.findIndex(round => round.id === state.round);
   if (row >= 0) showRow(row);
@@ -817,6 +840,11 @@ const readerCanvas = new ReaderCanvas(readerStage, $('reader-plane'), $('reader-
   reserveBottom: () => { const pill = dialog.querySelector('.reader-footer .zoom-pill'); return pill ? pill.offsetHeight + 20 : 0; },
   // Pointing inside the item: its composer floats over the stage's foot (pointing-reader.js keeps this up to date).
   coverBottom: () => { const bar = dialog.querySelector('.pointing-bar'); if (!bar || bar.hidden) return 0; const s = readerStage.getBoundingClientRect(), b = bar.getBoundingClientRect(); return b.height ? Math.max(0, s.bottom - b.top + 12) : 0; },
+  // A filled page stops short of the open Inspector, which floats over the stage's right edge
+  // (on a phone the Inspector covers the width, so the page keeps it). Its own width: it slides in, so its place moves.
+  reserveRight: () => innerWidth <= 720 || !readerInspector.isOpen || !readerInfo.offsetWidth ? 0 : readerInfo.offsetWidth + 16,
+  onLeaveFill: () => setReaderSize('fit', { rest: false }),
+  onReturnFill: () => setReaderSize('fill'),
 });
 const readerResource = new ReaderResourceSurface($('active-reader'), {
   isActive: () => dialog.open,
@@ -825,12 +853,14 @@ const readerResource = new ReaderResourceSurface($('active-reader'), {
 // Writes only what changed: this runs on every zoom and pan frame.
 let readerMinusState = '';
 function syncReaderZoom(view) {
+  // The pill names the fit in use, which changes with the zoom and with the stage's shape.
+  renderFitControls();
   const percent = Math.round(view.zoom * 100);
   const toggle = $('reader-zoom-toggle');
   if (toggle.textContent !== `${percent}%`) { toggle.textContent = `${percent}%`; toggle.setAttribute('aria-label', `Zoom ${percent}%, zoom and view options`); }
   const input = $('reader-zoom-slider');
-  // The slider runs from the floor (the fitted view) up: there is nothing below it to zoom to.
-  const min = String(sliderFromZoom(readerCanvas.floor));
+  // The slider runs from the lowest zoom that can be chosen (the floor; 25% for a filled page) up.
+  const min = String(sliderFromZoom(readerCanvas.lowest()));
   if (input.min !== min) input.min = min;
   input.value = String(sliderFromZoom(view.zoom));
   input.setAttribute('aria-valuetext', `${percent} percent`);
@@ -854,7 +884,7 @@ function setReaderExpanded(on, { announce = true } = {}) {
   readerCanvas.setExpanded(on);
   if (announce) announceReaderView(on ? 'Expanded: zoom out is off' : 'Expand off');
 }
-// Zooming out past the fitted view: back to the board this Tinka lives on, the board view the user opened it from, its card selected (landOnCard).
+// Zooming out past the floor (reader-canvas.js floorRule): back to the board this item lives on, the board view the user opened it from, its card selected (landOnCard).
 function leaveToBoard() {
   if (!dialog.open || !active) return;
   closeReader({ land: true });
@@ -870,7 +900,8 @@ function readerPointing() {
   return { dialog, stage: readerStage, plane: $('reader-plane'), window: $('reader-window'), frame: $('active-reader'), canvas: readerCanvas,
     key: active.key, item: active.graphItem || null, placement: active.placement || null, title: active.name,
     version: versions.length > 1 ? { id: activeVariantId, name: shown?.name || activeVariantId } : null,
-    zoom: (key, repeat) => runReaderCommand({ '+': 'zoom-in', '-': 'zoom-out', '0': 'actual-size', fit: 'fit' }[key], { repeat }) };
+    // Fit shows all of the item and keeps the window it is in (F would switch it, and lay a filled page out again under the marks).
+    zoom: (key, repeat) => { if (key !== 'fit') return runReaderCommand({ '+': 'zoom-in', '-': 'zoom-out', '0': 'actual-size' }[key], { repeat }); readerCanvas.toFloor(); announceReaderView(`All of the item in view, zoom ${Math.round(readerCanvas.view.zoom * 100)}%`); return true; } };
 }
 function pointingFollows() { graph?.pointing?.readerChanged?.(); }
 // Opening a Tinka leaves focus on Tinka's canvas, not inside the content, so its keys work at once.
@@ -887,34 +918,96 @@ function sendPreferences() {
   $('active-reader').contentWindow?.postMessage({ type: 'reader-preferences', theme: readerView.theme, scale: readerView.type }, location.origin);
 }
 
-// Window size and Version live in the % menu.
+// Pages and documents open at Fit width (their width in view, from the top; pan or scroll for
+// the rest). Images and other media open at the fit their shape calls for: Fit width unless Fit
+// page shows nearly as much (ReaderCanvas.defaultFit, shapeFit in reader-canvas.js). PDFs and
+// video take the stage's size, so both fits are the same. The % menu offers both fits.
+const FIT_WIDTH_KINDS = new Set(['html', 'markdown', 'note', 'text', 'url']);
+function readerFitMode() {
+  return active && FIT_WIDTH_KINDS.has(descriptor(active, currentVariant()).kind) ? 'width' : 'page';
+}
+const FIT_NAMES = { width: 'Fit width', page: 'Fit page' };
+const setText = (element, text) => { if (element.textContent !== text) element.textContent = text; };
+const setAttr = (element, name, value) => { if (element.getAttribute(name) !== value) element.setAttribute(name, value); };
+const FIT_ICONS = {
+  page: '<path d="M3.5 7.5v-4h4M16.5 7.5v-4h-4M3.5 12.5v4h4M16.5 12.5v4h-4"/>',
+  width: '<path d="M3.5 4.5v11M16.5 4.5v11M6.5 10h7M8.5 8 6.5 10l2 2M11.5 8l2 2-2 2"/>',
+};
+const otherFit = mode => mode === 'width' ? 'page' : 'width';
+// The pill's Fit names the fit in use (pressed), or while zoomed or filled the fit it goes back
+// to; clicking it (or F) switches to the other fit. The % menu offers both with their zoom,
+// Fit width on ⇧1 and Fit page on ⇧2, and marks the one in use.
+function renderFitControls() {
+  const used = readerCanvas.fitInUse(), shown = used || readerCanvas.currentFit(), zooms = readerCanvas.fitZooms();
+  const same = readerCanvas.sameFits(), to = same ? shown : otherFit(shown), pct = mode => `${Math.round(zooms[mode] * 100)}%`;
+  const fit = $('reader-fit');
+  setText(fit.querySelector('.fit-label'), FIT_NAMES[shown]);
+  setAttr(fit, 'aria-label', FIT_NAMES[shown]);
+  setAttr(fit, 'aria-pressed', String(!!used));
+  const icon = fit.querySelector('svg');
+  if (icon.dataset.fit !== shown) { icon.innerHTML = FIT_ICONS[shown]; icon.dataset.fit = shown; }
+  const tip = readerView.size === 'fill'
+    ? `Show it at its saved size, ${shown === 'width' ? 'fitted to the width' : 'all of it in view'}`
+    : !used ? `${readerCanvas.fitted ? FIT_NAMES[shown] : `Back to ${FIT_NAMES[shown]}`} (${pct(shown)})`
+      : same ? `Showing ${FIT_NAMES[used]} (${pct(used)}); width and page are the same here`
+        : `Showing ${FIT_NAMES[used]} (${pct(used)}) · click for ${FIT_NAMES[to]} (${pct(to)})`;
+  setTip(fit, tip);
+  document.querySelectorAll('#reader-zoom-menu [data-reader-fit]').forEach(item => {
+    const mode = item.dataset.readerFit;
+    setAttr(item, 'aria-pressed', String(mode === used));
+    setText(item.querySelector('.fit-zoom'), readerView.size === 'fill' ? '' : pct(mode));
+  });
+}
+
+// HTML can fill the window below the header, laid out at its real size, as Open standalone shows it.
+function readerFillable() {
+  return !!active && descriptor(active, currentVariant()).kind === 'html';
+}
+
+// A row of a % popover that comes and goes: hidden, and out of its toolbar's arrow order (followVisibility can't serve a
+// toolbar inside a closed popover: nothing in it is rendered until it opens, after the SDK has chosen where focus starts).
+function setRowOff(row, off) {
+  row.hidden = off;
+  const part = row.closest('ui-toolbar-button');
+  part.disabled = off;
+  if (off) part.setAttribute('focusable-when-disabled', 'false'); else part.removeAttribute('focusable-when-disabled');
+}
+// Window size and Version live in the % menu; Fill sits beside Fit in the pill.
 function renderSizeControls() {
   const viewer = $('reader-window');
   const size = readerView.size;
   const customText = `${Math.round(viewer.offsetWidth)} × ${Math.round(viewer.offsetHeight)}`;
   const variant = currentVariant();
-  setSegmented(sizeMenu.querySelector('.reader-sizes'), SIZE_NAMES[size] && size !== 'custom' ? size : null);
+  const fillable = readerFillable();
+  setSegmented(sizeMenu.querySelector('.reader-sizes'), SIZE_NAMES[size] && !['custom', 'fill'].includes(size) ? size : null);
   sizeMenu.querySelector('[data-size="custom"]').setAttribute('aria-pressed', String(size === 'custom'));
   sizeMenu.querySelector('[data-size="custom"]').hidden = size !== 'custom';
+  for (const fill of [$('reader-fill'), $('reader-fill-item')]) {
+    fill.hidden = !fillable;
+    setPressed(fill, size === 'fill');
+  }
+  setRowOff($('reader-fill-item'), !fillable);
+  renderFitControls();
   $('custom-size').textContent = customText;
   setTip($('reader-zoom-toggle'), `Zoom and view · Window: ${SIZE_NAMES[size]}${size === 'custom' ? ` ${customText}` : ''}${variant ? ` · Version: ${variant.name}` : ''}`);
 }
 
-function setReaderSize(size) {
+function setReaderSize(size, { rest = true } = {}) {
   const viewer = $('reader-window');
-  readerView.size = SIZE_NAMES[size] ? size : 'fit';
+  readerView.size = SIZE_NAMES[size] && (size !== 'fill' || readerFillable()) ? size : 'fit';
+  readerCanvas.setFill(readerView.size === 'fill');
   if (readerView.size !== 'custom') {
     viewer.style.removeProperty('width');
     viewer.style.removeProperty('height');
     viewer.dataset.size = readerView.size;
   }
-  // A chosen Window size can be dragged from its corner, and says so; Fit (1.4's resource surface, no corner) has no hint.
+  // A chosen Window size can be dragged from its corner, and says so; the borderless views (the saved size and Fill) have no corner and no hint.
   // The hint is the delegate's (tips.js; the window is a tooltip zone, so its frame is never wrapped): it shows over the
   // window's own box, not over the page in its frame, as a native title did. An empty hint shows nothing.
-  viewer.dataset.tip = readerView.size === 'fit' ? '' : 'Drag the lower-right corner to resize';
+  viewer.dataset.tip = ['fit', 'fill'].includes(readerView.size) ? '' : 'Drag the lower-right corner to resize';
   renderSizeControls();
-  // A new window size shows whole again; canvas zoom never reflows it.
-  if (dialog.open) readerCanvas.rest();
+  // A new window size shows whole again (Fill at 100%); canvas zoom never reflows a fixed size.
+  if (dialog.open && rest) readerCanvas.rest();
 }
 
 function setTheme(theme, send = true) {
@@ -939,8 +1032,8 @@ readerZoomPopover.addEventListener('openchange', event => {
   if (!event.detail.value) return;
   renderSizeControls();
   // A preset below the floor (Zoom to 50% on a Tinka that fits at 90%) has nothing to show: unavailable, still reachable.
-  const floor = readerCanvas.floorZoom();
-  for (const row of $('reader-zoom-menu').querySelectorAll('[data-reader-zoom]:not([data-reader-zoom="fit"])')) {
+  const floor = readerCanvas.lowest();
+  for (const row of $('reader-zoom-menu').querySelectorAll('[data-reader-zoom]:not([data-reader-zoom="fit"],[data-reader-zoom="fill"])')) {
     const part = row.closest('ui-toolbar-button'), off = Number(row.dataset.readerZoom) < floor * (1 - 1e-3);
     if (part) part.disabled = off; else row.setAttribute('aria-disabled', String(off));
   }
@@ -1003,11 +1096,11 @@ function syncReaderNotes() {
   if (!active) return;
   const note = notes[active.key]?.note || '';
   const field = $('reader-note');
-  // Always follow a change of experiment, even mid-typing; otherwise keep the caret where the user is typing.
+  // Always follow a change of item, even mid-typing; otherwise keep the caret where the user is typing.
   if (noteFieldKey !== active.key || (field.value !== note && document.activeElement !== field)) { field.value = note; noteFieldKey = active.key; }
   const hasNote = Boolean(note.trim());
   document.querySelector('.note-dot').hidden = !hasNote;
-  $('notes-toggle').setAttribute('aria-label', hasNote ? 'Notes (this experiment has a note)' : 'Notes');
+  $('notes-toggle').setAttribute('aria-label', hasNote ? 'Notes (this item has a note)' : 'Notes');
   const starred = Boolean(notes[active.key]?.star);
   setTip($('reader-star'), starred ? 'Favorite · remove from favorites' : 'Favorite');
 }
@@ -1043,35 +1136,39 @@ function loadRevision({ focus = false } = {}) {
   readerCanvas.fitted = true;
   const kind = descriptor(active, variant).kind;
   const viewport = active.placement?.presentation?.viewport;
+  readerCanvas.setFitMode(readerFitMode());
   // Documents retain native scrolling; visual resources use their authored viewport.
   readerCanvas.setResourceSize(...(['html', 'image'].includes(kind)
     ? [viewport?.width || 1000, viewport?.height || 720] : [null, null]));
   if (dialog.open) readerCanvas.rest();
-  $('active-reader').title = `${descriptor(active, variant).name} experiment`;
+  $('active-reader').title = `Item: ${descriptor(active, variant).name}`;
   const standalone = standaloneHref(active, variant);
   $('reader-standalone').hidden = !standalone;
   if (standalone) $('reader-standalone').href = standalone;
   const auto = fileVersion(active.graphItem, activeVariantId);
   activeRevision = active.graphItem ? versionStamp(auto, liveSnapshot?.items?.[active.graphItem.id]) : liveSnapshot?.concepts?.[activeSourceKey()]?.revision || null;
-  $('reader-update').textContent = auto ? `Files changed · Reload ${auto.name}` : 'New version available · Reload experiment';
+  $('reader-update').textContent = auto ? `Files changed · Reload ${auto.name}` : 'New version available · Reload item';
   $('reader-update').hidden = true;
   const href = previewHref(active, variant, readerView.theme, readerView.type, activeRevision || auto?.modifiedAt || 'initial', true);
   readerResource.reset(href);
   replaceFrame($('active-reader'), href);
+  coverOpening();
   if (focus) focusTinka();
   pointingFollows();
 }
 
+// The Grid lays Tinkas out in the saved order, so stepping follows that there.
+function stepList() { return graph.mode === 'grid' ? all : steps; }
 // Stepping skips reserved and building slots, and board-only Tinkas (those open their board).
 function readerSequence() {
-  if (graph) return all.filter(c => c.key === active?.key || isSteppable(c.graphItem));
+  if (graph) return stepList().filter(c => c.key === active?.key || isSteppable(c.graphItem));
   return all.filter(concept => concept.key === active?.key || !['reserved', 'building'].includes(liveSnapshot?.concepts?.[concept.key]?.state));
 }
 
 const READER_KINDS = { html: 'Prototype', image: 'Image', markdown: 'Document', pdf: 'PDF', video: 'Video', audio: 'Audio', note: 'Note', text: 'Text', url: 'Link', file: 'File' };
 function readerKind(concept) {
   const item = concept?.graphItem;
-  if (!item) return { html: 'Prototype', image: 'Image', markdown: 'Document', pdf: 'PDF', video: 'Video' }[concept?.kind || 'html'] || 'Experiment';
+  if (!item) return { html: 'Prototype', image: 'Image', markdown: 'Document', pdf: 'PDF', video: 'Video' }[concept?.kind || 'html'] || 'Item';
   return item.category || READER_KINDS[item.content?.kind] || (item.childBoardId ? 'Board' : 'Idea');
 }
 function readerBoardTitle() { return board?.title || 'Untitled board'; }
@@ -1175,11 +1272,14 @@ function openReader(key, revision = null, { history: mode = 'push', focus = 'tin
   if (opening) {
     setTheme(active.tone === 'night' ? 'night' : 'paper', false);
     setType(100, false);
-    setReaderSize('fit');
     setReaderMenuOpen(false);
     setReaderInfoOpen(false);
     setNotesOpen(notesOpen, { focus: false });
   }
+  // Each Tinka or version opens in its default view: HTML fills the window, other kinds fit
+  // (documents their width; images by shape, mostly their width; PDFs and video all of them).
+  // A chosen Window size (Compact, Standard, Wide, Custom) carries over while stepping.
+  if (opening || ['fill', 'fit'].includes(readerView.size)) setReaderSize('fill');
   renderRevisionOptions();
   renderReaderHeader();
   renderSizeControls();
@@ -1456,6 +1556,8 @@ function setReaderInfoOpen(open, { focus = false, opener = null } = {}) {
   $('reader-info-toggle').setAttribute('aria-expanded', String(open));
   if (open) readerInspector.open({ opener, focus }); else readerInspector.close();
 }
+// A filled page lays out beside the open Inspector (reserveRight), however it opened or closed.
+new ResizeObserver(() => { if (dialog.open && readerCanvas.fill) readerCanvas.resize(); }).observe(readerInfo);
 async function readerCopy(text, done) {
   let message = done;
   try { await navigator.clipboard.writeText(text); }
@@ -1495,17 +1597,18 @@ function readerShortcuts() {
   return makeDialog('Keyboard shortcuts', `<p>Use these keys on an opened item. Text fields keep their own keys, and so does content you are working in.</p>
     <dl><dt>${MOD}← · ${MOD}→</dt><dd>Previous · next item on this board (also while local content has focus)</dd>
     <dt>[ · ] or K · J</dt><dd>Previous · next item</dd>
-    <dt>← · →</dt><dd>Previous · next, while fribblr (not the content) has focus and all of it is in view</dd>
-    <dt>Arrows · Shift-arrows</dt><dd>Pan, while zoomed in past fit (a screenful with Shift)</dd>
+    <dt>← · →</dt><dd>Previous · next, while fribblr (not the content) has focus and the item is at Fit width or Fit page, or wholly in view</dd>
+    <dt>Arrows · Shift-arrows</dt><dd>Pan, while part of the item is out of view (a screenful with Shift)</dd>
     <dt>${MOD}↑ · Escape</dt><dd>Up to the board</dd>
     <dt>${MOD}↓</dt><dd>Down into this item's own board, when it has one</dd>
-    <dt>F · Shift-1</dt><dd>Fit this item</dd>
-    <dt>0 or Shift-0 · + · −</dt><dd>Zoom to 100% · zoom in · zoom out; at fit, − shows a blue band at the edge and a second − goes back to the board</dd>
+    <dt>F</dt><dd>Switch between Fit width and Fit page (back to the fit, when zoomed)</dd>
+    <dt>Shift-1 · Shift-2</dt><dd>Fit width · Fit page</dd>
+    <dt>0 or Shift-0 · + · −</dt><dd>Zoom to 100% · zoom in · zoom out. With all of the item in view (a page that fills the window: at 100%), − shows a blue band at the edge and a second − goes back to the board</dd>
     <dt>Shift-F</dt><dd>Expand: fill the screen, zoom out off (again, or Escape, to turn it off)</dd>
-    <dt>⌘/Ctrl-scroll · pinch</dt><dd>Zoom the item, also over local content; the page never zooms. At fit, zooming out fills a blue band at the edge; a third smaller goes back to the board</dd>
+    <dt>⌘/Ctrl-scroll · pinch</dt><dd>Zoom the item, also over local content, unless the content zooms itself; the browser never zooms. Where − stops, zooming out fills a blue band at the edge; a third smaller goes back to the board</dd>
     <dt>Drag the background · Space-drag</dt><dd>Pan</dd>
     <dt>P</dt><dd>Point and type inside this item: point at its elements, words or picture while you write to the agent, as on the board; zoom out stops at fit until you leave (Escape)</dd>
-    <dt>⌘/Ctrl-K</dt><dd>Find across this project (Navigator)</dd>
+    <dt>⌘/Ctrl-K</dt><dd>What changed last, and search across this project (Navigator)</dd>
     <dt>⌘/Ctrl-I</dt><dd>Inspector for this item</dd>
     <dt>?</dt><dd>Show keyboard shortcuts</dd></dl>`);
 }
@@ -1519,7 +1622,7 @@ function readerTinkaFocus(target) {
   if (!target?.closest || !dialog.contains(target) || target === $('active-reader')) return false;
   return !target.closest('#reader-file-versions,#reader-path-pop,#reader-zoom-menu,#reader-info,#notes-panel,.feedback-panel,.feedback-ballot,.project-navigator,.tk-seg,ui-toolbar,ui-toggle-group');
 }
-// Which way an arrow pans a zoomed Tinka: towards the part it points at.
+// Which way an arrow pans a zoomed item: towards the part it points at.
 const READER_PAN = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 function readerBlocked() { return !dialog.open || !!document.querySelector('.workspace-dialog:is([open],[data-open])'); }
 let readerAnnounceTimer = 0;
@@ -1536,11 +1639,15 @@ function runReaderCommand(command, { fromFrame = false, repeat = false } = {}) {
   if (command === 'down') return goDown();
   // The view keys are announced inside the reader (a modal dialog: the board's announcer is inert behind it), as the
   // board announces its own (UI SDK viewport: "Zoom 150%").
-  if (command === 'fit') { readerCanvas.fit(); announceReaderView('Fitted this item'); return true; }
+  if (command === 'fit' || command === 'fit-width' || command === 'fit-page') {
+    if (command === 'fit') readerCanvas.toggleFit(); else readerCanvas.fit(command.slice(4));
+    announceReaderView(`${FIT_NAMES[readerCanvas.currentFit()]}, zoom ${Math.round(readerCanvas.view.zoom * 100)}%`);
+    return true;
+  }
   if (command === 'actual-size') { readerCanvas.zoomTo(1); announceReaderView(); return true; }
-  if (command === 'zoom-in') { if (readerCanvas.zoomBy(1.25) === 'zoomed') announceReaderView(); return true; }
+  if (command === 'zoom-in') { if (readerCanvas.stepZoom(1) === 'zoomed') announceReaderView(); return true; }
   if (command === 'zoom-out') {
-    const result = readerCanvas.zoomBy(1 / 1.25, undefined, undefined, { repeat });
+    const result = readerCanvas.stepZoom(-1, { repeat });
     if (result === 'zoomed') announceReaderView();
     else if (result === 'held' && readerCanvas.expanded && !repeat) announceReaderView('Expanded: zoom out is off');
     else if (result === 'held' && readerCanvas.locked && !repeat) announceReaderView('Pointing: zoom out stops here');
@@ -1563,12 +1670,13 @@ document.addEventListener('keydown', event => {
   if (inPopup(event)) return;
   // The Navigator keeps its own arrows and typing.
   if (event.target?.closest?.('.project-navigator') && !event.altKey && !event.ctrlKey) return;
-  // Zoomed in past what fits, the arrows pan the view instead of stepping, as in Preview and Photos: 80 px a press (as on
-  // the board), a screenful with Shift; a held arrow keeps panning. They never step while zoomed, so a pan run to the
-  // edge never turns into a jump to another Tinka; F (or zooming out until it fits) gives ←/→ back their step, and
-  // [ ] J K and the step chord step at any zoom.
+  // While part of the item is out of view the arrows pan, as in Preview and Photos: 80 px a press (as on the board), a
+  // screenful with Shift; a held arrow keeps panning. Only at one of its fits do plain ← and → step instead (at Fit width
+  // a tall item goes on below, and ↑ ↓ pan it). At any other zoom they never step, even with nothing out of view to the
+  // sides, so a pan run to the edge never turns into a jump to another item; F gives ← → back their step, and [ ] J K
+  // and the step chord step at any zoom.
   const pan = READER_PAN[event.key];
-  if (pan && !event.altKey && !event.ctrlKey && !event.metaKey && !event.isComposing && readerTinkaFocus(event.target) && !readerEditable(event.target) && readerCanvas.overflows()) {
+  if (pan && !event.altKey && !event.ctrlKey && !event.metaKey && !event.isComposing && readerTinkaFocus(event.target) && !readerEditable(event.target) && readerCanvas.overflows() && !(pan[0] && !event.shiftKey && readerCanvas.atFit())) {
     event.preventDefault(); event.stopImmediatePropagation();
     const { width, height } = readerCanvas.area();
     const step = event.shiftKey ? [width * .875, height * .875] : [80, 80];
@@ -1583,9 +1691,12 @@ document.addEventListener('keydown', event => {
 }, true);
 document.addEventListener('keyup', event => { if (event.key === ' ') readerCanvas.setSpacePan(false); }, true);
 // Same-origin content (Tinka's own item, media and board files, and frames inside them)
-// forwards the step/up/down chords and ⌘/Ctrl-scroll or pinch; independent pages cannot.
+// forwards the step/up/down chords, and a ⌘/Ctrl-scroll or pinch it does not handle itself;
+// independent pages cannot.
 // Plain scrolling the content has no use for (an image, a page that fits) pans Tinka's canvas,
-// as it does over the background; anything that scrolls, or handles the wheel itself, keeps it.
+// as it does over the background; anything that scrolls, or handles the wheel itself, keeps it,
+// until it can go no further while a magnified window still overflows the canvas that way: then
+// the canvas carries on, so a zoomed window's top, bottom and sides stay within reach.
 const FORWARDED = Symbol('tinka-reader-forward');
 function framePoint(win, x, y) {
   try {
@@ -1597,7 +1708,61 @@ function framePoint(win, x, y) {
   } catch {}
   return { x, y };
 }
+// A pinch or ⌘/Ctrl-scroll over content belongs to the content when it handles the event itself,
+// which it says as any page does: by preventing it. Otherwise it zooms the opened page. The
+// browser's own zoom is stopped at once, and the page's answer is read after the event has been
+// everywhere, so it does not matter where the page listens, how late it began to, or whether it
+// stops the event on the way. Once the page has taken part of a pinch the rest is its own too: at
+// the end of its zoom nothing else starts to move.
+const PINCHES = Symbol('tinka-reader-pinch');
+function forwardPinches(frame) {
+  let win, doc;
+  try { win = frame.contentWindow; doc = frame.contentDocument; } catch { return; }
+  // The blank page a frame starts with can share its window with the page that follows.
+  if (!win || !doc || doc.URL === 'about:blank') return;
+  for (const inner of doc.querySelectorAll('iframe')) forwardPinches(inner);
+  if (doc[PINCHES]) return;
+  doc[PINCHES] = true;
+  let taken = false, last = -Infinity, gestureScale = 1;
+  const offer = (event, factor, source) => {
+    const point = framePoint(win, event.clientX, event.clientY);
+    let prevented = event.defaultPrevented;
+    event.preventDefault();
+    Object.defineProperties(event, {
+      preventDefault: { value() { prevented = true; } },
+      defaultPrevented: { get: () => prevented },
+      returnValue: { get: () => !prevented, set(value) { if (value === false) prevented = true; } },
+    });
+    setTimeout(() => {
+      if (prevented) taken = true;
+      else if (!taken && factor !== 1 && !readerBlocked()) readerCanvas.zoomAtClient(factor, point.x, point.y, { source });
+    });
+  };
+  win.addEventListener('wheel', event => {
+    if (!(event.ctrlKey || event.metaKey) || readerBlocked() || unmagnifies(event)) return;
+    if (event.timeStamp - last > STEADY_PAUSE) taken = false;
+    last = event.timeStamp;
+    offer(event, wheelZoomFactor(event), wheelSource(event));
+  }, { passive: false, capture: true });
+  win.addEventListener('gesturestart', event => { if (readerBlocked()) return; taken = false; gestureScale = 1; offer(event, 1, 'pinch'); }, true);
+  win.addEventListener('gesturechange', event => {
+    if (readerBlocked()) return;
+    const scale = event.scale > 0 ? event.scale : 1, factor = scale / gestureScale;
+    gestureScale = scale;
+    offer(event, factor, 'pinch');
+  }, true);
+  win.addEventListener('gestureend', () => readerCanvas.gate.end(), true);
+}
+// A page is covered as soon as it starts to show, not only once everything in it has loaded:
+// until then a pinch over it would magnify the whole browser page.
+let covering = 0;
+function coverOpening(until = performance.now() + 10000) {
+  clearTimeout(covering);
+  forwardPinches($('active-reader'));
+  if (active && performance.now() < until) covering = setTimeout(coverOpening, 100, until);
+}
 function forwardFrame(frame) {
+  forwardPinches(frame);
   let win, doc;
   try { win = frame.contentWindow; doc = frame.contentDocument; } catch { return; }
   if (!win || !doc || doc[FORWARDED]) return;
@@ -1605,6 +1770,7 @@ function forwardFrame(frame) {
   // Input inside the content clears a shown leave band too (the pointer is usually over the content).
   for (const type of ['pointerdown', 'pointermove', 'keydown']) win.addEventListener(type, event => clearLeave(event), { capture: true, passive: true });
   win.addEventListener('keydown', event => {
+    if (projectNavigator?.typed(event, { frame: true })) return;
     if (readerBlocked() || event.defaultPrevented || event.key === 'Escape') return;
     const command = readerCommand(event, { mac: readerKeysMac, editable: readerEditable(event.target), fromFrame: true });
     if (!command) return;
@@ -1612,27 +1778,13 @@ function forwardFrame(frame) {
     if (!event.repeat) runReaderCommand(command, { fromFrame: true });
   }, true);
   win.addEventListener('wheel', event => {
-    if (!(event.ctrlKey || event.metaKey) || readerBlocked()) return;
-    event.preventDefault();
-    const point = framePoint(win, event.clientX, event.clientY);
-    readerCanvas.zoomAtClient(wheelZoomFactor(event), point.x, point.y, { source: wheelSource(event) });
-  }, { passive: false, capture: true });
-  win.addEventListener('wheel', event => {
     if (event.ctrlKey || event.metaKey || event.defaultPrevented || readerBlocked()) return;
     const { dx, dy } = readerCanvas.wheelDelta(event);
-    if ((!dx && !dy) || contentScrolls(event.target, dx, dy, window)) return;
+    if (!dx && !dy) return;
+    if (contentScrolls(event.target, dx, dy, window) && !(readerCanvas.canPan(-dx, -dy) && !contentScrolls(event.target, dx, dy, window, { further: true }))) return;
     event.preventDefault();
-    readerCanvas.panBy(-dx, -dy);
+    readerCanvas.wheelPan(dx, dy, event);
   }, { passive: false });
-  let gestureScale = 1;
-  win.addEventListener('gesturestart', event => { if (readerBlocked()) return; event.preventDefault(); gestureScale = 1; });
-  win.addEventListener('gesturechange', event => {
-    if (readerBlocked()) return;
-    event.preventDefault();
-    const scale = event.scale > 0 ? event.scale : 1, point = framePoint(win, event.clientX, event.clientY);
-    readerCanvas.zoomAtClient(scale / gestureScale, point.x, point.y, { source: 'pinch' });
-    gestureScale = scale;
-  });
   doc.addEventListener('load', event => { if (event.target?.tagName === 'IFRAME') forwardFrame(event.target); }, true);
   for (const inner of doc.querySelectorAll('iframe')) forwardFrame(inner);
 }
@@ -1723,6 +1875,38 @@ function landFromZoomOut(entry) {
   landOnCard(card.dataset.key, { noPriorView: !entry.view });
 }
 
+// What of Tinka's own is open over the page and keeps the keyboard after a click on the bar.
+if (readerFocus) readerFocus.busy = () => {
+  const feedback = graph?.feedback;
+  return !!(feedback?.ballot || feedback?.pointMode || feedback?.visible || readerPath.isOpen || readerZoomPopover.open || !readerInfo.hidden || graph?.pointing?.active || sdkPopupOpen() ||
+    (projectNavigator?.isOpen && projectNavigator.hostEl) || (notesOpen && $('notes-panel').contains(document.activeElement)));
+};
+// Escape pressed while Tinka's own bar has the keyboard (after a click on the title or the zoom, or
+// before the page was touched at all): the opened page is asked first, exactly as if it had been
+// pressed there, so a peek or menu inside it closes before the page itself. It answers at once, by
+// preventing the default or not. A page that does nothing with it, or one of another site, which
+// cannot be asked, never holds Escape up. (item-content.js prevents an Escape its page left unused and
+// sends `reader-close`, which arrives here without an event and closes.)
+let askingPage = false;
+function pageTakesEscape(event) {
+  if (event?.view !== window) return false; // Pressed in the page: it has had its say.
+  try {
+    let element = $('active-reader'), target = null;
+    while (element?.tagName === 'IFRAME' || element?.tagName === 'FRAME') {
+      const inner = element.contentDocument; if (!inner?.body) break;
+      target = inner.activeElement || inner.body;
+      element = inner.querySelector('.item-full-frame') || target;
+    }
+    if (!target) return false;
+    const view = target.ownerDocument.defaultView;
+    const layer = nativeLayer(target.ownerDocument);
+    askingPage = true;
+    const taken = !target.dispatchEvent(new view.KeyboardEvent('keydown', {key:'Escape', code:'Escape', keyCode:27, which:27, bubbles:true, cancelable:true, composed:true, view}));
+    // A key that was not really pressed does not make the browser close its own dialog or popover.
+    if (layer && !taken && nativeLayer(target.ownerDocument) === layer) closeLayer(layer);
+    return taken || !!layer;
+  } catch { return false; } finally { askingPage = false; }
+}
 // Escape closes the innermost thing first (feedback, the path, the % menu, the Inspector,
 // the Navigator, notes while typing in them), otherwise goes up to the board.
 // A popup still open inside the opened Tinka's own pages (the document reader's Contents menu or Annotations popover,
@@ -1745,6 +1929,12 @@ function handleEscape(event) {
   if (projectNavigator?.isOpen && projectNavigator.hostEl) { projectNavigator.hide(); return true; }
   if (notesOpen && $('notes-panel').contains(document.activeElement)) { setNotesOpen(false); return true; }
   if (closeFramePopup()) return true;
+  if (pageTakesEscape(event)) return true;
+  // Pressed in a page the reader holds directly (a concept of an older board): its own native dialog or popover is the
+  // browser's to close (item-content.js does the same for an item's page).
+  if (event?.view && event.view !== window && nativeLayer(event.view.document)) return false;
+  // Point and type hears Escape before this while the keyboard is its own (pointing-guard.js); this press came from the page.
+  if (graph?.pointing?.active) { graph.pointing.leave(); return true; }
   if (readerCanvas.expanded) { setReaderExpanded(false); return true; }
   closeReader();
   return true;
@@ -1755,12 +1945,18 @@ const noteGlyph='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9l3
 const moreGlyph='<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>';
 const tileNotes=new TileNotes({
   read:key=>notes[key]?.note||'',
+  baseline:key=>{
+    if(!graph)return notes[key]?.note || '';
+    const item=all.find(c=>c.key===key)?.graphItem;
+    return Object.hasOwn(graph.pendingReview.get(item?.id) || {},'note')
+      ? graph.reviewBaselines.get(item.id)?.note : item?.review?.note || '';
+  },
   draftKey:key=>`tinka/${workspaceId}/${boardId}/note-draft/${key}`,
-  save:async(key,value)=>{
+  save:async(key,value,baseline)=>{
     if(graph){
       const item=all.find(c=>c.key===key)?.graphItem;
       if(!item)throw Error('This item is no longer on the board.');
-      await graph.saveTileNote(item.id,value);
+      await graph.saveTileNote(item.id,value,baseline);
     } else {
       const updatedAt=Date.now();
       await persistLegacyNotes(saveSequence,()=>JSON.stringify({...notes,[key]:{...notes[key],note:value,updatedAt}}),()=>{
@@ -1823,7 +2019,7 @@ function openLegacyMenu(key,anchor,event){
   content.setAttribute('aria-label',`Actions for ${concept.name}`);
   // The items keep the board's data-* names (tests and markers read them); the board's own click handlers skip SDK parts
   // ([data-slot]), so each runs once, through the action event.
-  content.innerHTML=menuItem('open','Open experiment',{disabled:unavailable,attrs:`data-open="${esc(key)}"`})
+  content.innerHTML=menuItem('open','Open item',{disabled:unavailable,attrs:`data-open="${esc(key)}"`})
     +(revisions[key]||[]).map(variant=>menuItem(`revision:${variant.id}`,`Try ${variant.name}`,{disabled:unavailable,attrs:`data-open="${esc(key)}" data-revision="${esc(variant.id)}"`})).join('')
     +(handoff?menuLink(handoff,'Handoff'):'')
     +menuItem('notes','Notes',{attrs:`data-tile-notes="${esc(key)}"`})+menuSeparator+menuItem('remove','Remove from board…',{destructive:true,className:'tk-danger',attrs:`data-remove-experiment="${esc(key)}"`});
@@ -1888,8 +2084,7 @@ async function flushNoteEdits(){
 }
 function persistLegacyNotes(revision,body,onSaved=()=>{}){
   const attempt=saveQueue.catch(()=>{}).then(async()=>{
-    await writesReady();
-    try{const payload=typeof body==='function'?body():body;const response=await fetch(`${boardApi}/notes`,{method:'PUT',headers:{'Content-Type':'application/json','X-Tinka-Workspace':workspaceId},body:payload});if(!response.ok)throw new Error('Notes not saved. Retry when the service is ready.');legacyCommittedNotes=JSON.parse(payload);legacyCommitSequence++;onSaved();if(revision===saveSequence)setSaveStatus('Notes saved on this Mac','saved');}
+    try{const payload=typeof body==='function'?body():body;const response=await swapFetch(`${boardApi}/notes`,{method:'PUT',headers:{'Content-Type':'application/json','X-Tinka-Workspace':workspaceId},body:payload},{workspaceId});if(!response.ok)throw new Error('Notes not saved. Retry when the service is ready.');legacyCommittedNotes=JSON.parse(payload);legacyCommitSequence++;onSaved();if(revision===saveSequence)setSaveStatus('Notes saved on this Mac','saved');}
     catch(error){if(revision===saveSequence)setSaveStatus('Saved in this browser · retry or export notes','local');throw error;}
   });saveQueue=attempt.catch(()=>{});return attempt;
 }
@@ -1958,6 +2153,7 @@ function applyBoardSnapshotNow(snapshot) {
       if (loaded?.id === id && loaded.revision !== revision) {
         const card = world.querySelector(`.workspace-card[data-key="${CSS.escape(concept.key)}"]`);
         const frame = card?.querySelector('.workspace-live-preview iframe');
+        graph.drawnCards.changed(card, previewHref(concept, version, 'paper', 100, revision));
         if (frame) {
           const source=new URL(frame.src,location.href);
           if(source.pathname==='/app/media.html'&&['panel','card'].includes(source.searchParams.get('mode'))&&source.searchParams.get('kind')==='markdown'){source.searchParams.set('v',revision);replaceFrame(frame,source.href);}
@@ -1969,12 +2165,15 @@ function applyBoardSnapshotNow(snapshot) {
           source.searchParams.set('v', revision);
           pdf.src = source.href;
         }
-        const image = card?.querySelector('.workspace-card-preview img');
+        const image = card?.querySelector('.workspace-card-preview > img:not(.workspace-page-picture)');
         if (image) {
-          const source = new URL(image.src, location.href);
+          const source = new URL(image.dataset.full, location.href), small = image.getAttribute('src') !== image.dataset.full;
           source.searchParams.set('v', revision);
-          image.src = source.href;
+          image.dataset.full = source.href;
+          // A small copy stays until the new one is made.
+          if (!small) image.src = source.href;
         }
+        graph.drawnCards.request();
       }
       loadedPreviews.set(concept.key, {id, revision});
     }
@@ -1997,7 +2196,7 @@ function applyBoardSnapshotNow(snapshot) {
     const badge = card.querySelector('.build-badge'); badge.textContent = labels[state]; setTip(badge, entry.message || labels[state]);
     const overlay = card.querySelector('.build-overlay'); overlay.hidden = !['building', 'reserved'].includes(state);
     overlay.querySelector('strong').textContent = state === 'building' ? 'Taking shape.' : 'A place for a new idea.';
-    overlay.querySelector('span').textContent = entry.message || (state === 'building' ? 'This experiment is being built. Its preview will appear when it is ready to review.' : 'This slot is reserved for a future experiment.');
+    overlay.querySelector('span').textContent = entry.message || (state === 'building' ? 'This item is being built. Its preview will appear when it is ready to review.' : 'This slot is reserved for a future item.');
     card.querySelectorAll('[data-open]').forEach(button => button.disabled = state === 'reserved' || state === 'building');
     const frame = card.querySelector('iframe');
     if (state === 'ready' || state === 'review') {
@@ -2021,7 +2220,7 @@ function applyBoardSnapshotNow(snapshot) {
   const review = entries.filter(entry => entry.state === 'review').length;
   const ready = entries.filter(entry => entry.state === 'ready').length;
   const parts = [building ? `${building} building` : null, review ? `${review} to review` : null, ready ? `${ready} ready` : null].filter(Boolean);
-  $('live-status').textContent = `Live · ${parts.join(' · ') || 'Waiting for experiments'}`;
+  $('live-status').textContent = `Live · ${parts.join(' · ') || 'Waiting for items'}`;
   if (active) updateReaderNavigation();
 }
 
@@ -2043,10 +2242,11 @@ let pendingLiveSnapshot=null,liveManifestPending=false,liveDraining=false;
 function liveBlocked(){
   const focused=document.activeElement;
   // Legacy board notes already preserve their exact value and selection during
-  // keyed manifest reconciliation. Other editors retain deferred refresh.
+  // keyed manifest reconciliation. The open comment card is outside the board and
+  // updates itself in place. Other editors retain deferred refresh.
   const legacyNote=!graph&&focused?.matches('textarea[data-note]')&&world.contains(focused);
-  // A field outside the board that a render cannot disturb ([data-live-safe]: pointing's composer) holds nothing back.
-  const editing=focused?.closest?.('textarea,input,select,[contenteditable]')&&!legacyNote&&!focused?.closest('.tile-notes,[data-live-safe]');
+  // A field outside the board that a render cannot disturb ([data-live-safe]: pointing's composer; the open comment card, which updates itself in place) holds nothing back.
+  const editing=focused?.closest?.('textarea,input,select,[contenteditable]')&&!legacyNote&&!focused?.closest('.tile-notes,.ct-card,[data-live-safe]');
   return !!(pointers.size||graph?.liveBlocked?.()||graph?.pointerGesture||graph?.decorationGesture||graph?.moveCommitting||graph?.client.pendingWrites||graph?.saving||editing||document.querySelector('.workspace-dialog:is([open],[data-open])'));
 }
 async function drainLiveUpdates(){
@@ -2059,7 +2259,9 @@ async function drainLiveUpdates(){
 }
 function applyBoardSnapshot(snapshot){pendingLiveSnapshot=snapshot;return drainLiveUpdates();}
 function refreshManifest(){liveManifestPending=true;return drainLiveUpdates();}
-document.addEventListener('focusout',()=>queueMicrotask(()=>{void drainLiveUpdates().catch(()=>{});}));
+// Once the focus has arrived where it was going: between a field's blur and the next control's focus nothing has it, and an
+// update applied then gives it to the canvas, which closes the menu under a press and loses its click.
+document.addEventListener('focusout',()=>setTimeout(()=>{void drainLiveUpdates().catch(()=>{});},0));
 document.addEventListener('close',()=>queueMicrotask(()=>{void drainLiveUpdates().catch(()=>{});}),true);
 async function refreshManifestNow() {
   if(graph){await graph.refresh({saveReview:false});return;}
@@ -2097,10 +2299,28 @@ async function reloadCanvas() {
   try { sessionStorage.setItem(viewKey, JSON.stringify({ zoom, x: view.x, y: view.y, resting, round: rounds[currentRound]?.id })); } catch {}
   if (graph) { clearTimeout(saveTimer); await graph.saveReview(active&&!all.includes(active)?[...all,active]:all,notes); }
   if (saveSequence && !graph) {
-    try { await saveQueue; await fetch(`${boardApi}/notes`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Tinka-Workspace': workspaceId }, body: JSON.stringify(notes) }); } catch {}
+    try { await saveQueue; await swapFetch(`${boardApi}/notes`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Tinka-Workspace': workspaceId }, body: JSON.stringify(notes) }, { workspaceId }); } catch {}
   }
   location.reload();
 }
+
+window.__tinkaAutoReload = async () => {
+  await waitForWritesIdle(5000);
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline && (graph?.client?.pendingWrites || graph?.saving || graph?.arranging || graph?.moveCommitting || graph?.decorationCommitting || graph?.documentEditing?.state === 'saving')) {
+    await new Promise(resolve => setTimeout(resolve, 30));
+  }
+  let readerEditing = false;
+  try {
+    const readerDoc = $('active-reader')?.contentDocument;
+    readerEditing = readerDoc?.documentElement?.dataset?.documentEditing !== undefined || Boolean(readerDoc?.querySelector('.doc-editing-conflict:not([hidden])'));
+  } catch {}
+  if (readerEditing || graph?.pointerGesture || graph?.decorationGesture || graph?.whiteboard?.editing || graph?.documentEditing || document.querySelector('dialog.workspace-dialog[open], dialog.update-dialog[open], .doc-editing-conflict:not([hidden])')) {
+    return false;
+  }
+  await reloadCanvas();
+  return true;
+};
 
 function scheduleShellReload() {
   $('live-refresh').hidden = false;
@@ -2205,7 +2425,8 @@ function bindZoomSlider(input, apply) {
     apply(stepSliderZoom(input.value,direction));
   });
 }
-bindZoomSlider(slider,value=>{if(graph)graph.revealedPlacement=null;boardZoomTo(value);});
+// The slider's end means the floor itself, which may have moved since its end was set (the map opened) and is finer than a step.
+bindZoomSlider(slider,value=>{if(graph)graph.revealedPlacement=null;boardZoomTo(value<=zoomFromSlider(slider.min)?0:value);});
 $('fit').onclick = event => runFit(event.altKey ? 'board' : smartFitTarget());
 $('view-back').onclick = goBack;
 $('board-info-toggle').onclick = () => setInfoOpen(!boardInspector.isOpen, { focus: true, opener: $('board-info-toggle') });
@@ -2233,14 +2454,8 @@ const zoomPopover = $('zoom-popover');
 zoomPopover.addEventListener('openchange', event => {
   if (!event.detail.value) return;
   readSelection();
-  // The preset rows are a vertical toolbar (board.html). Fit selection comes and goes with the selection: hidden, and
-  // out of the toolbar's arrow order (followVisibility can't serve a toolbar inside a closed popover: nothing in it is
-  // rendered until it opens, after the SDK has chosen where focus starts).
-  const fitSelection = $('zoom-menu').querySelector('[data-zoom-to="selection"]'), off = !graph || graph.mode !== 'canvas' || !selectionInfo.count;
-  fitSelection.hidden = off;
-  const part = fitSelection.closest('ui-toolbar-button');
-  part.disabled = off;
-  if (off) part.setAttribute('focusable-when-disabled', 'false'); else part.removeAttribute('focusable-when-disabled');
+  // The preset rows are a vertical toolbar (board.html). Fit selection comes and goes with the selection.
+  setRowOff($('zoom-menu').querySelector('[data-zoom-to="selection"]'), !graph || graph.mode !== 'canvas' || !selectionInfo.count);
   // A preset below the board's floor (Zoom to 50% on a board that fits at 80%) is unavailable, still reachable.
   const floor = measureBoardFloor();
   for (const row of $('zoom-menu').querySelectorAll('[data-zoom-to]:not([data-zoom-to="fit"]):not([data-zoom-to="selection"])')) {
@@ -2283,19 +2498,25 @@ document.addEventListener('valuechange', event => {
   else if (seg.classList.contains('reader-light')) setTheme(value);
   else if (seg.classList.contains('reader-version-seg') && active) { setReaderMenuOpen(false); openReader(active.key, value, { focus: 'keep' }); if (!readerInfo.hidden) renderReaderInfo(); }
 }, true);
-// ---- Board map: a toggle in the zoom controls (M). It opens by itself on large
-// boards at desktop widths, and remembers this browser's open/closed choice per board.
-let boardMap = null, mapDecided = false, mapWanted = false;
+// ---- Board map: a toggle in the zoom controls (M). It opens by itself at desktop
+// widths on boards with two or more things that need under 75% to fit, and remembers
+// this browser's open/closed choice per board. Open, it rests faint (board-map.js).
+let boardMap = null, mapDecided = false, mapWanted = false, mapChosen = false;
 const boardMapElement = () => $('board-map');
 const mapKey = () => workspaceId && boardId ? `tinka/${workspaceId}/${boardId}/board-map` : null;
+const mapSolidKey = () => workspaceId ? `tinka/${workspaceId}/board-map-solid` : null;
 function mapAvailable() { return !!graph && graph.mode === 'canvas' && !overview; }
 // Every rendered item and decoration, in world units, for the map's silhouettes.
 function mapShapes() {
   if (!graph?.snapshot) return { items: [], decorations: [], bounds: null };
   const ox = graph.origin?.x || 0, oy = graph.origin?.y || 0;
   const selected = graph.selection;
-  const items = graph.renderedPlacements().map(p => ({ x: p.x + ox, y: p.y + oy, width: p.width, height: p.height, selected: selected.has(p.id) }));
-  const decorations = (graph.snapshot.decorations || []).map(d => { try { const b = decorationBounds(d, graph.snapshot); return { type: d.type, color: d.color, x: (b.x || 0) + ox, y: (b.y || 0) + oy, width: b.width || 0, height: b.height || 0 }; } catch { return null; } }).filter(Boolean);
+  const overrides = graph.whiteboard?.effectiveOverrides();
+  const items = graph.renderedPlacements().map(p => {
+    const box = graph.whiteboard?.renderedPlacement(p) || p;
+    return { x: box.x + ox, y: box.y + oy, width: box.width, height: box.height, selected: selected.has(p.id) };
+  });
+  const decorations = (graph.snapshot.decorations || []).map(d => { try { const b = decorationBounds(d, graph.snapshot, overrides); return { type: d.type, color: d.color, x: (b.x || 0) + ox, y: (b.y || 0) + oy, width: b.width || 0, height: b.height || 0 }; } catch { return null; } }).filter(Boolean);
   const all = [...items, ...decorations].filter(r => Number.isFinite(r.x) && Number.isFinite(r.y));
   if (!all.length) return { items, decorations, bounds: null };
   const x = Math.min(...all.map(r => r.x)), y = Math.min(...all.map(r => r.y));
@@ -2327,7 +2548,7 @@ function revealStep(placement) {
 function stepOrder() {
   if (!graph) return [];
   const rendered = new Set(graph.renderedPlacements().map(p => p.id));
-  return all.filter(c => c.placement && rendered.has(c.placement.id)).map(c => ({ id: c.placement.id, concept: c }));
+  return stepList().filter(c => c.placement && rendered.has(c.placement.id)).map(c => ({ id: c.placement.id, concept: c }));
 }
 // The board's "current Tinka": the last one opened or viewed inside (stepping), stepped to
 // with K / J, or selected on its own. With nothing selected, K / J continue from it. Kept per
@@ -2407,6 +2628,8 @@ function ensureBoardMap() {
     zoomBy: factor => { if (graph) graph.revealedPlacement = null; const before = zoom; if (boardZoomBy(factor) != null && zoom !== before) announceView(`Zoom ${Math.round(zoom * 100)}%`); },
     actualSize: () => { if (graph) graph.revealedPlacement = null; boardZoomTo(1); announceView('Zoom 100%'); },
     close: () => setMapOpen(false, { remember: true, focus: true }),
+    loadSolid: () => { try { return mapSolidKey() && localStorage.getItem(mapSolidKey()) === 'on'; } catch { return false; } },
+    saveSolid: on => { try { if (mapSolidKey()) { if (on) localStorage.setItem(mapSolidKey(), 'on'); else localStorage.removeItem(mapSolidKey()); } } catch {} },
   });
   const el = boardMapElement();
   el.querySelector('[data-map-fit="selection"]').onclick = () => runFit('selection');
@@ -2421,6 +2644,7 @@ function setMapOpen(open, { remember = false, focus = false } = {}) {
   const map = ensureBoardMap();
   if (!map) return;
   mapWanted = !!open;
+  if (remember) mapChosen = true;
   open = open && mapAvailable();
   const hadFocus = boardMapElement().contains(document.activeElement);
   map.show(open);
@@ -2429,10 +2653,15 @@ function setMapOpen(open, { remember = false, focus = false } = {}) {
   if (!open && (focus || hadFocus)) $('board-map-toggle').focus({ preventScroll: true });
   placeSelectionBar();
 }
-// Large means fitting the whole board would need less than 40% zoom.
-function boardIsLarge() {
+// Things are cards and drawings; arrows and stickers do not count.
+function mapThingCount() {
+  if (!graph?.snapshot) return 0;
+  return graph.renderedPlacements().length + (graph.snapshot.decorations || []).filter(d => d.type !== 'line' && !d.sticker).length;
+}
+// Measured on the whole viewport, so opening the map never changes the answer.
+function boardWantsMap() {
   const fit = fitBoardView({ width: viewport.clientWidth, height: viewport.clientHeight }, Infinity);
-  return !!fit && fit.zoom < LARGE_BOARD_ZOOM;
+  return !!fit && mapWantedByBoard(mapThingCount(), fit.zoom);
 }
 function syncMapAvailability() {
   const toggle = $('board-map-toggle');
@@ -2443,58 +2672,96 @@ function syncMapAvailability() {
   if (!mapDecided) {
     mapDecided = true;
     const saved = innerWidth > 720 ? savedMapChoice() : false;
-    setMapOpen(saved ?? (innerWidth > 720 && boardIsLarge()));
+    if (saved !== null) mapChosen = true;
+    setMapOpen(saved ?? (innerWidth > 720 && boardWantsMap()));
   } else if (mapWanted && !boardMap?.visible) setMapOpen(true);
 }
 // The board's content or selection changed: redraw the map once and recount.
+// Until a choice is made, the automatic rule is checked again when content changes
+// (never while panning or zooming).
 function contentChanged() {
   readSelection();
   syncFitControls();
   boardMap?.invalidate();
+  if (mapDecided && !mapChosen && innerWidth > 720 && mapAvailable()) {
+    const want = boardWantsMap();
+    if (want !== !!boardMap?.visible) setMapOpen(want);
+  }
 }
 document.addEventListener('tinka:selection', () => { readSelection(); syncFitControls(); boardMap?.invalidate(); requestAnimationFrame(placeSelectionBar); });
-// The selection bar never runs into the zoom controls or the map. When its usual
-// centred place would, it centres in the free space to their left: beside the
-// status line if it fits, otherwise over a quiet status line (which steps aside
-// while the bar shows), otherwise raised above the footer row. Given less room than
-// its actions need, it wraps them (it never squeezes them), and it never starts off
-// screen. On a phone it spans the width and the open map stacks above it instead.
-// The drawing tools then sit above the bar wherever it went: an open Navigator or
-// Inspector moves the bar and resizes the footer, which brings us back here.
-function placeSelectionBar() {
-  fitSelectionBar();
-  graph?.positionEditTools();
-}
-function fitSelectionBar() {
-  const bar = $('workspace-selection'), pill = document.querySelector('.canvas-footer .zoom-pill'), root = document.documentElement;
+// Selection actions use the available canvas width above the footer. Wrapping changes their height, so the drawing
+// tools are placed only after that final layout, above the bar wherever it went: an open Navigator or Inspector moves
+// the bar and resizes the footer, which brings us back here. The bar never runs into the zoom controls or the map.
+// Between two open panels the foot can be narrower than its bars. Then it gives up, one at a time and only as many as it
+// must, what can be had elsewhere (calm.css draws each): the status words that ask for nothing (Live, Saved, last the
+// date), the tools key (the Tools handle, A), Fit's printed cap, the
+// legend, the words beside Fit's and Back's pictures, − and + (their keys, the % menu), Fit's count (the selection bar
+// says it), and last the map key (M).
+const FOOT_GIVES = ['live', 'saved', 'age', 'tools', 'cap', 'legend', 'word', 'steps', 'count', 'map'];
+function fitFooter() {
   const footer = document.querySelector('.canvas-footer');
+  if (!footer) return;
+  const status = footer.querySelector('.status-line');
+  delete footer.dataset.give;
+  status.removeAttribute('data-bare');
+  if (innerWidth <= 720) return;
+  const bars = footer.querySelectorAll('.kind-legend, .status-line, .zoom-pill'), style = getComputedStyle(footer);
+  const room = footer.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), gap = parseFloat(style.columnGap) || 0;
+  // The status words also make room for the Tools handle, which otherwise stands on the board above the row.
+  const handle = $('edit-tools-handle'), tools = handle?.offsetWidth ? handle.offsetWidth + gap : 0;
+  const over = (extra = 0) => {
+    const widths = [...bars].map(bar => bar.offsetWidth).filter(Boolean);
+    return widths.reduce((sum, width) => sum + width + gap, extra - gap) > room;
+  };
+  const says = () => [...status.querySelectorAll('span, button, a')].some(el => el.offsetWidth);
+  // The status words at their whole width; a line with nothing left to say takes its ground with it.
+  status.style.flex = 'none';
+  if (!says()) status.setAttribute('data-bare', '');
+  for (let n = 1; n <= FOOT_GIVES.length && over(n <= 3 ? tools : 0); n++) {
+    footer.dataset.give = FOOT_GIVES.slice(0, n).join(' ');
+    if (!says()) status.setAttribute('data-bare', '');
+    // What is left of them needs the reader: it shortens with an ellipsis before the view controls lose a key.
+    if (FOOT_GIVES[n - 1] === 'age' && status.querySelector('#save-status, #live-status:not([data-connection="live"])')?.offsetWidth) status.style.flex = '';
+  }
+  status.style.flex = '';
+}
+function placeSelectionBar() {
+  fitFooter();
+  const bar = $('workspace-selection'), pill = document.querySelector('.canvas-footer .zoom-pill'), root = document.documentElement;
+  const footer = document.querySelector('.canvas-footer'), tools = $('edit-tools');
+  if (footer) root.style.setProperty('--update-footer-height', `${Math.ceil(footer.getBoundingClientRect().height)}px`);
   if (!bar || !footer) return;
   if (!barObserved) { barObserved = true; footerObserver.observe(bar); }
-  root.style.setProperty('--selection-bar-space', !bar.hidden && innerWidth <= 720 ? `${bar.offsetHeight + 14}px` : '0px');
   for (const property of ['left', 'max-width', 'bottom']) bar.style.removeProperty(property);
-  footer.classList.remove('status-yields');
-  if (bar.hidden || !pill || innerWidth <= 720) return;
-  const meets = (a, b) => a.right > b.left - 8 && a.left < b.right + 8 && a.bottom > b.top && a.top < b.bottom;
-  const b = bar.getBoundingClientRect(), p = pill.getBoundingClientRect();
-  const m = boardMap?.visible ? boardMapElement().getBoundingClientRect() : null;
-  if (!meets(b, p) && !(m && meets(b, m))) return;
-  // The left of the foot holds the kind legend and the status line; the bar sits beside whichever ends further right.
-  const status = [...footer.querySelectorAll('.kind-legend, .status-line')].map(el => el.getBoundingClientRect()).filter(r => r.width).reduce((a, r) => !a || r.right > a.right ? r : a, null);
-  const right = Math.min(p.left, m ? m.left : Infinity) - 12, edge = footer.getBoundingClientRect().left + 12;
-  const beside = status && status.width && status.bottom > b.top && status.top < b.bottom ? Math.max(edge, status.right + 12) : edge;
-  const quiet = ['saved', 'saving', '', undefined].includes($('save-status').dataset.state) && $('live-refresh').hidden && $('live-status').dataset.connection !== 'offline'
-    && !footer.querySelector('.kind-legend:not([hidden])'); // the legend is a control, not status: it never steps aside
-  let from = edge;
-  if (b.width <= right - beside) from = beside;
-  else if (quiet && b.width <= right - edge) footer.classList.add('status-yields');
-  else bar.style.bottom = `${Math.max(72, innerHeight - p.top + 12)}px`;
-  bar.style.maxWidth = `${Math.max(160, Math.round(right - from))}px`;
-  bar.style.left = `${Math.round(Math.max((from + right) / 2, from + bar.offsetWidth / 2))}px`;
+  tools?.style.removeProperty('left');
+  if (!bar.hidden && pill && innerWidth > 720) {
+    const p = pill.getBoundingClientRect(), f = footer.getBoundingClientRect();
+    // Panels can leave very little room: keep the actions inside the window
+    // rather than inheriting a negative or unusably narrow panel remainder.
+    const pad = f.width < 344 ? 0 : 12, left = Math.min(Math.max(12, f.left + pad), Math.max(12, innerWidth - 332));
+    let right = Math.max(left + 200, Math.min(innerWidth - 12, f.right - pad));
+    let bottom = Math.max(72, innerHeight - p.top + 12);
+    const map = boardMap?.visible ? boardMapElement().getBoundingClientRect() : null;
+    if (map) {
+      if (map.left - left - 12 >= 380) right = Math.min(right, map.left - 12);
+      else bottom = Math.max(bottom, innerHeight - map.top + 12);
+    }
+    bar.toggleAttribute('data-tight', right - left < 240);
+    bar.style.left = `${Math.round((left + right) / 2)}px`;
+    bar.style.maxWidth = `${Math.round(right - left)}px`;
+    bar.style.bottom = `${Math.round(bottom)}px`;
+    if (tools) tools.style.left = bar.style.left;
+  }
+  root.style.setProperty('--selection-bar-space', !bar.hidden && innerWidth <= 720 ? `${bar.offsetHeight + 14}px` : '0px');
+  graph?.positionEditTools();
+  graph?.positionArrangeMenu();
 }
 let barObserved = false;
-const footerObserver = new ResizeObserver(() => placeSelectionBar());
+const footerObserver = new ResizeObserver(() => { boardMap?.resize(); placeSelectionBar(); });
 for (const element of document.querySelectorAll('.canvas-footer, .canvas-footer .zoom-pill, .canvas-footer .status-line')) footerObserver.observe(element);
-addEventListener('resize', () => { placeSelectionBar(); boardMap?.resize(); });
+// Words that come back to a line with no ground change no size: what the line says is watched itself.
+new MutationObserver(fitFooter).observe(document.querySelector('.canvas-footer .status-line'), {subtree:true, childList:true, characterData:true, attributes:true, attributeFilter:['hidden', 'data-state', 'data-connection']});
+addEventListener('resize', () => { placeSelectionBar(); boardMap?.resize(); if (graph) { graph.ageZoom = null; graph.syncAges(); } });
 onPress($('board-map-toggle'), () => setMapOpen(!boardMap?.visible, { remember: true }));
 // Dots, Grid or Plain: a per-board view preference kept in this browser.
 const PATTERNS = ['dots', 'grid', 'plain'];
@@ -2513,20 +2780,22 @@ function setCanvasPattern(pattern, { save = true } = {}) {
   if (save) try { if (patternKey()) localStorage.setItem(patternKey(), pattern); } catch {}
   syncViewChrome();
 }
-// The pattern offset changes on every pan frame and only #viewport's own background reads it. Registered as
-// non-inherited, writing it restyles #viewport alone; as a plain (inherited) custom property every write restyled
-// every element on the board (about 11 ms a frame on an 84-item board, under 0.1 ms registered).
-for (const name of ['--pattern-x', '--pattern-y']) {
-  try { CSS.registerProperty({ name, syntax: '*', inherits: false }); } catch {}
-}
-// Patterns scale with the board and coarsen as it zooms out, so they never turn into noise.
+// Patterns scale with the board and coarsen as it zooms out, so they never turn into noise. Everything written on
+// #viewport here is registered as not inherited (calm.css, depth.css), so a pan or a zoom step restyles #viewport and
+// the few things that counter the zoom (view-scale.js), never every card.
 function syncViewChrome() {
   const percent = Math.round(zoom * 100);
   const readout = $('zoom-menu-toggle');
-  if (readout && readout.textContent !== `${percent}%`) { readout.textContent = `${percent}%`; readout.setAttribute('aria-label', `Zoom ${percent}%, zoom and pattern options`); }
+  if (readout && readout.textContent !== `${percent}%`) {
+    // Edited in place: a new text node makes every body:has() rule look at every card again.
+    if (readout.firstChild?.nodeType === 3) readout.firstChild.data = `${percent}%`; else readout.textContent = `${percent}%`;
+    readout.setAttribute('aria-label', `Zoom ${percent}%, zoom and pattern options`); }
   const canvasMode = graph?.mode !== 'grid';
   viewport.style.setProperty('--canvas-zoom', String(canvasMode ? zoom : 1));
-  viewport.style.setProperty('--chrome-scale', String(canvasMode ? Math.min(2.4, 1 / zoom) : 1));
+  setViewScale('--canvas-zoom', canvasMode ? zoom : 1);
+  setViewScale('--marks-zoom', canvasMode ? zoom : 1);
+  setSlabZoom(viewport, canvasMode ? zoom : 1);
+  setViewScale('--chrome-scale', canvasMode ? Math.min(2.4, 1 / zoom) : 1);
   // Tile chrome steps back on tiles too small on screen to carry it, so it never covers the drag surface.
   const bucket = !canvasMode ? '100' : zoom >= .85 ? '100' : zoom >= .6 ? '60' : zoom >= .4 ? '40' : zoom >= .25 ? '25' : '0';
   if (viewport.dataset.zoomBucket !== bucket) viewport.dataset.zoomBucket = bucket;
@@ -2539,6 +2808,7 @@ function syncViewChrome() {
   viewport.style.setProperty('--pattern-x', `${Math.round(ox)}px`);
   viewport.style.setProperty('--pattern-y', `${Math.round(oy)}px`);
   syncFitControls();
+  graph?.syncAges();
   boardMap?.syncFrame();
   graph?.whiteboard?.positionToolbar();
   graph?.positionArrangeMenu();
@@ -2557,15 +2827,15 @@ $('reader-down').onclick = () => goDown();
 $('notes-toggle').onclick = () => setNotesOpen(!notesOpen);
 $('notes-close').onclick = () => setNotesOpen(false);
 $('reader-type').addEventListener('input', () => setType($('reader-type').value));
-$('reader-navigator').onclick = () => { if (!projectNavigator) return; if (projectNavigator.isOpen) projectNavigator.hide(); else projectNavigator.open({ opener: $('reader-navigator') }); };
 $('reader-search').onclick = () => document.dispatchEvent(new CustomEvent('tinka:navigator-open', { detail: { opener: $('reader-search') } }));
 $('reader-info-toggle').onclick = () => setReaderInfoOpen(!readerInspector.isOpen, { focus: true, opener: $('reader-info-toggle') });
 // The pill: − · % menu (zoom, window and version, light, type size, standalone) · + · Back · Fit.
-$('reader-zoom-minus').onclick = () => readerCanvas.zoomBy(1 / 1.25);
-$('reader-zoom-plus').onclick = () => readerCanvas.zoomBy(1.25);
+$('reader-zoom-minus').onclick = () => readerCanvas.stepZoom(-1);
+$('reader-zoom-plus').onclick = () => readerCanvas.stepZoom(1);
 onPress($('reader-expand'), on => setReaderExpanded(on));
 bindZoomSlider($('reader-zoom-slider'),value=>readerCanvas.zoomTo(value));
-$('reader-fit').onclick = () => readerCanvas.fit();
+$('reader-fit').onclick = () => readerCanvas.toggleFit();
+$('reader-fill').onclick = () => setReaderSize('fill');
 $('reader-view-back').onclick = () => readerCanvas.back();
 $('reader-zoom-menu').addEventListener('click', event => {
   const zoomChoice = event.target.closest('[data-reader-zoom]');
@@ -2573,7 +2843,8 @@ $('reader-zoom-menu').addEventListener('click', event => {
   if (zoomChoice?.getAttribute('aria-disabled') === 'true') return;
   if (zoomChoice) {
     setReaderMenuOpen(false);
-    if (zoomChoice.dataset.readerZoom === 'fit') readerCanvas.fit(); else readerCanvas.zoomTo(Number(zoomChoice.dataset.readerZoom));
+    const choice = zoomChoice.dataset.readerZoom;
+    if (choice === 'fit') readerCanvas.fit(zoomChoice.dataset.readerFit); else if (choice === 'fill') setReaderSize('fill'); else readerCanvas.zoomTo(Number(choice));
   }
   if (size) setReaderSize(size.dataset.size);
 });
@@ -2597,7 +2868,7 @@ $('active-reader').addEventListener('load', () => {
   // Key events inside a frame do not reach the surrounding dialog.
   try {
     $('active-reader').contentWindow.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && event.keyCode!==229 && !event.repeat) { if(handleEscape(event))event.preventDefault(); }
+      if (!askingPage && event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && event.keyCode!==229 && !event.repeat) { if(handleEscape(event))event.preventDefault(); }
     });
   } catch {} // Independent cross-origin previews own their keyboard handling.
 });
@@ -2738,6 +3009,18 @@ function scrollsItself(target, dy) {
   if (!field || !dy) return false;
   return dy > 0 ? field.scrollTop + field.clientHeight < field.scrollHeight - 1 : field.scrollTop > 0;
 }
+// An open dialog or Grid leaves a pinch to the browser, which can magnify the whole page. Pinching
+// back out, for that whole gesture, then stays the browser's everywhere; otherwise the canvas
+// would take it and the page would stay magnified.
+let unmagnifiedAt = -Infinity;
+function unmagnifies(event) {
+  if (!event.ctrlKey || event.deltaY <= 0) return false;
+  const now = performance.now();
+  if (!(window.visualViewport?.scale > 1.001) && now - unmagnifiedAt > STEADY_PAUSE) return false;
+  unmagnifiedAt = now;
+  return true;
+}
+window.addEventListener('wheel', event => { if (unmagnifies(event)) event.stopImmediatePropagation(); }, { capture: true, passive: true });
 // Control/⌘-scroll (and trackpad pinch) zooms about the pointer; any other scroll pans.
 viewport.addEventListener('wheel', event => {
   if (graph?.mode === 'grid') return;
@@ -2831,8 +3114,9 @@ new ResizeObserver(() => { if (overview) { if (board) void settleOverview(); ret
 for(const type of ['pointerdown','wheel','keydown'])viewport.addEventListener(type,()=>{if(graph)graph.revealedPlacement=null;},{capture:true,passive:true});
 // The stage follows window, notes and comment panel changes; a fitted Tinka stays fitted.
 new ResizeObserver(() => { if (dialog.open) readerCanvas.resize(); }).observe(readerStage);
-// The hosted Navigator and the path sit just below the reader's header, however tall it wraps.
-new ResizeObserver(() => dialog.style.setProperty('--reader-header-h', `${$('reader-header').offsetHeight}px`)).observe($('reader-header'));
+// The hosted left panel and the path sit just below the reader's header, however tall it wraps.
+// On the page, not the dialog: a toast hangs from this header too (workspace.css).
+new ResizeObserver(() => document.documentElement.style.setProperty('--reader-header-h', `${$('reader-header').offsetHeight}px`)).observe($('reader-header'));
 // The browser scrolls the canvas to reveal keyboard focus or a find-in-page match; carry that over as a pan.
 // A press on a card control never moves the board.
 viewport.style.setProperty('--cushion', `${CUSHION}px`);
@@ -2861,6 +3145,7 @@ async function openBoardView() {
   const requested = parseHash();
   if (requested.view === 'experiment') {
     const concept = all.find(item => item.key === requested.key) || graph?.ownerConcept(requested.key) || graph?.aliasConcept(requested.key);
+    if (openTileBoard(requested.key)) return;
     currentRound = concept?.row || 0;
     renderNav();
     jump(concept.key);
@@ -2890,15 +3175,21 @@ async function openBoardView() {
   measureBoardFloor(); applyView();
   syncMapAvailability();
   const revealId=new URLSearchParams(location.search).get('reveal');
-  if(revealId&&graph)await graph.revealPlacement(revealId);
+  const arrival=projectNavigator?.arrival();
+  if(arrival?.drawing&&graph)await graph.revealDrawing(arrival.drawing);
+  else if(arrival?.ids?.length>1&&graph)await graph.revealRun(arrival.ids);
+  else if(revealId&&graph)await graph.revealPlacement(revealId);
   if (!dialog.open && document.activeElement === document.body) viewport.focus({ preventScroll: true });
   $('live-status').classList.add('live-indicator');
   watchBoard(boardId, {
     config:appConfig,
-    onSnapshot: applyBoardSnapshot,
+    onSnapshot: (snapshot, earlier) => { if (earlier) {
+      // A changed board is read again anyway, dates included; only a saved file needs its own read.
+      if (earlier.manifestRevision === snapshot.manifestRevision && earlier.versionStackRevision === snapshot.versionStackRevision) graph?.refreshChanges();
+      projectNavigator?.changed(); } return applyBoardSnapshot(snapshot); },
     onManifestChange: refreshManifest,
     onShellChange: scheduleShellReload,
-    onConnection: connected => { const label = $('live-status'); label.dataset.connection = connected ? 'live' : 'offline'; if (!connected) label.textContent = 'Reconnecting to this Mac…'; else if (liveSnapshot && label.textContent.startsWith('Reconnecting')) applyBoardSnapshot(liveSnapshot); },
+    onConnection: connected => { const label = $('live-status'); if (!connected && document.body.classList.contains('tinka-updating')) return; label.dataset.connection = connected ? 'live' : 'offline'; if (!connected) label.textContent = 'Reconnecting to this Mac…'; else if (liveSnapshot && (label.textContent.startsWith('Reconnecting') || !label.textContent)) applyBoardSnapshot(liveSnapshot); },
   });
 }
 

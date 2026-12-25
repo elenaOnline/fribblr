@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {mkdtemp,mkdir,writeFile,rm,rename} from 'node:fs/promises';
+import fs,{mkdtemp,mkdir,writeFile,rm,rename,stat} from 'node:fs/promises';
+import {syncBuiltinESMExports} from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import {execFile} from 'node:child_process';
@@ -8,6 +9,7 @@ import {promisify} from 'node:util';
 import {main} from '../cli.mjs';
 import {loadConfig} from '../lib/config.mjs';
 import {listen,closeAppServer} from '../server.mjs';
+import {createPushHub} from '../lib/push.mjs';
 const run=promisify(execFile),pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function fixture(t){
   const root=await mkdtemp(path.join(os.tmpdir(),'tinka-push-')),configPath=path.join(root,'config.json'),boards=path.join(root,'boards');
@@ -59,4 +61,74 @@ test('push runtime/origin guards and independent instances isolate notifications
   await sa.until((_e)=>sa.events.length>aCount);
   await pause(1200);assert.equal(sb.events.length,bCount);
   await closeAppServer(a.server);assert.equal((await fetch(b.base+'/api/health')).status,200);
+});
+
+// A response double: records when each snapshot frame is written, per board.
+function subscriber(hub,board,start){
+  const res={destroyed:false,writableEnded:false,writableLength:0,snapshots:[],writeHead(){},once(){},end(){this.writableEnded=true;},write(chunk){if(/^event: snapshot$/m.test(chunk))res.snapshots.push(Date.now()-start);}};
+  hub.subscribe({},res,board);return res;
+}
+async function settled(res,timeout=10000){const start=Date.now();while(!res.snapshots.length&&Date.now()-start<timeout)await pause(10);return res.snapshots[0];}
+
+test('a slow board delays no other board, and a new subscriber never waits for the debounce',async t=>{
+  const f=await fixture(t),calls=[];
+  // The debounce is far longer than any build, so waiting on it would show.
+  const hub=createPushHub(f.config,{coalesceMs:5000,snapshot:async(board,memo)=>{calls.push([board,memo]);await pause(board==='heavy'?1200:0);return {revision:board};}});
+  t.after(()=>hub.close());
+  const start=Date.now(),heavy=subscriber(hub,'heavy',start),small=subscriber(hub,'small',start);
+  assert.ok(await settled(small)<600,'the small board is sent before the heavy board finishes');
+  assert.ok(await settled(heavy)>=1100);
+  assert.equal(calls[0][1],calls[1][1],'boards of one flush share one memo');
+  hub.invalidate();await pause(100);
+  assert.ok(await settled(subscriber(hub,'fresh',Date.now()))<600,'a pending filesystem debounce does not hold a new subscriber');
+  await pause(200);
+  // A flush is rebuilding the heavy board: the newcomer waits for it, not for a fresh debounce.
+  assert.ok(await settled(subscriber(hub,'other',Date.now()))<2500,'a subscriber arriving mid-flush gets an immediate follow-up');
+});
+
+// Holds the nth taking of the workspace lock at its weakest point, in the app's modules too:
+// the lock folder exists and does not say yet who owns it. Exiting now would leave it that way.
+function holdLock(t,config,nth){
+  const original=fs.mkdir,lock=path.join(config.workspaceRoot,'.mutation-lock');let release,reached;
+  const gate=new Promise(resolve=>{release=resolve;}),held=new Promise(resolve=>{reached=resolve;}),state={taken:0,held,release};
+  fs.mkdir=async(target,...rest)=>{const made=await original(target,...rest);if(target===lock&&++state.taken===nth){reached();await gate;}return made;};
+  syncBuiltinESMExports();
+  t.after(()=>{release();fs.mkdir=original;syncBuiltinESMExports();});
+  return state;
+}
+const exists=file=>stat(file).then(()=>true,()=>false);
+
+// A live update first reads the folders to watch, then each open board, one at a time.
+for(const [nth,reading] of [[1,'the folders to watch'],[2,'the first of three boards']])test(`stopping while a live update reads ${reading} leaves no lock behind`,async t=>{
+  const f=await fixture(t);for(const id of ['second','third'])await f.cli({type:'createBoard',id,title:id});
+  for(const board of ['ideas','second','third'])await (await stream(t,f,board)).until(e=>e.event==='snapshot');
+  while(f.server.pushHub.diagnostics().running)await pause(5);
+  const lock=holdLock(t,f.config,nth);await f.cli({type:'updateBoard',boardId:'ideas',patch:{title:'Changed'}});
+  await lock.held;assert.equal(await exists(path.join(f.config.workspaceRoot,'.mutation-lock/owner.json')),false);
+  let closed=false;const closing=closeAppServer(f.server).then(()=>{closed=true;});
+  assert.equal(closeAppServer(f.server),closeAppServer(f.server),'closing again waits for the same stop');
+  await Promise.race([closing,pause(400)]);assert.equal(closed,false,'the stop waits for the read that holds the lock');
+  lock.release();await closing;
+  assert.equal(await exists(path.join(f.config.workspaceRoot,'.mutation-lock')),false);
+  await pause(200);assert.equal(lock.taken,nth,'nothing takes the lock once the stop has begun');
+});
+
+test('a reconnect that reads the folders to watch is reported as under way until it lets go of the lock',async t=>{
+  const f=await fixture(t),under=new Set();
+  // The board always fails, so the hub retries on its own; the debounce never fires.
+  const hub=createPushHub(f.config,{coalesceMs:60_000,snapshot:async()=>{throw new Error('unreadable');},track:task=>{under.add(task);const done=()=>under.delete(task);task.then(done,done);return task;}});
+  t.after(()=>hub.close());
+  const lock=holdLock(t,f.config,2);subscriber(hub,'ideas',Date.now());await lock.held;
+  assert.equal(hub.diagnostics().running,false,'no live update is running, only the retry');
+  hub.close();assert.equal(under.size,1);
+  lock.release();await Promise.all(under);assert.equal(await exists(path.join(f.config.workspaceRoot,'.mutation-lock')),false);
+});
+
+test('a live update still starting when the stop arrives reads nothing under the lock',async t=>{
+  const f=await fixture(t);let hub,asked=0;
+  // Reading the config is the first thing an update does; the stop arrives right then.
+  const config={...f.config,get configPath(){asked++;hub.close();return f.configPath;}};
+  hub=createPushHub(config,{snapshot:async()=>({revision:'one'})});subscriber(hub,'ideas',Date.now());
+  while(!asked||hub.diagnostics().running)await pause(5);
+  assert.equal(hub.diagnostics().rootChecks,0);
 });

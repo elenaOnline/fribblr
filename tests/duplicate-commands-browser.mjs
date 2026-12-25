@@ -1,3 +1,4 @@
+import {operationOf} from './helpers/operations.mjs';
 // Disposable, headless acceptance for duplication and the small board command set.
 // No OS clipboard calls or personal board/config writes are used.
 import strict from 'node:assert/strict';
@@ -66,7 +67,7 @@ try {
     window.qaLoads=new WeakMap();document.addEventListener('load',e=>{if(e.target.tagName==='IFRAME')window.qaLoads.set(e.target,(window.qaLoads.get(e.target)||0)+1);},true);
   },{draftKey,drafts});
   page.on('pageerror',e=>errors.push(e.message));
-  page.on('request',r=>{if(!['GET','HEAD','OPTIONS'].includes(r.method()))writes.push({url:r.url(),method:r.method(),data:r.postDataJSON()});});
+  page.on('request',r=>{if(!['GET','HEAD','OPTIONS'].includes(r.method()))writes.push({url:r.url(),method:r.method(),data:operationOf(r)});});
   const card=id=>page.locator(`[data-placement="${id}"]`),board=(state,id=bid)=>state.boards.find(b=>b.id===id);
   const arrangement=(state,id=bid)=>({placements:board(state,id).placements,reviewOrder:board(state,id).reviewOrder});
   const history=async()=>await page.evaluate(key=>JSON.parse(sessionStorage.getItem(key)||'{"undo":[],"redo":[]}'),historyKey);
@@ -82,7 +83,7 @@ try {
   };
   const clipboard=async type=>await page.evaluate(type=>{const transfer=new DataTransfer();const e=new ClipboardEvent(type,{clipboardData:transfer,bubbles:true,cancelable:true});document.body.dispatchEvent(e);const buffer=Object.fromEntries([...transfer.types].map(t=>[t,transfer.getData(t)]));window.qaBuffer=buffer;return {prevented:e.defaultPrevented,buffer};},type);
   const mutation=async(action,type='pastePlacements')=>{
-    const before=await snapshot(),start=writes.length,responsePromise=page.waitForResponse(r=>r.url()===base+'/api/operations'&&r.request().postDataJSON()?.type===type);
+    const before=await snapshot(),start=writes.length,responsePromise=page.waitForResponse(r=>r.url()===base+'/api/operations'&&operationOf(r.request())?.type===type);
     await action();const response=await responsePromise,body=await response.json();assert.equal(response.status(),200,JSON.stringify(body));assert.ok(body.history);
     await settle();const after=await snapshot();assert.equal(after.revision,before.revision+1);assert.deepEqual(writes.slice(start).map(r=>r.data.type),[type]);
     receipts.push({type,revisionBefore:before.revision,revisionAfter:after.revision,result:body.result,history:body.history});
@@ -140,13 +141,13 @@ try {
   await replay(false);assert.deepEqual(arrangement(await snapshot()),arrangement(cutDuplicate.before),'First undo reverses duplicate rather than pending cut');
   // A denied transaction keeps the pending cut, selection and exact history.
   await select([ids[1]]);await clipboard('cut');const deniedCut=await page.evaluate(key=>localStorage.getItem(key),actualCutKey),deniedHistory=await history(),deniedState=await snapshot(),deniedSelected=await selected();
-  await page.route('**/api/operations',route=>route.request().postDataJSON()?.type==='pastePlacements'?route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({error:'QA concurrent edit'})}):route.continue());
-  const deniedResponse=page.waitForResponse(r=>r.url()===base+'/api/operations'&&r.request().postDataJSON()?.type==='pastePlacements');await page.keyboard.press('Meta+d');assert.equal((await deniedResponse).status(),409);await settle();await page.unroute('**/api/operations');
+  await page.route('**/api/operations',route=>operationOf(route.request())?.type==='pastePlacements'?route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({error:'QA concurrent edit'})}):route.continue());
+  const deniedResponse=page.waitForResponse(r=>r.url()===base+'/api/operations'&&operationOf(r.request())?.type==='pastePlacements');await page.keyboard.press('Meta+d');assert.equal((await deniedResponse).status(),409);await settle();await page.unroute('**/api/operations');
   assert.deepEqual(await history(),deniedHistory);assert.deepEqual(await selected(),deniedSelected);assert.equal(await page.evaluate(key=>localStorage.getItem(key),actualCutKey),deniedCut);assert.deepEqual(await snapshot(),deniedState);
   // While a duplicate is in flight, a different tab can establish a newer cut.
   const other=await context.newPage();await other.goto(base+`/boards/${bid}/`);await other.locator('#workspace-copy').waitFor({state:'attached'});
   let release,arrived;const arrival=new Promise(resolve=>{arrived=resolve;}),barrier=new Promise(resolve=>{release=resolve;});
-  await page.route('**/api/operations',async route=>{if(route.request().postDataJSON()?.type==='pastePlacements'){arrived();await barrier;}await route.continue();});
+  await page.route('**/api/operations',async route=>{if(operationOf(route.request())?.type==='pastePlacements'){arrived();await barrier;}await route.continue();});
   const racePromise=mutation(()=>page.keyboard.press('Meta+d'));await arrival;
   assert.equal(await page.evaluate(()=>{const e=new KeyboardEvent('keydown',{key:'d',metaKey:true,bubbles:true,cancelable:true});document.getElementById('viewport').dispatchEvent(e);return e.defaultPrevented;}),true,'Busy duplicate owns the browser shortcut without another transaction');
   await other.locator(`[data-placement="${ids[0]}"] [data-placement-select]`).click();
@@ -158,30 +159,30 @@ try {
   console.log(JSON.stringify({stage:'cut success, denial, cross-tab cut race, repeat and busy defaults',assertions}));
   // The five new affordances make zero graph writes.
   await zero(()=>page.keyboard.press('/'),async()=>{assert.equal(await page.locator('#navigator-query').evaluate(el=>el===document.activeElement),true);assert.equal(await page.locator('#project-navigator').isVisible(),true);});
-  await page.keyboard.press('Escape');await page.locator('#board-info-toggle').click();await page.locator('#workspace-search').fill('Reading two');await page.keyboard.press('Escape');await page.locator('#viewport').focus();
+  await page.keyboard.press('Escape');await page.locator('#board-info-toggle').click();await page.locator('#workspace-favorites').click();await page.keyboard.press('Escape');await page.locator('#viewport').focus();
   const rendered=await page.locator('.workspace-card').evaluateAll(cards=>cards.map(c=>c.dataset.placement).sort());assert.ok(rendered.length>0);assert.ok(rendered.length<board(await snapshot()).placements.length);
   await zero(()=>page.keyboard.press('Meta+a'),async()=>assert.deepEqual(await selected(),rendered));
-  await page.locator('#board-info-toggle').click();await page.locator('#workspace-search').fill('Nothing matches this search');await page.locator('#board-info-toggle').click();await page.locator('#viewport').focus();
+  await page.locator('#board-info-toggle').click();await page.locator('#workspace-favorites').click();await page.locator('#workspace-archive').click();await page.locator('#board-info-toggle').click();await page.locator('#viewport').focus();
   await zero(()=>page.keyboard.press('Meta+a'),async()=>{assert.deepEqual(await selected(),[]);assert.equal(await page.evaluate(()=>String(window.getSelection())), '');});
-  await page.locator('#board-info-toggle').click();await page.locator('#workspace-search').fill('Reading two');await page.keyboard.press('Escape');await page.locator('#viewport').focus();await page.keyboard.press('Meta+a');
+  await page.locator('#board-info-toggle').click();await page.locator('#workspace-archive').click();await page.locator('#workspace-favorites').click();await page.keyboard.press('Escape');await page.locator('#viewport').focus();await page.keyboard.press('Meta+a');
   await zero(()=>page.keyboard.press('Enter'),async()=>assert.equal(await page.locator('#reader-dialog').isVisible(),false));
-  await select([ids[1]]);await zero(()=>page.keyboard.press('Enter'),async()=>{await page.locator('#reader-dialog[open]').waitFor();assert.equal(await page.locator('#reader-name').textContent(),'Reading two');});
+  await select([ids[0]]);await zero(()=>page.keyboard.press('Enter'),async()=>{await page.locator('#reader-dialog[open]').waitFor();assert.equal(await page.locator('#reader-name').textContent(),'Reading one');});
   // The active prototype owns its keys, including the text-editing case.
   const input=page.locator('#active-reader').contentFrame().locator('.item-full-frame').contentFrame().getByRole('textbox',{name:'Prototype input'});
   // Claim the prototype as a person does. The reader deliberately takes focus
   // back from a script-focused frame until the user interacts with it.
   await input.click();await zero(async()=>{for(const key of ['Meta+d','Meta+a','/','Shift+1','?'])await page.keyboard.press(key);},async()=>assert.equal(await page.locator('.workspace-dialog:is([open],[data-open])').count(),0));
-  await page.locator('#close-reader').click();await page.locator('#viewport').focus();await page.locator('#board-info-toggle').click();await page.locator('#workspace-search').fill('');await page.keyboard.press('Escape');await page.locator('#viewport').focus();
+  await page.locator('#close-reader').click();await page.locator('#viewport').focus();await page.locator('#board-info-toggle').click();await page.locator('#workspace-favorites').click();await page.keyboard.press('Escape');await page.locator('#viewport').focus();
   await page.locator('#zoom-slider').evaluate((el,value)=>{el.value=String(value);el.dispatchEvent(new Event('input',{bubbles:true}));},sliderFromZoom(.05));const zoomBefore=await page.locator('#zoom-slider').inputValue();
   await zero(()=>page.keyboard.press('Shift+1'),async()=>assert.notEqual(await page.locator('#zoom-slider').inputValue(),zoomBefore));
   await zero(()=>page.keyboard.press('?'),async()=>{await page.getByRole('dialog',{name:'Keyboard shortcuts'}).waitFor();assert.match(await page.getByRole('dialog',{name:'Keyboard shortcuts'}).textContent(),/Duplicate/);});
   await page.screenshot({path:path.join(evidence,'keyboard-shortcuts-1440.png')});await page.keyboard.press('Escape');assert.equal(await page.locator('#viewport').evaluate(el=>document.activeElement===el),true);
-  await page.locator('#board-info-toggle').click();await zero(()=>page.getByRole('button',{name:'Keyboard shortcuts',exact:true}).click(),async()=>page.getByRole('dialog',{name:'Keyboard shortcuts'}).waitFor());await page.keyboard.press('Escape');assert.equal(await page.locator('#board-info-toggle').evaluate(el=>document.activeElement===el),true);
+  await page.locator('#board-info-toggle').click();await zero(()=>page.getByRole('button',{name:'Keyboard shortcuts',exact:true}).click(),async()=>page.getByRole('dialog',{name:'Keyboard shortcuts'}).waitFor());await page.keyboard.press('Escape');await page.waitForFunction(()=>document.activeElement?.id==='workspace-keyboard-shortcuts');await page.keyboard.press('Escape');assert.equal(await page.locator('#board-info-toggle').evaluate(el=>document.activeElement===el),true);
   // Native editing, dialog, composing and modifier ownership. Ordinary menus
   // retain normal accelerator behavior when their focus is not an editor.
-  await page.locator('#board-info-toggle').click();await page.locator('#workspace-search').fill('native text');
-  await zero(async()=>{await page.keyboard.press('Meta+a');assert.equal(await page.locator('#workspace-search').evaluate(el=>el.selectionEnd-el.selectionStart),11);for(const key of ['Meta+d','?','/','Shift+1'])await page.keyboard.press(key);});
-  await page.locator('#workspace-search').fill('');await page.keyboard.press('Escape');await page.locator('#viewport').focus();await select([ids[0]]);
+  await page.locator('#chrome-search').click();await page.locator('#navigator-query').fill('native text');
+  await zero(async()=>{await page.keyboard.press('Meta+a');assert.equal(await page.locator('#navigator-query').evaluate(el=>el.selectionEnd-el.selectionStart),11);for(const key of ['Meta+d','?','/','Shift+1'])await page.keyboard.press(key);});
+  await page.locator('#navigator-query').fill('');await page.keyboard.press('Escape');await page.locator('#viewport').focus();await select([ids[0]]);
   await page.evaluate(()=>{const input=document.createElement('div');input.id='qa-editable';input.contentEditable='true';input.textContent='Native editable';document.body.append(input);input.focus();});
   await zero(async()=>{for(const key of ['Meta+d','Meta+a','/','Shift+1','?'])await page.keyboard.press(key);},async()=>assert.equal(await page.locator('.workspace-dialog:is([open],[data-open])').count(),0));await page.locator('#qa-editable').evaluate(el=>el.remove());
   await page.locator('#viewport').focus();await page.keyboard.press('?');await zero(()=>page.keyboard.press('Meta+d'));await page.keyboard.press('Escape');

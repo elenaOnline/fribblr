@@ -3,6 +3,8 @@
 // ⌘⇧7/⌘⇧8/⌘⇧9 lists, clickable checkboxes. Autosaves about 800 ms after typing stops and
 // on blur through PUT /api/documents/:itemId with baseRevision; unedited blocks keep their
 // exact source (serializeDocument). Escape or ⌘Enter ends editing (saved).
+import {swapFetch} from "./update-hold.js";
+import {TypedWords,whileTyping} from "./typed-words.js";
 import {markdownToDom,domToMarkdown,serializeDocument,titleFromMarkdown,safeUrl} from "./document-markdown.js";
 import {parseMarkdown,documentTextMap,locateTextAnchor} from "./markdown-document.js";
 
@@ -19,7 +21,7 @@ export async function bytesRevision(bytes) {
 }
 let workspaceHeader;
 async function workspaceId() {
-  workspaceHeader ||= fetch("/api/config", {cache:"no-store"}).then(r => r.json()).then(c => c.workspaceId).catch(error => { workspaceHeader = null; throw error; });
+  workspaceHeader ||= swapFetch("/api/config", {cache:"no-store"}).then(r => r.json()).then(c => c.workspaceId).catch(error => { workspaceHeader = null; throw error; });
   return workspaceHeader;
 }
 
@@ -109,7 +111,13 @@ export function startDocumentEditor(options) {
   // ---------- saving ----------
   let timer = 0, inflight = null, again = false;
   const status = (state, message = "", extra = {}) => onStatus({state, message, ...extra});
-  function schedule() { if (ended) return; clearTimeout(timer); timer = setTimeout(flush, IDLE_MS); status("editing"); }
+  // Between two saves, and while saving fails, the text is kept in this browser (typed-return.js).
+  let typed = null;
+  if (itemId) workspaceId().then(id => { typed = new TypedWords(id, "documents"); if (!ended && current() !== saved) keep(); }).catch(() => {});
+  const keep = () => { keeping.stop(); if (!typed) return; const now = current(); if (now === saved) typed.drop(itemId); else typed.put(itemId, {text:bom + now, revision}); };
+  const keeping = whileTyping(keep);
+  window.addEventListener("pagehide", keep);
+  function schedule() { if (ended) return; keeping.soon(); clearTimeout(timer); timer = setTimeout(flush, IDLE_MS); status("editing"); }
   async function flush() {
     clearTimeout(timer);
     if (conflict) return false;
@@ -119,17 +127,24 @@ export function startDocumentEditor(options) {
     inflight = (async () => {
       status("saving");
       try {
-        const response = await fetch(`/api/documents/${encodeURIComponent(itemId)}`, {method:"PUT",
-          headers:{"Content-Type":"application/json", "x-tinka-workspace":await workspaceId()}, body:JSON.stringify({text:bom + value, baseRevision:revision})});
+        const wsId = await workspaceId();
+        const response = await swapFetch(`/api/documents/${encodeURIComponent(itemId)}`, {method:"PUT",
+          headers:{"Content-Type":"application/json", "x-tinka-workspace":wsId}, body:JSON.stringify({text:bom + value, baseRevision:revision})}, {workspaceId:wsId});
         const data = await response.json().catch(() => ({}));
+        const expectedRevision = await sourceRevision(bom + value);
+        if (response.status === 409 && data.currentRevision === expectedRevision) {
+          saved = value; savedAny = true; revision = expectedRevision;
+          status("saved", "", {revision, reanchored:null}); paintMarks(); return true;
+        }
         if (response.status === 409 && (data.currentRevision || /changed/i.test(data.error || ""))) { conflict = true; bar.hidden = false; status("conflict", "Changed elsewhere"); return false; }
         if (!response.ok) throw new Error(data.error || `Save failed (${response.status}).`);
-        saved = value; savedAny = true; revision = typeof data.revision === "string" ? data.revision : await sourceRevision(bom + value);
+        saved = value; savedAny = true; revision = typeof data.revision === "string" ? data.revision : expectedRevision;
         status("saved", "", {revision, reanchored:data.reanchored || null}); paintMarks(); return true;
       } catch (error) { status("error", error.message); return false; }
       finally { inflight = null; }
     })();
     const result = await inflight;
+    keep();
     if (again) { again = false; return flush(); }
     return result;
   }
@@ -139,7 +154,7 @@ export function startDocumentEditor(options) {
       bom = fresh.text.startsWith(BOM) ? BOM : ""; text = saved = bom ? fresh.text.slice(1) : fresh.text; revision = fresh.revision;
       conflict = false; bar.hidden = true;
       if (sourceMode) raw.value = text; else build(text);
-      resetHistory(); status("idle"); paintMarks();
+      resetHistory(); keep(); status("idle"); paintMarks();
     } catch { status("error", "The document could not be reloaded."); }
   });
 
@@ -430,6 +445,7 @@ export function startDocumentEditor(options) {
     if (ended) return; ended = true;
     clearTimeout(timer); closeLink(false);
     const ok = await flush();
+    keep(); window.removeEventListener("pagehide", keep);
     window.removeEventListener("blur", onBlur); window.removeEventListener("keydown", onWindowKey, true);
     delete root.dataset.documentEditing;
     bar.remove(); linkBox.remove();

@@ -168,7 +168,7 @@ try{
   assert.equal(await a.page.locator('#board-info').isVisible(),true);
   assert.equal(await a.page.locator('#board-info-toggle').getAttribute('aria-expanded'),'true');
   assert((await a.page.locator('#board-description').textContent()).length>0);
-  assert.equal(await a.page.locator('#experiment-count').textContent(),'2 experiments');
+  assert.equal(await a.page.locator('#experiment-count').textContent(),'2 items');
   assert.equal(await a.page.locator('#export').isVisible(),true);
   assert((await a.page.locator('#help-panel').textContent()).includes('Escape returns here'));
   await a.page.screenshot({path:path.join(evidence,'board-info-wide.png')});
@@ -274,7 +274,8 @@ try{
   await intoExperiment();
   await a.page.keyboard.press('ArrowRight');
   assert.equal(await keyboardFrame.locator('output').textContent(),'1');
-  assert.equal(await a.page.locator('#reader-window').getAttribute('data-size'),'fit');
+  // A legacy HTML concept fills the window below the header, as its standalone page would.
+  assert.equal(await a.page.locator('#reader-window').getAttribute('data-size'),'fill');
   await a.page.screenshot({path:path.join(evidence,'reader-keyboard-focus.png')});
   await openView(a.page);
   for(const id of ['reader-type','reader-theme','reader-standalone'])assert.equal(await a.page.locator(`#${id}`).isVisible(),true,id);
@@ -427,13 +428,13 @@ try{
     const [x,y]=document.querySelector('#plane').style.transform.match(/-?[\d.]+(?=px)/g).map(Number);
     return {x,y,z,left:wr.left-vr.left+pad,top:wr.top-vr.top+pad,right:wr.right-vr.left-pad,bottom:wr.bottom-vr.top-pad,width:v.clientWidth,height:v.clientHeight,vl:vr.left,vt:vr.top,scroll:[v.scrollLeft,v.scrollTop]};
   });
-  // Drag the canvas by (dx, dy) from a point that is not a text field, chosen so the whole drag stays in the window.
+  // Drag the canvas by (dx, dy) from a point that is not a control (a press on a card's Open is a press, not a pan), chosen so the whole drag stays in the window.
   const dragCanvas=async(dx,dy)=>{
     const start=await h.evaluate(([dx,dy])=>{
       const v=document.querySelector('#viewport').getBoundingClientRect();
       const xs=dx>0?[v.left+40,v.left+120,v.left+200]:dx<0?[v.right-40,v.right-120,v.right-200]:[v.left+v.width/2,v.left+80,v.right-80];
       const ys=dy>0?[v.top+40,v.top+120,v.top+200]:dy<0?[v.bottom-40,v.bottom-120,v.bottom-200]:[v.top+v.height/2,v.top+80,v.bottom-80];
-      for(const y of ys)for(const x of xs){const el=document.elementFromPoint(x,y);if(el&&!el.closest('textarea,input,select,a'))return {x,y};}
+      for(const y of ys)for(const x of xs){const el=document.elementFromPoint(x,y);if(el&&!el.closest('textarea,input,select,a,button'))return {x,y};}
       return null;
     },[dx,dy]);
     assert(start,'A drag start point is available');
@@ -454,7 +455,7 @@ try{
   const base=await length();
   const baseHistoryLength=await historyLength();
   // Removed chrome stays removed; the board footer carries the view controls.
-  assert.equal(await h.locator('select:not(#navigator-scope):not([aria-label="Appearance"])').count(),0);
+  assert.equal(await h.locator('select:not([aria-label="Appearance"])').count(),0);
   // One in the board's Inspector, one in an opened Tinka's.
   assert.equal(await h.getByRole('radiogroup',{name:'Appearance',includeHidden:true}).count(),2);
   assert.equal(await h.getByRole('combobox',{name:'Appearance',includeHidden:true}).count(),0);
@@ -936,6 +937,8 @@ try{
   await h.locator('#reader-type').focus();
   await h.keyboard.press('ArrowRight');
   assert.equal(await h.locator('#reader-type').getAttribute('aria-valuetext'),'115%');
+  // A live update waits while the slider has the focus; the press that takes it away still counts.
+  await main(['status','--config',a.config,'--board','sweep-short','r0/c1','review','Arrives while the slider is in use']);await h.waitForTimeout(1500);
   await h.locator('#reader-theme').click();
   assert.equal(await h.locator('#reader-theme').getAttribute('aria-checked'),'true');
   await h.locator('#size-menu [data-size="compact"]').click();

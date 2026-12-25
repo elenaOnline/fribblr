@@ -1,7 +1,7 @@
 // Keep existing media documents alive while updating their surrounding cards.
 export function reconcileChildren(parent, fresh) {
     const key = node => node.nodeType === Node.ELEMENT_NODE
-      ? ["placement", "decoration", "round", "cover-tile", "home-entry", "home-board"].map(name =>
+      ? ["placement", "decoration", "round", "cover-tile", "home-entry", "home-board", "nav-key", "msg"].map(name =>
           node.hasAttribute(`data-${name}`) ? `${name}:${node.getAttribute(`data-${name}`)}` : "").find(Boolean)
       : null;
     const compatible = (before, after) => before.nodeType === after.nodeType &&
@@ -40,11 +40,21 @@ export function reconcileChildren(parent, fresh) {
     // close the gap left by a removed item or decoration.
     for (const node of old) if (!used.has(node)) node.remove();
     let cursor = parent.firstChild;
+    const moved = [];
     for (const node of desired) {
       if (node !== cursor) {
-        if (node.parentNode === parent && parent.moveBefore) parent.moveBefore(node, cursor);
-        else parent.insertBefore(node, cursor);
+        if (node.parentNode === parent && parent.moveBefore) {
+          parent.moveBefore(node, cursor);
+          if (node.matches?.(".workspace-card")) moved.push(node);
+        } else parent.insertBefore(node, cursor);
       }
       cursor = node.nextSibling;
+    }
+    // Chromium leaves a size container's positioned children (a card's ⋯ and its select dot) without a box after
+    // moveBefore, until their styles are worked out anew. One turn as no container does that; the live page stays.
+    if (moved.length) {
+      for (const node of moved) node.style.containerType = "normal";
+      void parent.offsetWidth;
+      for (const node of moved) node.style.containerType = "";
     }
   }

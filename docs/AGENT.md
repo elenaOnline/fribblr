@@ -1,13 +1,17 @@
 # Using fribblr as an agent
 
-fribblr works through ordinary folders and JSON. An installed skill is optional.
+fribblr works through ordinary folders and JSON; no separate skill is needed once fribblr is in a project.
 Use this installation's README and protocol as the authority for its version.
+
+For everyday board work (start, boards, items, status, previews, drawing tools,
+pictures and comments), [QUICKREF.md](QUICKREF.md) is enough. Read this guide
+and the protocol for the tasks its last section names.
 
 ## Find this project's boards
 
 Read the project's `AGENTS.md` and `FRIBBLR.md`. A portable project has a visible
-`fribblr/project.json` with its pinned version, label and project-relative boards
-path, plus `fribblr/setup.mjs`. Its replaceable app is `fribblr/app`; local absolute
+`fribblr/project.json` (`{ "schemaVersion": 1, "projectLabel": "...", "boards": "...", "repo": "elenaOnline/fribblr" }`—never version-pinned; legacy `version` keys are ignored and stripped automatically),
+plus `fribblr/setup.mjs`. Its replaceable app is `fribblr/app` (where `fribblr/app/package.json` and `fribblr/app/INSTALLATION.json` record what is locally installed on this machine); local absolute
 config, PID and logs are in `fribblr/local`. See the root README for setup.
 
 Manual installations may use a different config or external boards. Keep their
@@ -18,36 +22,98 @@ with its own boards; use it only when the user means Tinka.
 <!-- rebrand:on -->
 The app never reads a registry or discovers other processes.
 
-When the app is missing after checkout, follow `FRIBBLR.md`: an app installed
-from a fribblr checkout is restored by running that checkout's installer again;
-otherwise run the project's checked-in setup script. It restores the pinned release (using a committed matching archive in
-`fribblr/packages/` when present) and creates local config from relative paths.
-Keep all boards and disk notes. If no setup exists, follow the root
-README's installation procedure; do not require a skill. Ask for a location only
+When `fribblr/app` and `fribblr/project.json` are already present without `fribblr/local`
+(for example, a project copied from a pre-installed template), `start`—and any other
+`--config fribblr/local/config.json` command (`inbox`, `tools call`, `update`)—validates
+`fribblr/project.json` and creates `<boards>` and `fribblr/local/config.json` (with an
+automatic port from 45080 up) automatically on first run, with no `setup.mjs` step. If an
+existing `fribblr/local/config.json` points at another folder's `boardsRoot` (such as
+after copying a project with its `fribblr/local/` folder), fribblr refuses with an
+actionable error rather than touching the other project's boards.
+
+When a project has no `fribblr/app` yet—after cloning from Git, say, since
+`fribblr/app/` and `fribblr/local/` are git-ignored—fribblr is simply not installed on this
+machine yet. That is normal and nothing was lost: on a new project with empty boards,
+tell the user you are installing fribblr, not that it is missing. Say restoring only
+when the project clearly used fribblr before: its boards already hold work (after
+cloning to another machine, say), or its app folder was removed. To install, restore
+or update fribblr, look at `fribblr/project.json`: with `"source": "checkout"` run the
+installer of a fribblr checkout (`git -C /absolute/fribblr pull`, then
+`node /absolute/fribblr/scripts/install.mjs --project /absolute/project`; see
+[INSTALL.md](INSTALL.md)). Otherwise run `node fribblr/setup.mjs`, which installs the latest
+published release (`--zip PATH --checksum PATH` for a local package).
+Both create local config from relative paths while preserving all boards and disk notes. If no setup exists, follow the root
+README's installation procedure; no separate skill is required. Ask for a location only
 when the project gives none. Recommend visible `fribblr/` for tooling and
 `design/boards/` for durable content. Installation paths are configurable.
 
-When asked to open or return to boards, always run the normal `node /absolute/app/cli.mjs start --config /absolute/config.json`, even if the server is already healthy. This checks for updates once daily and returns the verified existing URL without restarting it. Relay an available update in one short sentence offering update now, later, or always install compatible updates; do not dump CLI lines or local paths into the user conversation. The CLI notice contains exact commands for the agent. Do not select auto policy without the user's explicit personal consent. When fribblr reports a major update ("This is a major update; ask the user before updating."), tell the user and ask before installing; run the notice's `update now --major` command only after they agree. A request the user copied from fribblr's browser notice that says they agree to the major update is that agreement.
+When asked to open or return to boards, always run the normal `node /absolute/app/cli.mjs start --config /absolute/config.json`, even if the server is already healthy. This checks for updates at most once per rolling 24 hours (reserving `lastAttemptAt` atomically before network I/O under non-blocking `.update-check.lock`) and returns the verified existing URL without restarting it. Under default `notify` policy, fribblr announces `"↑ fribblr X.Y available"` (`current → latest`) when a newer release exists; relay an available update in one short sentence offering update now, later, or always install compatible updates, without dumping raw CLI lines or local paths into the conversation. Do not select `auto` policy without the user's explicit personal consent (`auto` installs compatible minor updates automatically and pauses for confirmation only when a major or migration boundary is crossed). When the user asks to update fribblr, run `node /absolute/app/cli.mjs update --config /absolute/config.json` (bare `update` or `update now`): an app from a release is updated straight to the latest one; an app installed from a checkout prints the install command to run instead.
 
-Before claiming a running workspace, verify `/api/health` matches the selected
-canonical config path and project label. Report the actual URL printed by start.
-Do not kill, adopt or reconfigure another instance to resolve a collision.
+Treat saved URLs in conversations, bookmarks and project notes as hints: after an
+instance stops, another project may use its port. Run this project's config-specific
+`start` before following or sharing those links, then use the actual URL it prints.
+When it says the address is checked, no further check is needed; otherwise verify
+`URL/api/health` matches the selected canonical config path, boards root and project
+label. Keep the board/item path from an older link only after confirming it exists in
+this verified workspace.
+
+If start reports that the remembered port was occupied and selects a new URL, tell
+the user that something was using the old port, this project's fribblr moved to the
+printed URL, and the chosen port was saved for next time. Share links using that
+new URL. A fixed-port collision fails instead; report it for a deliberate config
+choice. Do not kill, adopt or reconfigure another instance to resolve a collision.
+
+If a fribblr command says it runs inside a sandbox, or that a sandbox refused something,
+run the command it names outside the sandbox: ask for permission with the plain
+question it gives, or ask the person to run it in their own terminal. Never answer with
+a foreground `serve` in the sandbox; it stops when your command or turn ends.
+
+Always give the person the address start printed, with any returned `linkPath` added.
+If you could not check it from inside the sandbox, say so; never leave it out.
+If fribblr still runs inside the sandbox, say that the address can stop working, and
+give the command too.
+A later start outside the sandbox takes over a server that a sandbox started, normally
+on the same address.
+
+## Your fribblr toolkit: items vs. fribblr tools
+
+Keep a clear boundary between **items** (the work you are showing) and **fribblr tools** (what you draw and compose directly on the board):
+
+- **Items (`item.create`)** are the actual work pieces you are showing, comparing, versioning, or reviewing — images, HTML mockups and prototypes, PDFs, videos, long-form or file-backed Markdown documents, external URLs, and child boards. If your page uses Escape, call `preventDefault()`; otherwise fribblr takes it as leaving.
+- **fribblr tools** are native board elements you draw directly on the canvas around and between items:
+  - **Basic everyday tools:**
+    - `text.create` — Markdown headings, intros, bullets, and clickable `[ ]` checklists directly on the board (**auto-height by default** — omit `height`).
+    - `sticky.create` — colored sticky notes (`palette:gold` by default) for quick callouts, open questions, and `"Still building…"` status notes.
+    - `arrow.create` — curved, elbow, or straight arrows connecting items, stickies, shapes, or coordinates, with optional midpoint labels (no bounding-box math needed).
+    - `sticker.create` — emoji badges and reactions (`🚀`, `⭐`, `🔥`).
+  - **Organization & diagram tools:**
+    - `region.create` — tinted background zones with optional headers for grouping areas of a board.
+    - `container.create` — auto-layout `vertical`, `horizontal`, or `grid` stacks for Text blocks, shapes, and item placements.
+    - `shape.create` — flowchart shapes (`rounded`, `diamond`, `ellipse`, `rectangle`) with centered labels.
+
+**Rule of thumb:** Never wrap a board intro, caption or status note inside an item card (`item.create`): put it straight on the board, and keep it short. Reserve `item.create` for real artifacts.
 
 ## Showing visual work
 
-In a project with fribblr, visual work you make for the user to look at (designs,
-mockups, images, illustrations, diagrams, prototypes, alternatives to compare,
-screenshots for review) goes on a board, where it can be found again, and you
-give the user the fribblr link to that item. The board is added to the usual way of showing
-work, not substituted for it: also send the same image or file in the
-conversation, or show it however you otherwise would. Board links open only on
+To think something through with the user (a brainstorm, a plan, a choice), follow
+"Thinking together on a board" in the [quick reference](QUICKREF.md). To add to a
+board, [KINDS.md](KINDS.md) says where things go.
+
+In a project with fribblr, boards are the expected place for explorations,
+alternatives to compare, designs, mockups, prototypes, illustrations, diagrams,
+review rounds and visual work worth finding again: put the work on a board and
+give the user the fribblr link to that item, in addition to showing it the usual
+way (such as sending the same image or file in the conversation). fribblr assists
+your workflow and never overrides what the user asked for. Board links open only on
 this computer (fribblr answers only `127.0.0.1`), so the copy in the conversation
 is what reaches someone reading on another device. Send the file the board uses,
 saved in the project, rather than a temporary copy that will not last. A
 requested file, format or destination is provided as asked.
-The project-root `AGENTS.md` (read by Codex, Claude Code and other agents) carries
-this rule in a short fribblr-managed block that setup, installs, updates and
-starts keep current. Do not edit between its markers; put project rules outside.
+The project-root `AGENTS.md` (read by Codex, Claude Code and other agents) and
+the fribblr-owned operational section of `FRIBBLR.md` carry their fribblr instructions
+between `<!-- fribblr:start … -->` and `<!-- fribblr:end -->` markers that setup,
+installs, updates and portable starts keep current. Do not edit between those
+markers; put project-owned guidance outside them.
 
 1. Run the normal `start` command and use the URL it prints.
 2. Use the board the user or project guidance names, or the board holding related
@@ -57,26 +123,38 @@ starts keep current. Do not edit between its markers; put project rules outside.
    (`workspace.update` with `resourceRoots`, paths relative to the workspace
    metadata), never in the app or metadata folders. For images and PDFs,
    `files.import` copies them into the boards root's `imports/` instead.
-4. Add one item per piece with `item.create` and
+4. Add one item per real artifact with `item.create` and
    `content:{kind,resource:{rootId,path}}` (`html`, `image`, `pdf`, `markdown`,
    `video`). Visual kinds default to a Full preview panel; size detailed designs
-   as described in [Make the work visible](#make-the-work-visible).
+   as described in [Make the work visible](#make-the-work-visible). Add board intros,
+   checklists, status callouts, and connectors directly on the board with
+   `text.create`, `sticky.create`, `arrow.create`, and the other fribblr tools.
 5. Check the rendered board, then give the user the link to exactly what you
    added or changed: the `link` in the call's result (below), not just the board
    or Home.
 
 ### Share the link, and a picture when useful
 
-Always give the user the fribblr link to exactly what you added or changed; it lets
-them review and decide fast. Every changing tool call (and `workspace op` and
+Whenever you mention something that is on a board, in any message, give its own
+fribblr link, so the user can review and decide fast. Find it again with
+`node fribblr/app/cli.mjs link FILE_OR_TITLE --config fribblr/local/config.json`.
+Ask helpers for the link of everything they make, and pass it on. Every changing tool call (and `workspace op` and
 `status`) returns it as `link`. For one item it is
-`URL/boards/BOARD_ID/#items/PLACEMENT_ID`, which opens that item on its board;
+`URL/boards/BOARD_ID/#items/PLACEMENT_ID`, which opens that item on its board
+(for a board it is `URL/boards/BOARD_ID/`);
 leaving it lands on its tile. When a call changes several items, `link` is the
 board and `links` lists each one (at most 20); an item on several boards gets its
 first place as `link` and every place in `links`. Board-only changes return the
 board's link; deleting or archiving an item returns none. Give one link per
 changed item; for many, the board link plus the key items. The links use this
 instance's saved port and open only on this computer.
+
+When a tool saves a change but cannot verify this project's server at its remembered
+port, it returns `linkPath` (and optionally `linkPaths`), `startCommand` and
+`linkWarning`, without a full `link`. Run `startCommand`, verify the identity as
+above, and append the relative path to the actual URL it prints. Share that full
+verified link. The change is already saved; do not repeat the operation or build a
+link from an older URL.
 
 When the user may be away from this computer (on a phone, say) or just needs to
 see the work, consider also saving a picture and sending it in the conversation
@@ -98,7 +176,7 @@ without its controls; a note or title-only idea as a card. An item whose only
 content is its board points you to `board overview`. A remote web page is not
 loaded; give the item a saved preview image instead. A local app item
 (`http://127.0.0.1:…`) is loaded only if it is answering. `--appearance dark`
-asks the page for its dark look. It prints the item's fribblr link (`--board` picks
+asks the page for its dark look. It prints the item's fribblr link first (`--board` picks
 which board's), uses the same headless browser as `board overview`, never
 overwrites a file and usually takes a few seconds. Save it wherever your chat
 tool can send it; it is a copy for the conversation, not project material.
@@ -109,25 +187,45 @@ holding its URL: `reference` its `ownerItemId` (from `board.get`) with
 through `workspace op`. The board tile keeps working when the port or machine
 changes; a pasted `http://127.0.0.1:PORT/...` link does not.
 
-A worked example: add a render saved at `renders/look-a.png` in the project to
-board `art-directions`, beside a short note. `resourceRoots` paths are relative
-to the workspace metadata folder (by default `design/boards/.tinka`), so the
-project's `renders/` folder is `../../../renders`. Register it once:
+A worked example: compose board `art-directions` with an auto-height Markdown intro
+(`text.create`), a render saved at `renders/look-a.png` (`item.create`), a
+status/callout sticky (`sticky.create`), and a labeled connector (`arrow.create`).
+`resourceRoots` paths are relative to the workspace metadata folder (by default
+`design/boards/.tinka`), so the project's `renders/` folder is `../../../renders`.
+Register it once, then add the board elements:
 
 ```sh
 node fribblr/app/cli.mjs tools call workspace.update --config fribblr/local/config.json \
   --json '{"patch":{"resourceRoots":{"renders":{"path":"../../../renders"}}}}'
+
+node fribblr/app/cli.mjs tools call text.create --config fribblr/local/config.json \
+  --json '{"boardId":"art-directions","id":"round-intro",
+  "text":"## Round 1 — Landing hero\nComparing calmer header spacing.\n- [x] Export Look A\n- [ ] Check phone width",
+  "x":0,"y":0}'
+
 node fribblr/app/cli.mjs tools call item.create --config fribblr/local/config.json \
   --json '{"boardId":"art-directions",
   "item":{"title":"Look A","content":{"kind":"image","resource":{"rootId":"renders","path":"look-a.png"}}},
-  "placement":{"x":620,"y":0,"width":962,"height":600,"presentation":{"mode":"panel"}}}'
-node fribblr/app/cli.mjs tools call item.create --config fribblr/local/config.json \
+  "placement":{"x":420,"y":0,"width":962,"height":600,"presentation":{"mode":"panel"}}}'
+
+node fribblr/app/cli.mjs tools call sticky.create --config fribblr/local/config.json \
+  --json '{"boardId":"art-directions","id":"look-a-note",
+  "text":"Still building Look B — review Look A typography first.","x":80,"y":240}'
+
+# Replace PLACEMENT_ID with result.placementIds[0] from the item.create output above:
+node fribblr/app/cli.mjs tools call arrow.create --config fribblr/local/config.json \
   --json '{"boardId":"art-directions",
-  "item":{"title":"Which look? Star one, or just tell me.","content":{"kind":"note","text":"My pick is A."}},
-  "placement":{"x":0,"y":0,"width":560,"height":300}}'
+  "from":{"decorationId":"look-a-note","side":"right"},
+  "to":{"placementId":"PLACEMENT_ID","side":"left"},
+  "text":"Review first"}'
 ```
 
-A changing call prints `{"revision":N,"result":{"itemId":"…","boardId":"…","placementIds":["…"]},"link":"http://127.0.0.1:PORT/boards/…/#items/…"}`.
+`item.create` prints `{"revision":N,"result":{"itemId":"…","boardId":"…","placementIds":["…"]},"link":"http://127.0.0.1:PORT/boards/…/#items/…"}`.
+The board-drawing tools (`text.create`, `sticky.create`, `arrow.create`, etc.)
+print `{"revision":N,"result":{"boardId":"…","decorationId":"…"},"link":"http://127.0.0.1:PORT/boards/…/"}`.
+Notice `text.create` omits `height` (it defaults to `width: 360`,
+`textSizing: "auto"`, and estimates height from your Markdown automatically) and
+`arrow.create` omits `x`/`y`/`width`/`height` (computed from `from`/`to`).
 `board.get` prints the board object itself (`id`, `ownerItemId`, `placements`
 with x/y/width/height, and canonical `items` keyed by ID), not `{"board":…}`.
 Over HTTP the same reads are GET `/api/boards/BOARD_ID` (plural `boards`) and
@@ -189,8 +287,9 @@ node /absolute/app/cli.mjs tools call board.get --config /absolute/config.json \
   --json '{"boardId":"release-review"}'
 ```
 
-`tools list` returns the full `{schemaVersion,name,tools}` catalog; each entry has
-name, description and inputSchema. All named tools use `tools call NAME` with
+`tools list` returns the full `{schemaVersion,name,tools}` catalog (about 200 KB);
+each entry has name, description and inputSchema. Prefer `tools list --summary`
+and `tools describe NAME`. All named tools use `tools call NAME` with
 `--json` or `--file`. Existing CLI and `workspace op` aliases remain supported.
 HTTP uses GET `/api/tools` and POST `/api/tools/call` `{name,arguments}` with
 normal runtime identity/origin guards. Local file-path imports are CLI-only;
@@ -201,6 +300,11 @@ creation/update dates and optional withinBoardId scope. Compact results provide
 stable IDs, direct locations and links. Recursive scope is default; shared
 descendants are visited once. Limit is 1–100, default 25. Sort uses stable ID ties;
 the cursor binds query and workspace revision. Restart if it is stale.
+
+To see what actually changed last, use `workspace.search` with `{"view":"list"}`, or
+`{"view":"list","group":"board"}` for one entry per board. Its `changed` date ignores
+moves, stars and comments and includes edited files; `workspace.recent` sorts by the
+last write of any kind. List view matches every word in any order.
 `body:true` explicitly scans inline text/review notes, never linked resource files
 or remote pages. Use item.get/board.get for selected records. workspace.show is
 an explicit complete export and may be expensive. Browser Home/containment routes
@@ -214,20 +318,71 @@ authoritative data. Preserve complete metadata and the journal for recovery.
 Search still stats all item/board files; warmed searches avoid parsing unrelated
 bodies. Ordinary graph edits retain full load/clone/validation work.
 
-placement.arrange sets per-object positions in one revision and one Undo step:
-`{boardId,placements:[{id,x,y}],decorations:[{id,x,y}]}` (either list, unique ids,
-board units; sizes unchanged). Use it to align, distribute or tidy a board into a
-grid; placement.translate moves a selection by one delta.
+### Basic vs. advanced fribblr tools
 
-decoration.create/update/remove provide scoped text, region/sticky/shape and line
-operations. Region shape is rectangle/rounded/diamond/ellipse. Lines define both
-from/to as exact `{x,y}` or attachments such as
-`{placementId,side:"right",offset:0.5}` / `{decorationId,side:"left"}`.
-Coordinates are board units. board.geometry returns resolved endpoints, silhouette
-ports, bounds and detached state. Owned target moves/removals preserve the last
-resolved point in an attachment fallback; target IDs remain visible. Copied board
-attachments remap placement IDs. Cross-board moves detach source connectors.
-Old box/flip lines remain supported.
+All coordinates are board units. Theme-relative drawing colors use `palette:NAME`
+(`neutral`, `slate`, `sage`, `green`, `teal`, `cyan`, `blue`, `indigo`, `violet`,
+`plum`, `rose`, `red`, `clay`, `amber`, `gold`) or a custom `#rrggbb` hex value.
+
+**Basic everyday tools:**
+- `text.create` (`{boardId, text, x, y, ...}`): Markdown headings, bold/italic/code,
+  lists, and clickable `[ ]` checkboxes. Defaults: `width: 360`,
+  `color: "palette:neutral"`, `textSizing: "auto"` (omit `height` — the server
+  estimates initial height and the browser refits at render time; pass
+  `textSizing: "fixed"` to lock an explicit height). Optional `textSize`
+  (`small`/`medium`/`large` or `10`–`144`), `textAlign` (`left`/`center`/`right`),
+  `textFace` (`serif`/`sans`/`mono`), `textFill`
+  (`none`/`paper`/`tint`/`strong`/`palette:NAME`/hex), `textBorder`
+  (`{style:"solid"|"dashed",color?}` or `null`), `textPadding` (`0`–`64`),
+  `containerId`, `z`.
+- `sticky.create` (`{boardId, text, x, y, ...}`): colored sticky note. Defaults:
+  `color: "palette:gold"`, `width: 220`, `height: 200`. Accepts `textSize`,
+  `textAlign`, `containerId`, `z`.
+- `arrow.create` (`{boardId, from, to, ...}`): connector line between `{x, y}`
+  coordinates or side attachments (`{placementId, side, offset?, fallback?}` or
+  `{decorationId, side, offset?, fallback?}`, where `side` is
+  `top`/`right`/`bottom`/`left` and `offset` is `0`–`1`, default `0.5`).
+  Bounding box (`x, y, width, height`) is computed automatically. Defaults:
+  `route: "curved"` (or `straight`/`elbow`), `endArrow: true`,
+  `startArrow: false`, `color: "palette:sage"`. Optional `text` (midpoint label),
+  `dashed`, `thickness` (`thin`/`medium`/`thick` or `1`–`100`), `bend`
+  (`-10000`–`10000`), `z`.
+- `sticker.create` (`{boardId, emoji, x, y, ...}`): one Unicode emoji sticker
+  (`text` accepted as a fallback alias). Defaults: `size: 112` (112×112),
+  `color: "palette:neutral"`. Optional `rotation` (`-180`–`180`), `z`.
+
+**Organization, diagram & edit tools:**
+- `region.create` (`{boardId, x, y, ...}`): tinted background section with
+  optional header `text`. Defaults: `width: 420`, `height: 280`,
+  `color: "palette:sage"`.
+- `container.create` (`{boardId, x, y, ...}`): auto-layout stack (`layout`:
+  `vertical`/`horizontal`/`grid`, default `vertical`; `children`: Text/shape
+  decoration IDs or `{placementId}` objects; `padding` default `16`; `gap`
+  default `12`; `columns` `1`–`8` default `2`; `color` default `"#dbe5d3"`).
+  Pass `initialText: true` with empty `children` to create an initial blank
+  auto-height Text block (`result.initialTextId`).
+- `shape.create` (`{boardId, x, y, ...}`): diagram shape (`shape`: `rounded`
+  240×130 default, `diamond` 240×180, `ellipse` 240×130, `rectangle` 220×200;
+  default `color: "palette:sage"`), with optional centered `text` and `containerId`.
+- `decoration.update` / `decoration.remove`: edit `text`, styling, geometry,
+  endpoints, or remove any board element (`decoration.create` remains supported
+  for low-level/legacy callers, with type defaults when fields are omitted).
+- `container.moveMember`: insert a loose Text block, shape, or item placement
+  into a container, reorder within one, move between containers, or release one
+  with `containerId: null` and `x, y`.
+- `board.group` / `board.ungroup`: group two or more placements or top-level
+  drawings (`{boardId, placementIds?, decorationIds?}`) without changing geometry.
+- `board.restack`: move `placementIds` and/or `decorationIds` to `"front"` or
+  `"back"` of the shared stacking order (`z`).
+- `placement.arrange` / `placement.translate`: `placement.arrange` sets
+  per-object `{boardId, placements:[{id,x,y}], decorations:[{id,x,y}]}` in one
+  revision and one Undo step (use it to align, distribute, or tidy into a grid);
+  `placement.translate` moves placements and optional `decorationIds` by one `dx, dy` delta.
+- `board.geometry`: resolve board-space endpoints, silhouette ports, bounds, and
+  `detached` flags. Owned target moves/removals freeze the last resolved point
+  in an attachment `fallback` while keeping target IDs visible. Copied board
+  attachments remap placement IDs; cross-board moves detach source connectors.
+  Old box/flip lines remain supported.
 
 feedback.comment/list/reply/resolve provide annotations distinct from note
 content and existing canonical review.note/star. Threads may be general, board
@@ -271,7 +426,7 @@ after that target is deleted.
 
 Live pickup: run `node cli.mjs inbox --config PATH --watch [--timeout SECONDS]` as a
 background command. It waits quietly (a long-poll on the running fribblr server, or a
-filesystem watch when fribblr isn't running), then prints the brief line and one line per
+filesystem watch when fribblr isn't running, reconnecting automatically across in-place backend updates), then prints the brief line and one line per
 thread with its link and ID, marks them seen and exits 0; on timeout it exits 0 with no
 output. Start it again after working the threads. While it waits, the board shows the
 agent as watching (`GET /api/agents`). Pins can sit on arrows
@@ -439,8 +594,9 @@ complete backup and use a compatible app when restoring such work.
 
 ## Schema 2 agent operations
 
-Read [the workspace protocol](PROTOCOL.md#schema-2-workspace) before changing an
-initialized workspace. Use `workspace show` or GET `/api/workspace` to obtain IDs,
+For everyday item, drawing and comment work, [QUICKREF.md](QUICKREF.md) is
+enough; read [the workspace protocol](PROTOCOL.md#schema-2-workspace) before
+migrating, moving or reorganizing work, or making guarded edits. Use `workspace show` or GET `/api/workspace` to obtain IDs,
 board membership, resource roots and the current revision. Use `workspace op`
 instead of hand-editing transaction metadata. After migration, original board
 AGENTS guides, rounds, status and note files are historical snapshots. Follow the
@@ -449,8 +605,17 @@ manifest writes; those writes do not update canonical metadata. Prototype files
 and assets remain live editable resources. `board create` creates a graph board
 when initialized and a legacy folder otherwise; the workspace tools cannot use a
 legacy folder until `workspace migrate --dry-run`, then `--apply`, so in a new
-project create boards with `tools call board.create`. `status --board BOARD ITEM_ID STATE`
+project create boards with `tools call board.create`. `status --board BOARD ITEM_ID STATE [MESSAGE]`
 updates an initialized item's status; migrated `ROUND/CONCEPT` keys also work.
+
+Build states: `reserved` means a slot is claimed and nothing is ready to see;
+`building` means work is in progress; `review` means it is runnable and needs
+evaluation; `ready` means it was evaluated. The `status` command takes those four.
+`item.update` with `patch:{build:{state,message}}` also accepts `draft`,
+`complete` and `blocked`, and replaces the whole `build` object. New items are
+`ready` unless created with a `build` state, so give unfinished work a truthful
+state. Reserved and building items cannot be opened, and board covers show their title
+instead of a preview.
 
 Register the project-controlled resource folder once through `updateWorkspace`,
 then reference files by `{rootId,path}`. Keep file payloads, app processes and
@@ -465,8 +630,8 @@ backup/rollback and note lineage. No operation authorizes deleting resource file
 
 ## Build and review
 
-Read [PROTOCOL.md](PROTOCOL.md) and the board's own `AGENTS.md`. Create only the
-requested content, register concept slots before work, preserve earlier rounds,
+For round and experiment work, read [PROTOCOL.md](PROTOCOL.md) and the board's
+own `AGENTS.md` if it has one. Create only the requested content, register concept slots before work, preserve earlier rounds,
 stable IDs and notes, and use truthful build states. Each experiment stands
 alone, with target-product styling, assets and handoff instructions. Check its
 actual interaction before marking it ready. When delegating, give workers
@@ -488,14 +653,14 @@ not evidence that the work can be understood on the board.
 
 For new visual comparisons, `createItem` (including `item.create` and the Add
 form) defaults HTML, images, video, PDF, Markdown and saved-image previews to
-**Full preview**, 720 × 560 board units. A natural-size 360 × 650 viewport needs a 388 × 704 placement including the 14-unit host insets and 40-unit title row; existing saved sizes still fit the complete preview. Title-only ideas keep Compact card.
+**Full preview**, 720 × 560 board units. A panel adds 14-unit side and bottom insets and a 40-unit title row, so a placement 28 units wider and 54 taller than its viewport shows it at full size: a natural-size 360 × 650 viewport needs a 388 × 704 placement. Smaller saved sizes still fit the complete preview, scaled down. Title-only ideas keep Compact card.
 Explicit `placement.presentation.mode` and width/height always win. Existing
 placements are never resized or converted when the app changes.
 
 For detailed designs, declare the actual design viewport and size the placement
-to make its text readable: a 1000 × 720 design can use `width:1002,height:766,
+to make its text readable: a 1000 × 720 design uses `width:1028,height:774,
 presentation:{mode:"panel",viewport:{width:1000,height:720}}`. Start related
-comparisons with 40–60 units between their edges (for example x 0, 1060 and 2120),
+comparisons with 40–60 units between their edges (for example x 0, 1080 and 2160),
 then inspect at 100% zoom and at a narrow browser width. Let Canvas scroll to the
 work; do not shrink a whole collection until every preview becomes unreadable.
 Use a saved image when an application cannot render a useful embedded preview.
@@ -517,7 +682,10 @@ membership or arrangement; revisit the featured selection when the work changes.
 A composed cover can help explain a round or recognize a board, but should not
 replace readable work where comparison matters. For schema-2 boards an explicit
 preview belongs to the board's owner item; changing an old `board.json` does not
-update a migrated workspace. Legacy boards use the optional board-relative cover
+update a migrated workspace. Its Home card shows that preview, or else a collage
+of the board's first four tiles. Take `ownerItemId` from `board.get`, then
+`item.update {"itemId":"OWNER_ITEM_ID","patch":{"preview":{"resource":{"rootId":"renders","path":"covers/board.png"}}}}`
+(`"preview":null` returns to the collage). Any item takes the same preview patch. Legacy boards use the optional board-relative cover
 in [Board cover image](PROTOCOL.md#board-cover-image). Preserve existing covers.
 For an unavailable or unsupported preview, use an honest fallback or a suitable
 saved image; never invent a result or hide important missing context. Avoid
@@ -564,15 +732,16 @@ Don't:
 - Put private material (paths, names, tokens) in a preview. Previews travel with
   the board.
 
-| Kind | Put in the preview |
+| Kind / need | Tool & preview guidance |
 |---|---|
-| HTML prototype | The hero or key screen in its meaningful state, cropped to the distinctive region |
-| Image or photo set | The best single image, or a 2–3 image crop; don't letterbox |
-| Markdown or document | The title in large type plus 2–3 key lines, a checklist score or the decision |
-| Data or report | The chart or the headline number, not the table |
-| Video | One telling frame with real content, never the black first frame |
-| Board | A collage of up to 4 real children (or the best one); fribblr shows the count |
-| Note or idea | Nothing. A card with readable text is the preview. |
+| HTML prototype (`item.create`) | The hero or key screen in its meaningful state, cropped to the distinctive region |
+| Image or photo set (`item.create`) | The best single image, or a 2–3 image crop; don't letterbox |
+| Long or versioned Markdown doc (`item.create`) | The title in large type plus 2–3 key lines, a checklist score, or the decision |
+| Data or report (`item.create`) | The chart or the headline number, not the table |
+| Video (`item.create`) | One telling frame with real content, never the black first frame |
+| Board (`board.create`) | A collage of up to 4 real children (or the best one); fribblr shows the count |
+| Short board intro, checklist, or status note | Use `text.create` or `sticky.create` directly on the board instead of `item.create` (no tile preview needed) |
+| Standalone title-only idea (`item.create`) | Nothing. A card with readable text is the preview. |
 
 Before marking work ready: open the board at 100% and at 25%, run the two-second
 test against the tile's neighbours, and check that the preview still matches the
@@ -585,38 +754,31 @@ renders every date with one readable formatter in the viewer's local time zone:
 "just now", "N min ago", "N hours ago" (same calendar day), "Yesterday, 3:40 PM",
 a weekday and time for 2–6 days back ("Sat, 9:12 AM"), then "Oct 21" this year or
 "Oct 28, 2025" for earlier years; future or clock-skewed times read "just now".
-The exact time ("Tuesday, November 3, 2026 at 3:58 PM") is one hover away. Home
-cards show when a board was created (the sort order) plus a quieter "edited" line;
-board-tiles show when their board was last edited; the Inspector shows both. When
+The exact time ("Tuesday, November 3, 2026 at 3:58 PM") is one hover away. Cards
+on a board and on Home carry one tag with the date they last changed; hover adds when
+they were created, and the Inspector shows both. When
 you write about dates in board text or handoffs, prefer the same forms rather
 than "3 days ago", which hides the time and cannot be placed on a calendar.
 
 ## Install and upgrade
 
-The app includes `scripts/install.mjs`; releases also provide the same standalone
-`fribblr-install.mjs`. It verifies SHA-256 and ZIP paths, stages replacements,
-stops only the verified owned process and retains a backup. The optional skill
-contains no installer or version-specific operations. Project setup updates its
-version pin only after verified successful health. Review and commit that change;
-the updater never commits it. Run `update now`, `update later` (24h), or
-`update policy notify|auto|off` with the same explicit config. `update check`
-refreshes metadata without installing. Default notify announces each new release
-once; failures/offline checks are cached for 24h. Auto policy installs only an
-explicitly compatible stable release before starting a stopped instance and
-never interrupts an already-running board. A failed auto install is not retried
-until explicit `update now` or a different release.
+fribblr is **never** version-pinned. `fribblr/project.json` stores only `{ "schemaVersion": 1, "projectLabel": "...", "boards": "...", "repo": "elenaOnline/fribblr" }` (no `version` field; legacy `version` keys are ignored and stripped automatically on init, update and portable `start`). What is currently installed on this machine lives locally in git-ignored `fribblr/app/package.json` and `fribblr/app/INSTALLATION.json`. Never write version numbers or checksums into `FRIBBLR.md` or `fribblr/project.json`.
 
-Compatibility metadata must name eligible starting versions, runtime and schemas,
-and declare no migration; missing/unknown compatibility and local app edits
-require review. A major update is offered, never installed automatically or by
-plain `update now`: ask the user, and only after they agree run
-`update now --major`, which keeps every other check. Old installation receipts lack file baselines. Follow
-the root README's current standalone-installer reinstall command to establish a
-baseline even when already current; preserve custom setup.mjs/FRIBBLR.md. Never copy
-version numbers or checksums into FRIBBLR.md: `fribblr/project.json` and
-`fribblr/packages/*.sha256` are the record, and a copied number goes stale. App setup
-with no arguments remains a pinned restore. Preferences/cache stay local, and
-manual/dotfolder config paths stay in place.
+How to update depends on where this copy came from; `node fribblr/app/cli.mjs update status --config fribblr/local/config.json` says it.
+
+- **From a checkout** (`"source": "checkout"` in `fribblr/project.json`, today's usual install): bring the checkout up to date (`git -C /absolute/fribblr pull`) and run its installer again: `node /absolute/fribblr/scripts/install.mjs --project /absolute/project`. `update` prints that command with this project's paths. Such a copy never checks for releases, so the rest of this section about checks and policies does not apply to it. See [INSTALL.md](INSTALL.md#update).
+- **From a release:** `node fribblr/setup.mjs`, `node /absolute/fribblr-install.mjs --project /absolute/project`, and `node fribblr/app/cli.mjs update --config fribblr/local/config.json` (bare `update` or `update now`) all check online (the `https://github.com/elenaOnline/fribblr/releases/latest` redirect, then direct release assets with `User-Agent: fribblr-updater`) and install the **latest** release. Pass `--zip PATH --checksum PATH` to smoke-test a local candidate package (`setup.mjs` falls back silently to `fribblr/packages/` only when `fribblr/app` is missing and offline).
+
+A project installed by fribblr 1.4 needs nothing special: the first install of a newer version drops the old `"version"` field from `fribblr/project.json`, refreshes `fribblr/setup.mjs`, and turns the stock sections of `FRIBBLR.md` into the managed one.
+
+Automatic update discovery runs at most once per rolling 24 hours (`CHECK_INTERVAL = 24h`, `86,400,000ms`), reserving `lastAttemptAt` atomically *before* network I/O under a dedicated non-blocking `.update-check.lock` (so offline or failed checks also wait 24 hours, never block CLI commands, keep any already-known newer version offer, and never show `"Check failed"` on the main canvas status bar). Use the same explicit `--config` for update commands:
+- `update` or `update now`: checks online and installs the latest release.
+- `update status`: read-only status (`current → latest` and policy).
+- `update check`: forces an immediate online check without installing.
+- `update later`: snoozes notices for 24 hours.
+- `update policy notify|auto|off`: sets local policy in ignored `fribblr/local/updates.json` (or `CONFIG_PATH.updates.json` for manual layouts). Default `notify` surfaces `"↑ fribblr X.Y available"` in the UI and on `start`; `auto` installs compatible minor updates automatically (pausing only when a major or migration boundary is crossed); `off` disables automatic checks and in-browser update prompts while still allowing manual CLI updates.
+
+When updating, fribblr stages the verified archive into `.app.stage-*`, runs a pre-flight check *before* stopping the running server, broadcasts `event: updating` over `/api/events` SSE so all open tabs and Markdown iframes hold and retry writes cleanly without `"Reconnecting…"` flicker, drains and stops the verified owned server (cleaning up stale dead `.pid.json` and foreground `serve` records within an 11s drain window), swaps `fribblr/app` atomically while always saving `.app.backup-*` (so browser **Update now** is never blocked by `NOT_PRISTINE` or stale `--to` offers), rebinds the exact saved port (retrying up to 2s across `TIME_WAIT`), verifies `/api/health` (rolling back on failure), reconnects `inbox --watch`, and refreshes `fribblr/setup.mjs`, `AGENTS.md` (`<!-- fribblr:start --> ... <!-- fribblr:end -->`), and the fribblr-managed operational section of `FRIBBLR.md` (`<!-- fribblr:start --> ... <!-- fribblr:end -->`) while preserving project-authored prose outside the markers. No Git commit is created automatically, and routine updates create zero `fribblr/project.json` churn.
 
 Keep boards, config, notes and runtime state outside the replaceable app. App
 replacement never includes user content. Before upgrading an old app, export
@@ -641,3 +803,28 @@ supported within 16 columns/200 rows. Do not reuse legacy offsets against the ne
 table extraction: read status, retain history and select current facts. Missing
 model remains compatible for unchanged extraction; changed table extraction is
 uncertain/stale, and unknown saved models are unverified. Source bytes are unchanged.
+
+### Moving old history out of FRIBBLR.md
+
+Older projects may keep dated app history (release and upgrade notes, pins,
+checksums) outside the `FRIBBLR.md` markers. `setup.mjs`,
+`fribblr-install.mjs --project` and `update now` print a one-line notice when a
+64-character checksum or a `fribblr-vX.Y.Z….zip` name appears there; fribblr never
+changes text outside the markers. Install facts live in
+`fribblr/app/INSTALLATION.json`, archives and `.sha256` sidecars in
+`fribblr/packages/`, rollback copies in `fribblr/.app.backup-*`, receipts in
+`fribblr/local/`. Ask the project owner before moving it:
+
+1. If the project is not in Git, copy `FRIBBLR.md` aside first.
+2. Move history sections word for word to `fribblr/HISTORY.md`, under a line
+   saying where they came from. From mixed sections move only dated changelog
+   passages; leave undated app-feature notes and unclear passages, and list them.
+3. Leave one pointer line, such as: Past app versions, checksums and upgrade
+   notes are in [fribblr/HISTORY.md](fribblr/HISTORY.md).
+4. Keep the markers' contents, start, board-choice and workflow sections, and
+   anything other files link to (search for `FRIBBLR.md#`).
+5. In moved Markdown links, prefix project paths with `../` and point anchors at
+   `../FRIBBLR.md#…`; leave code spans and URLs as written.
+6. Delete nothing under `fribblr/packages/`, `fribblr/.app.backup-*` or `fribblr/local/`.
+7. Check: marker bytes unchanged, every old checksum is in `FRIBBLR.md` or
+   `HISTORY.md`, links resolve, no checksum or package name is outside the markers.

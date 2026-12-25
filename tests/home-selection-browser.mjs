@@ -162,7 +162,7 @@ try {
   const vb=await bar.boundingBox();
   assert(Math.abs(vb.x+vb.width/2-720)<=2&&Math.abs(1000-(vb.y+vb.height)-16)<=2,`bar floats bottom centre: ${JSON.stringify(vb)}`);
   assert.equal(await bar.evaluate(el=>getComputedStyle(el).position),'fixed');
-  assert.deepEqual(await bar.getByRole('button').evaluateAll(bs=>bs.map(b=>b.getAttribute('aria-label')||b.textContent)),['Move…','Add reference…','Archive everywhere','Remove from home…','Clear selection']);
+  assert.deepEqual(await bar.getByRole('button').evaluateAll(bs=>bs.map(b=>b.getAttribute('aria-label')||b.textContent)),['Arrange','Move…','More selection actions','Clear selection']);
   assert.equal(await page.locator('.workspace-home-toolbar [data-home-action]').count(),0,'no inline selection group in the toolbar');
   await page.mouse.move(1400,980);await page.waitForTimeout(200);
   await page.screenshot({path:path.join(evidence,'home-selected-light-1440.png')});
@@ -172,11 +172,12 @@ try {
   assert.equal(await bar.locator('button[tabindex="0"]').count(),1,'one Tab stop in the selection bar');
   await bar.getByRole('button',{name:'Move…'}).focus();
   await page.keyboard.press('ArrowRight');
-  assert.equal(await page.evaluate(()=>document.activeElement.textContent.trim()),'Add reference…');
+  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),'More selection actions');
   await page.keyboard.press('End');
   assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),'Clear selection');
   await page.keyboard.press('Home');
-  assert.equal(await page.evaluate(()=>document.activeElement.textContent.trim()),'Move…');
+  assert.equal(await page.evaluate(()=>document.activeElement.textContent.trim()),'Arrange');
+  await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowDown'); // no nudging, no menu: a toolbar's cross axis does nothing
   assert.equal(await page.locator('dialog[open],ui-dialog-content[data-open]').count(),0);
   const favorites=page.locator('.workspace-home-toolbar');
@@ -229,8 +230,8 @@ try {
   await page.mouse.click(d.x-18,d.y-12);
   await expectSelected([],'empty click clears');
   await card('Beta').locator('h3').click({modifiers:['Shift']});
-  await page.locator('#home-find').focus();await page.keyboard.press('Escape');
-  await expectSelected(['Beta'],'Escape in the find field keeps the selection');
+  await page.locator('#home-find').click();await page.locator('#navigator-query').focus();await page.keyboard.press('Escape');
+  await expectSelected(['Beta'],'Escape in the search panel keeps the selection');
   await page.evaluate(()=>document.activeElement.blur());
   await page.keyboard.press('Escape');
   await expectSelected([],'Escape clears');assert(await bar.isHidden());

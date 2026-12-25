@@ -72,6 +72,21 @@ html[data-appearance="dark"] #viewport[style*="--board-pattern-dark:"] {
   --pattern-minor: color-mix(in srgb, var(--board-pattern-dark) calc(var(--pattern-fade, 1) * 7%), transparent);
   --pattern-majorline: color-mix(in srgb, var(--board-pattern-dark) calc(var(--pattern-fade, 1) * 12%), transparent);
 }
+/* A pan changes these on every step and only #viewport's own background reads them. Inheriting
+   them would restyle every card and drawing on the board each time. */
+@property --pattern-x { syntax: "*"; inherits: false; }
+@property --pattern-y { syntax: "*"; inherits: false; }
+@property --pattern-step { syntax: "*"; inherits: false; }
+@property --pattern-major { syntax: "*"; inherits: false; }
+@property --pattern-fade { syntax: "*"; inherits: false; }
+@property --pattern-ink { syntax: "*"; inherits: false; }
+@property --pattern-minor { syntax: "*"; inherits: false; }
+@property --pattern-majorline { syntax: "*"; inherits: false; }
+/* Set by view-scale.js on the elements that use them. */
+@property --slab-zoom { syntax: "*"; inherits: false; }
+@property --canvas-zoom { syntax: "*"; inherits: false; }
+@property --chrome-scale { syntax: "*"; inherits: false; }
+@property --age-scale { syntax: "*"; inherits: false; }
 #viewport[data-canvas-pattern] { background-position: var(--pattern-x, 0) var(--pattern-y, 0); }
 /* Dots are a quiet guide: small and well under half the token's ink, so the board reads as paper. */
 #viewport[data-canvas-pattern="dots"] { background-image: radial-gradient(circle, color-mix(in srgb, var(--pattern-ink) 55%, transparent) .8px, transparent 1.05px); background-size: var(--pattern-step) var(--pattern-step); }
@@ -89,12 +104,15 @@ body .canvas-footer {
 }
 body .canvas-footer > * { pointer-events: auto; }
 body .canvas-footer .status-line {
-  align-self: center; flex: 0 1 auto; min-width: 0; height: 28px; padding: 0 10px; gap: 12px;
-  border-radius: var(--shape-bar); background: transparent;
-  box-shadow: none; color: var(--ink-2); font: 400 var(--type-meta)/1.3 var(--type-sans);  /* words, not numbers: sans */
+  align-self: center; flex: 0 1 auto; min-width: 0; height: 44px; box-sizing: border-box; padding: 0 14px; gap: 12px;
+  border-radius: var(--shape-bar); background: var(--surface-frame);
+  box-shadow: 0 0 0 1px var(--line-edge), var(--cast-float); color: var(--ink-2); font: 400 var(--type-meta)/1.3 var(--type-sans);  /* words, not numbers: sans */
   container-type: normal; overflow: hidden; white-space: nowrap;
 }
 body .canvas-footer .status-line > * { flex: none; }
+body .canvas-footer .status-line > :is(#save-status, #live-status) { flex: 0 1 auto; }
+body .canvas-footer .status-line[data-bare] { display: none; }
+@media (min-width: 721px) { body .canvas-footer .status-line { --float-rim: transparent; --float-cast: 0 0 transparent; } }  /* a chip on this ground has none of its own */
 body .canvas-footer #live-status { color: var(--ink-2); font-weight: 400; }  /* live is a state, not a choice: no blue */
 body .canvas-footer #live-status::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--ink-2); vertical-align: 1px; }
 body .canvas-footer #live-status:empty { display: none; }
@@ -160,8 +178,6 @@ body :is(.canvas-footer, .board-zoom-popover) .zoom-slider-row input[type=range]
 #board-info .tk-seg { display: flex; width: 100%; box-sizing: border-box; border: 0; margin: 0; }
 #board-info .tk-seg > :is(button, ui-segmented-control-item) { flex: 1; min-width: 0; min-height: 0; border: 0; padding: 0 6px; }
 #board-info .tk-seg > :is(button, ui-segmented-control-item):is([aria-pressed="true"], [data-checked]) { color: var(--ink); border: 0; }  /* the raised cell is depth.css's chosen segment */
-#board-info .workspace-search { display: block; order: 0; min-width: 0; max-width: none; margin: 0; }
-#board-info .workspace-search input { box-sizing: border-box; display: block; width: 100%; height: var(--control-h); padding: 0 10px; border: 0; border-radius: var(--shape-key); color: var(--ink); font: var(--type-ui)/1.3 var(--type-sans); }
 #board-info .inspector-toggles > ui-toolbar-button > .tk-btn { flex: 1 1 0; min-width: 0; padding: 0 6px; }
 #board-info .inspector-edit-row .workspace-history-actions, #board-info .inspector-edit-row .workspace-clipboard-actions { display: contents; }
 /* the Edit row is four keys in a narrow panel: their shortcuts are the universal ones (the title says them), so no printed caps */
@@ -274,7 +290,7 @@ body .workspace-add-menu button > span { width: 18px; color: var(--ink-2); text-
   --ring-out: calc(var(--select-out, 6px) + var(--lift, 0px) + var(--under-d, 0px) + var(--select-line, 2px) + 3px);
   border-radius: calc(var(--shape-slab) + var(--ring-out));
 }
-.workspace-board #world .workspace-decoration:focus-visible::after { --ring-out: calc(max(var(--select-gap, 2px), var(--px, 1px)) + var(--select-line, 2px) + 3px); }
+.workspace-board #world .workspace-decoration:focus-visible::after { --ring-out: calc(var(--select-near) + var(--select-line) + 3px); }
 #world [data-pointer-focus]:focus-visible::after { content: none; }
 /* A drawn element's keyboard resize corner (whiteboard.js keyboardCorner). */
 #world .workspace-decoration-resize[role=button]:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -284,11 +300,11 @@ body .workspace-add-menu button > span { width: 18px; color: var(--ink-2); text-
   position: absolute; top: 8px; right: 8px; z-index: 6; display: flex; align-items: center; gap: 2px; padding: 3px;
   background: var(--surface-frame); color: var(--ink-2); border-radius: var(--shape-bar); 
   opacity: 0; transform: translateY(4px) scale(var(--chrome-scale, 1)); transform-origin: top right;
-  transition: opacity .12s, transform .12s;
+  transition: opacity .12s;
 }
 #world .workspace-compact > .workspace-tile-toolbar { top: auto; bottom: 38px; transform-origin: bottom right; }
 #world .workspace-card:hover > .workspace-tile-toolbar, #world .workspace-card:focus-within > .workspace-tile-toolbar,
-#world .workspace-card.solo > .workspace-tile-toolbar, #world .workspace-card.inspected > .workspace-tile-toolbar { opacity: 1; transform: scale(var(--chrome-scale, 1)); }
+#world .workspace-card.solo > .workspace-tile-toolbar, #world .workspace-card.inspected > .workspace-tile-toolbar { opacity: 1; transform: scale(var(--chrome-scale, 1)); transition: opacity .12s, transform .12s; }
 #world .workspace-tile-toolbar button {
   position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
   height: 28px; min-height: 0; min-width: 28px; padding: 0 7px; margin: 0; border: 0; border-radius: var(--shape-cell);
@@ -358,7 +374,7 @@ body .workspace-add-menu button > span { width: 18px; color: var(--ink-2); text-
 #world .workspace-place-only .workspace-preview-launch kbd { font: 500 11px/1 var(--type-sans); color: var(--ink-2); border: 1px solid var(--line-hair); border-radius: var(--shape-cap); padding: 2px 4px; background: var(--surface-paper); }
 #world .workspace-place-only:hover .workspace-preview-launch span, #world .workspace-place-only.selected .workspace-preview-launch span { opacity: 1; }
 
-/* Navigator reveal and moving into a board keep the one green. */
+/* Showing a found card and moving into a board keep the one green. */
 #world .workspace-card.navigator-revealed { outline: 3px solid var(--mark-blue) !important; outline-offset: var(--select-out); }
 
 /* ---------- Selection bar: one floating pill ----------
@@ -368,19 +384,27 @@ body .workspace-add-menu button > span { width: 18px; color: var(--ink-2); text-
    than its widest action (min-content). */
 #workspace-selection.workspace-selection {
   position: fixed; left: 50%; bottom: 16px; z-index: 35; transform: translateX(-50%);
-  display: flex; flex-wrap: wrap; row-gap: 2px; align-items: center; gap: 2px; width: max-content; min-width: min-content; max-width: calc(100vw - 24px); overflow-x: auto;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px; width: max-content; max-width: calc(100vw - 24px); box-sizing: border-box; overflow: visible;
   padding: 4px 4px 4px 14px; border: 0; border-radius: var(--shape-bar);
-  background: var(--surface-frame); color: var(--ink);  white-space: nowrap;
+  background: var(--surface-frame); color: var(--ink); white-space: nowrap;
   animation: calm-up .14s var(--ease);
 }
 #workspace-selection.workspace-selection[hidden] { display: none; }
 @keyframes calm-up { from { opacity: 0; transform: translate(-50%, 8px); } }
-#workspace-selection.workspace-selection strong { margin-right: 8px; font: 500 12px/1 var(--type-mono); color: var(--ink); }
-#workspace-selection.workspace-selection button { min-height: 0; border: 0; margin: 0; }
+#workspace-selection.workspace-selection strong { flex: none; margin-right: 8px; font: 500 12px/1 var(--type-mono); color: var(--ink); }
+#workspace-selection.workspace-selection button { flex: none; max-width: 100%; min-height: 32px; height: auto; border: 0; margin: 0; white-space: normal; text-align: center; }
 #workspace-selection.workspace-selection .tk-divider { margin: 0 3px; }
 
 /* ---------- Grid layout keeps its comparison strip, with calm surfaces ---------- */
 body[data-board-layout="grid"] #world .workspace-grid-round > header h2 { font: 500 22px/1.2 var(--type-serif); }
+
+/* Room above every row for the age tags; the sort sits with the first heading. */
+body[data-board-layout="grid"] #world .workspace-cards { row-gap: 34px; padding-top: 18px; }
+body[data-board-layout="grid"] #world .workspace-grid-round > header { align-items: center; margin-bottom: 6px; }
+.workspace-grid-sort { margin-left: auto; }
+/* Searching this board dims the rest; pointing at a panel row outlines its card. */
+#world.is-dimming :is(.workspace-card, .workspace-decoration):not(.is-match) { opacity: .22; }
+#world .workspace-card.is-pointed { outline: 3px solid var(--mark-blue); outline-offset: var(--select-out); }
 
 /* ---------- Dialogs and toasts in the same family ---------- */
 body .workspace-toast { border-radius: var(--shape-key); background: var(--ink); color: var(--ink-on-mark);  border: 0; }
@@ -416,7 +440,7 @@ body dialog::backdrop { background: rgb(from var(--ground-cast) r g b / .22); }
   body .canvas-footer .status-line:has(#live-refresh:not([hidden])) { display: flex; }
   body .canvas-footer { justify-content: flex-end; }
   .zoom-percent { min-width: 52px; }
-  #workspace-selection.workspace-selection { left: 8px; right: 8px; bottom: 66px; transform: none; width: auto; max-width: none; justify-content: flex-start; animation: none; }
+  #workspace-selection.workspace-selection { bottom: 66px; max-width: calc(100vw - 16px); justify-content: flex-start; animation: none; }
   #workspace-selection .selection-wide { display: none; }
 }
 
@@ -472,8 +496,8 @@ body .reader-header .item-star { border-color: transparent; color: var(--ink-2);
 body .reader-header .item-star:hover { color: var(--ink); }  /* its face is the raised key's (depth.css) */
 body .reader-header .item-star[aria-pressed="true"] { color: var(--mark-red); }
 body .reader-header .notes-toggle[aria-expanded="true"] { background: var(--surface-chosen); color: var(--mark-blue); border-color: transparent; }
-/* A docked Navigator makes room for the floating view controls too. */
-body.navigator-docked .canvas-footer { left: var(--navigator-dock-width); }
+/* A docked left panel makes room for the floating view controls too. */
+body.navigator-docked .canvas-footer { left: var(--navigator-dock-width, 400px); }
 
 /* With an Inspector open, the floating bars stay clear of it (left is where, right is what). */
 @media (min-width: 721px) {
@@ -488,11 +512,11 @@ body.navigator-docked .canvas-footer { left: var(--navigator-dock-width); }
   color: var(--decoration-ink, var(--ink)); font: 500 17px/24px var(--type-sans);
 }
 #world .workspace-decoration.decoration-region:not(.whiteboard-shape, .whiteboard-container) > .workspace-decoration-label { display: inline-block; width: auto; max-width: calc(100% - 20px); min-height: 0; margin: 10px; padding: 5px 10px; border-radius: var(--shape-key); background: color-mix(in srgb, var(--surface-paper) 82%, transparent); }
-/* With the floating Navigator open, the bottom islands stay clear of it too. */
-@media (min-width: 721px) {
-  body:has(#project-navigator:not([hidden])) .canvas-footer { left: 356px; }
-  body:has(#project-navigator:not([hidden])) #workspace-selection.workspace-selection { left: calc((100vw + 356px) / 2); bottom: 72px; max-width: calc(100vw - 380px); }
-  body:has(#project-navigator:not([hidden])):has(#workspace-item-controls, #board-info:not([hidden])) #workspace-selection.workspace-selection { left: calc((100vw - 20px) / 2); max-width: calc(100vw - 760px); }
+/* With the floating left panel kept open, the bottom islands stay clear of it too. */
+@media (min-width: 900px) {
+  body:has(#project-navigator:not([hidden], [data-state="peek"])) .canvas-footer { left: 416px; }
+  body:has(#project-navigator:not([hidden], [data-state="peek"])) #workspace-selection.workspace-selection { left: calc((100vw + 416px) / 2); bottom: 72px; max-width: calc(100vw - 440px); }
+  body:has(#project-navigator:not([hidden], [data-state="peek"])):has(#workspace-item-controls, #board-info:not([hidden])) #workspace-selection.workspace-selection { left: calc((100vw + 40px) / 2); max-width: calc(100vw - 820px); }
 }
 
 /* Numbers continue inside: a tile's number appears with its name in the top bar and reader. */
@@ -553,6 +577,7 @@ body.navigator-docked .canvas-footer { left: var(--navigator-dock-width); }
 .tinka-overview .canvas-footer,
 .tinka-overview .project-navigator,
 .tinka-overview #world .workspace-select-dot,
+.tinka-overview #world .age-tag,
 .tinka-overview #world .workspace-tile-toolbar,
 .tinka-overview #world .workspace-resize,
 .tinka-overview #world .workspace-preview-launch,
@@ -625,14 +650,28 @@ body.navigator-docked .canvas-footer { left: var(--navigator-dock-width); }
 body[data-board-layout="grid"] #world .workspace-card { position:relative; }
 
 /* ---------- Smart Fit, Back and the board map (zoom controls) ---------- */
-body :is(.canvas-footer, .reader-footer) .zoom-pill .fit[data-target="selection"] { background: var(--surface-chosen); color: var(--mark-blue); }
+body :is(.canvas-footer, .reader-footer) .zoom-pill .fit[data-target="selection"] { --key-face: var(--surface-chosen); --key-face-hover: var(--surface-chosen); color: var(--mark-blue); }
 .fit .fit-count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-left: 6px; padding: 0; background: transparent; color: var(--ink-2); font: 500 12px/1 var(--type-mono); font-variant-numeric: tabular-nums; }
 .fit .fit-count[hidden], body :is(.canvas-footer, .reader-footer) .zoom-pill .view-back[hidden], body :is(.canvas-footer, .reader-footer) .zoom-pill .board-map-toggle[hidden] { display: none; }
 body :is(.canvas-footer, .reader-footer) .zoom-pill .view-back { display: inline-flex; align-items: center; gap: 4px; padding: 0 10px 0 6px; color: var(--mark-blue); --key-face: var(--surface-chosen); --key-face-hover: var(--surface-chosen); background-clip: padding-box; }
 body :is(.canvas-footer, .reader-footer) .zoom-pill .view-back svg, body :is(.canvas-footer, .reader-footer) .zoom-pill .board-map-toggle svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-body :is(.canvas-footer, .reader-footer) .zoom-pill .board-map-toggle[aria-pressed="true"] { background: var(--surface-chosen); color: var(--mark-blue); }
+body :is(.canvas-footer, .reader-footer) .zoom-pill .board-map-toggle[aria-pressed="true"] { color: var(--mark-blue); }
 .board-map { position: fixed; right: 12px; bottom: 64px; z-index: 29; display: flex; flex-direction: column; padding: 6px; border-radius: var(--shape-float); background: var(--surface-frame); color: var(--ink);  animation: calm-map-in .14s var(--ease); }
 .board-map[hidden] { display: none; }
+/* At rest an open map is faint and lets the pointer through to the board; it turns
+   solid as the pointer approaches (board-map.js) and shows at 70% on its own ground while the view moves. */
+.board-map { transition: opacity .18s var(--ease), background-color .18s var(--ease), box-shadow .18s var(--ease); }
+.board-map-head { transition: opacity .18s var(--ease); }
+.board-map[data-state="rest"] { opacity: .22; }
+.board-map[data-state="moving"] { opacity: .7; }
+.board-map:is([data-state="rest"], [data-state="moving"]) { pointer-events: none; }
+.board-map[data-state="rest"] { background: transparent; box-shadow: none; }
+.board-map:is([data-state="rest"], [data-state="moving"]) .board-map-head { opacity: 0; }
+/* At rest only its marks and the window frame lie over the board: a ground, an edge or the veil round the frame would cut a
+   patch out of the work underneath. */
+.board-map[data-state="rest"] .board-map-stage { background: transparent; box-shadow: none; }
+.board-map[data-state="rest"] .board-map-frame { box-shadow: 0 0 0 1.5px var(--mark-blue); }
+.board-map-head [data-map-pin][aria-pressed="true"] { background-color: var(--surface-chosen); color: var(--mark-blue); }
 @keyframes calm-map-in { from { opacity: 0; transform: translateY(6px); } }
 .board-map-head { display: flex; align-items: center; gap: 2px; padding: 0 0 6px 6px; }
 .board-map-head .tk-eyebrow { margin-right: auto; }
@@ -648,15 +687,27 @@ body :is(.canvas-footer, .reader-footer) .zoom-pill .board-map-toggle[aria-press
 .board-map-frame[hidden] { display: none; }
 .board-map-stage.dragging { cursor: grabbing; }
 /* A quiet status line steps aside while the selection bar needs its place. */
-body .canvas-footer.status-yields .status-line { visibility: hidden; }
 /* The Inspector takes the right edge; the map moves aside with the zoom controls. */
 @media (min-width: 721px) { body:has(#workspace-item-controls, #board-info:not([hidden])) .board-map { right: 388px; } }
+/* What the foot gives up between two open panels (canvas.js fitFooter), in its order: first the status words that ask
+   for nothing, each whole or not at all. */
+.canvas-footer[data-give~="live"] #live-status[data-connection="live"], .canvas-footer[data-give~="saved"] #save-status:not([data-state="error"], [data-state="local"]),
+.canvas-footer[data-give~="age"] #age-status { display: none !important; }
+.canvas-footer[data-give~="tools"] #edit-tools-toggle, .canvas-footer[data-give~="cap"] .zoom-pill .tk-kbd,
+.canvas-footer[data-give~="legend"] .kind-legend, .canvas-footer[data-give~="steps"] :is(#zoom-minus, #zoom-plus),
+.canvas-footer[data-give~="count"] .fit-count, .canvas-footer[data-give~="map"] :is(.board-map-toggle, .zoom-pill .tk-divider) { display: none !important; }
+.canvas-footer[data-give~="word"] .zoom-pill :is(.fit-label, .view-back-label) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#workspace-selection.workspace-selection[data-tight] { gap: 0; padding-left: 10px; }
+#workspace-selection.workspace-selection[data-tight] strong { margin-right: 2px; }
+#workspace-selection.workspace-selection[data-tight] .tk-divider { display: none; }
+/* the foot's own Fit key frames the selection */
+.board-map[data-narrow] .board-map-head :is(.tk-eyebrow, [data-map-fit="selection"]) { display: none; }
 @media (max-width: 720px) {
   .board-map { right: 8px; bottom: calc(60px + var(--selection-bar-space)); }
   body :is(.canvas-footer, .reader-footer) .zoom-pill .view-back { width: 44px; padding: 0; justify-content: center; }
   body :is(.canvas-footer, .reader-footer) .zoom-pill .view-back .view-back-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
-@media (prefers-reduced-motion: reduce) { .board-map { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .board-map, .board-map-head { animation: none; transition: none; } }
 .tinka-overview .board-map { display: none !important; }
 
 /* Focus rings are for the keyboard: a control focused by a click or tap (pointer-focus.js)
@@ -671,8 +722,20 @@ body:is(.workspace-box-fit, .workspace-box-zoom) #workspace-marquee { border-sty
    preview's own "Open ‹title› ↗" label stays hidden whenever the pill can show.
    Narrow cards, whose pill drops Open, and board tiles keep the label. */
 @container tinka-card (min-width: 180px) {
-  #world .workspace-card:not(.workspace-place-only):not(.workspace-icon):has(> .workspace-tile-toolbar) .workspace-preview-launch span { display: none; }
+  #world .workspace-card:not(.workspace-place-only):not(.workspace-icon) .workspace-preview-launch span { display: none; }
 }
+
+/* The compact selection bar: a finger still gets full-size keys, and a phone gives up the divider first. */
+@media (pointer: coarse) {
+  #workspace-selection.workspace-selection .tk-btn { min-height: 44px; }
+  #workspace-selection.workspace-selection .tk-icon { min-width: 44px; width: 44px; }
+}
+@media (max-width: 720px) {
+  #workspace-selection.workspace-selection { gap: 0; }
+  #workspace-selection.workspace-selection strong { margin-right: 2px; }
+  #workspace-selection.workspace-selection .tk-divider { display: none; }
+}
+@media (max-width: 420px) { #workspace-selection [data-arrange-open] svg { display: none; } }
 
 /* Phone width: the parent crumb is its arrow alone, so the board's name gets the room. Its aria-label and title keep the words. */
 @media (max-width: 480px) { #canvas-header .workspace-parent .workspace-parent-label { display: none; } }

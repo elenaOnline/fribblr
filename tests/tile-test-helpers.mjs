@@ -3,6 +3,15 @@ export async function openItemDetails(control) {
   await control.click();
   await control.page().locator('.workspace-tile-menu [data-tile-menu="details"]').click();
 }
+// The board selection bar keeps the rest of its actions in one More menu (ui-sdk.md § Selection bar).
+export async function openSelectionMore(page) {
+  const menu=page.locator('.selection-actions-menu');
+  if(!await menu.isVisible())await page.locator('#workspace-selection [data-selection-more]').click();
+  await menu.waitFor();return menu;
+}
+export async function selectionMore(page,action) {
+  await (await openSelectionMore(page)).locator(`[data-selection-action="${action}"]`).click();
+}
 export async function legacyNote(page,key) {
   const field=page.locator('.tile-notes textarea');
   if(!await field.count())await page.locator(`[data-tile-notes="${key}"]`).click();
@@ -24,17 +33,22 @@ export async function exposedTileBodyPoint(card, preferred) {
   await card.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   const point=await card.evaluate((el,preferred)=>{
     const r=el.getBoundingClientRect(),v=document.getElementById('viewport').getBoundingClientRect();let checks=0;
+    let own='button';
     const usable=(x,y)=>{
       if(++checks>2048||x<=v.left+1||x>=v.right-1||y<=v.top+1||y>=v.bottom-1)return false;
       const hit=document.elementFromPoint(x,y);
-      return hit?.closest('.workspace-card')===el&&!hit.closest('button,a,input,textarea,select,label,[contenteditable],.workspace-tile-toolbar,.workspace-select-dot,.workspace-resize,[data-resize],[data-drag]');
+      return hit?.closest('.workspace-card')===el&&!hit.closest(own+',a,input,textarea,select,label,[contenteditable],.workspace-tile-toolbar,.workspace-select-dot,.workspace-resize,[data-resize],[data-resize-edge],[data-drag]');
     };
+    // A small selected card is resize edges round a preview: its preview (a button that also drags) is then the body.
+    for(own of ['button','button:not(.workspace-preview-launch)']){
+    checks=0;
     if(preferred&&usable(preferred.x,preferred.y))return preferred;
     const xs=[r.right-4,r.left+4,r.right-10,r.left+10,r.x+r.width/2],ys=[r.y+r.height/2,r.bottom-16,r.top+44,r.bottom-4,r.top+4];
     for(const y of ys)for(const x of xs)if(usable(x,y))return {x,y};
     for(let y=Math.max(r.top,v.top)+4;y<Math.min(r.bottom,v.bottom)-3&&checks<2048;y+=12)
       for(let x=Math.min(r.right,v.right)-4;x>Math.max(r.left,v.left)+3&&checks<2048;x-=12)
         if(usable(x,y))return {x,y};
+    }
     return null;
   },preferred);
   if(!point)throw Error('Drag fixture has no exposed, non-interactive card body target.');

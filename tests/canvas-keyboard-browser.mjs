@@ -1,3 +1,4 @@
+import {operationOf} from './helpers/operations.mjs';
 // Headless checks for the board canvas keyboard (UI SDK canvas norms, public/ui-sdk.md § Surfaces › Board canvas):
 // the board's items are one Tab stop that remembers the item focused last; arrows move focus to the nearest item
 // that way (Left is screen-left); Home / End reach the first card / the last item; Space selects without moving focus and
@@ -60,10 +61,11 @@ try{
  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
  const mod=process.platform==='darwin'?'Meta':'Control';
  await page.goto(base+'/boards/keys/',{waitUntil:'load'});await page.locator('.workspace-card').first().waitFor();
- if(await page.locator('[data-mode="canvas"]').getAttribute('aria-pressed')!=='true'){await page.locator('#board-info-toggle').click();await page.locator('[data-mode="canvas"]').click();await page.keyboard.press('Escape');}
+ if(await page.locator('[data-mode="canvas"]').getAttribute('aria-checked')!=='true'){await page.locator('#board-info-toggle').click();await page.locator('[data-mode="canvas"]').click();await page.keyboard.press('Escape');}
  await page.waitForTimeout(300);
- const focused=()=>page.evaluate(()=>{const a=document.activeElement;return a?.dataset?.placement?`card:${a.getAttribute('aria-label')}`:a?.dataset?.decoration?`drawn:${a.dataset.decoration}`:a?.closest?.('.workspace-card')?`in:${a.closest('.workspace-card').getAttribute('aria-label')}:${a.className.split(' ')[0]}`:a?.closest?.('[data-decoration]')?`in:${a.closest('[data-decoration]').dataset.decoration}:${a.className.split(' ')[0]}`:a?.id||a?.tagName;});
- const selected=()=>page.evaluate(()=>[...document.querySelectorAll('#world .workspace-card.selected')].map(c=>c.getAttribute('aria-label')).sort());
+ // (a card's name also says when it changed; that part is card-dates-browser's)
+ const focused=()=>page.evaluate(()=>{const a=document.activeElement;return a?.dataset?.placement?`card:${a.getAttribute('aria-label').replace(/, (?:newest, )?changed .*$/,'')}`:a?.dataset?.decoration?`drawn:${a.dataset.decoration}`:a?.closest?.('.workspace-card')?`in:${a.closest('.workspace-card').getAttribute('aria-label').replace(/, (?:newest, )?changed .*$/,'')}:${a.className.split(' ')[0]}`:a?.closest?.('[data-decoration]')?`in:${a.closest('[data-decoration]').dataset.decoration}:${a.className.split(' ')[0]}`:a?.id||a?.tagName;});
+ const selected=()=>page.evaluate(()=>[...document.querySelectorAll('#world .workspace-card.selected')].map(c=>c.getAttribute('aria-label').replace(/, (?:newest, )?changed .*$/,'')).sort());
  let board='keys';
  const snapshot=async()=>(await fetch(`${base}/api/boards/${board}`)).json();
  const placement=async id=>(await snapshot()).placements.find(p=>p.id===id);
@@ -73,7 +75,7 @@ try{
  const press=async(key,expect,message)=>{await page.keyboard.press(key);assert.equal(await focused(),expect,message||`${key} → ${expect}`);checks++;};
 
  // One Tab stop for the board's items, and the first card holds it.
- const stops=await page.evaluate(()=>[...document.querySelectorAll('#world .workspace-card, #world [data-decoration]')].filter(e=>e.tabIndex===0).map(e=>e.getAttribute('aria-label')||e.dataset.decoration));
+ const stops=await page.evaluate(()=>[...document.querySelectorAll('#world .workspace-card, #world [data-decoration]')].filter(e=>e.tabIndex===0).map(e=>e.getAttribute('aria-label')?.replace(/, (?:newest, )?changed .*$/,'')||e.dataset.decoration));
  assert.deepEqual(stops,['B1'],'Exactly one item is a Tab stop: the first card');checks++;
  const onlyStop=()=>page.evaluate(()=>[...document.querySelectorAll('#world button,#world a[href],#world [tabindex]')].filter(e=>e.tabIndex>=0&&!e.disabled&&!e.closest('[hidden]'))
    .every(e=>(e.closest('.workspace-card,[data-decoration]')?.tabIndex===0)));
@@ -180,9 +182,9 @@ try{
  ok(await until(async()=>(await focused())===`card:${(await selected())[0]}`),'Focus follows the step to its card');
  // ] brings the focused, selected card to the front (1.4) and never steps; focus and the selection stay on it.
  {const card=await focused(),held=await selected();
-  const sent=page.waitForRequest(r=>r.url().endsWith('/api/operations')&&r.postDataJSON()?.type==='restackOccurrences',{timeout:3000});
+  const sent=page.waitForRequest(r=>r.url().endsWith('/api/operations')&&operationOf(r)?.type==='restackOccurrences',{timeout:3000});
   await page.keyboard.press(']');
-  ok((await sent.then(r=>r.postDataJSON()?.to).catch(()=>null))==='front','] writes Bring to front');
+  ok((await sent.then(r=>operationOf(r)?.to).catch(()=>null))==='front','] writes Bring to front');
   await page.waitForTimeout(300);
   assert.deepEqual(await selected(),held,'] does not step the selection');checks++;
   ok(await until(async()=>(await focused())===card),'Focus stays on the card after Bring to front');}
@@ -190,7 +192,7 @@ try{
  // swallow a button's native press), and a second Option-arrow waits its turn instead of racing the first.
  await page.keyboard.press('Escape');
  let release,barrier;const hold=()=>{barrier=new Promise(r=>{release=r;});};hold();
- await page.route('**/api/operations',async route=>{if(route.request().postDataJSON()?.type==='translatePlacements')await barrier;await route.continue().catch(()=>{});});
+ await page.route('**/api/operations',async route=>{if(operationOf(route.request())?.type==='translatePlacements')await barrier;await route.continue().catch(()=>{});});
  await page.locator(`.workspace-card[data-placement="${c.a3}"]`).focus();const a3=await placement(c.a3);
  await page.keyboard.press('Alt+ArrowRight');await page.keyboard.press('Alt+ArrowRight');await page.waitForTimeout(150);
  release();

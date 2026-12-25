@@ -287,7 +287,9 @@ try{
     assert.ok(g.y>=0&&g.y+g.height<=610&&g.x>=0&&g.x+g.width<=1000,`in the window: ${JSON.stringify(g)}`);
     const grid=await page.locator('.pointing-gallery .pg-grid').evaluate(e=>({sh:e.scrollHeight,ch:e.clientHeight}));
     assert.ok(grid.sh>grid.ch,'the grid scrolls inside');
-    assert.match(await page.locator('.pointing-gallery .pg-below').textContent(),/^\d+ below$/,'the header says more are below');
+    // The count is drawn once the panel shows, a frame or two after it opens.
+    const below=()=>page.locator('.pointing-gallery .pg-below').textContent();
+    assert.ok(await until(async()=>/^\d+ below$/.test(await below())),`the header says more are below: "${await below()}"`);
     const face=await page.locator('.pointing-gallery .pg-face').first().boundingBox();
     assert.ok(face.width>=160&&face.height>=120,`thumbnail ${face.width}x${face.height}`);
     await shoot('forty-1000');

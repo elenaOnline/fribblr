@@ -25,8 +25,8 @@ try {
   const config=await loadConfig(configFile);
   await applyOperation(config,{type:'createBoard',id:boardId,title:'Outline'});
   await applyOperation(config,{type:'createDecoration',boardId,decoration:{id,type:'text',text:original,color:'#38522c',x:30,y:30,width:330,height:300}});
-  // A region added after Text cannot intercept its visible task buttons.
-  await applyOperation(config,{type:'createDecoration',boardId,decoration:{id:'area',type:'region',text:'',color:'#353a31',x:10,y:10,width:370,height:340}});
+  // A region sent beneath Text cannot intercept its visible task buttons.
+  await applyOperation(config,{type:'createDecoration',boardId,decoration:{id:'area',type:'region',text:'',color:'#353a31',z:0,x:10,y:10,width:370,height:340}});
   const read=async()=>{const board=await getBoardSnapshot(config,boardId);assert.deepEqual(board.placements,[]);return board.decorations.find(d=>d.id===id);};
   server=createAppServer(config);
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -59,7 +59,7 @@ try {
   await until(async()=>(await read()).text===original);
   await until(async()=>await first.getAttribute('aria-checked')==='false');
   await until(async()=>await block.getAttribute('aria-busy')!=='true');
-  assert.deepEqual(await read(),{id,type:'text',text:original,color:'#38522c',x:30,y:30,width:330,height:300});
+  assert.deepEqual(await read(),{z:(await read()).z,id,type:'text',text:original,color:'#38522c',x:30,y:30,width:330,height:300});
 
   await label.getByRole('heading',{name:'Opening'}).dblclick();
   await field.waitFor();await toolbar.getByRole('button',{name:'Done'}).click();

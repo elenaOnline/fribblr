@@ -1,3 +1,4 @@
+import {operationOf} from './helpers/operations.mjs';
 // Headless checks for the board fixes found by round 2's review (team/ux/r2/review/REVIEW.md), on UI SDK's norms
 // (public/ui-sdk.md § Board canvas, § Popups):
 // - focus follows a press: a press on any board item (card, Text block, shape, arrow, sticker, container member) makes
@@ -54,7 +55,7 @@ try{
  const mod=process.platform==='darwin'?'Meta':'Control';
  const open=async(board='fixes')=>{await page.goto(`${base}/boards/${board}/`,{waitUntil:'load'});await page.locator('.workspace-card').first().waitFor();await page.waitForTimeout(400);await page.locator('#fit').click();await page.waitForTimeout(300);};
  await open();
- const focused=()=>page.evaluate(()=>{const a=document.activeElement;return a?.dataset?.placement?`card:${a.getAttribute('aria-label')}`:a?.dataset?.decoration?`drawn:${a.dataset.decoration}`:a===document.body?'BODY':a?.id||a?.getAttribute?.('aria-label')||a?.tagName;});
+ const focused=()=>page.evaluate(()=>{const a=document.activeElement;return a?.dataset?.placement?`card:${a.getAttribute('aria-label').replace(/, (?:newest, )?changed .*$/,'')}`:a?.dataset?.decoration?`drawn:${a.dataset.decoration}`:a===document.body?'BODY':a?.id||a?.getAttribute?.('aria-label')||a?.tagName;});
  const snapshot=async()=>(await fetch(`${base}/api/boards/fixes`)).json();
  const placement=async id=>(await snapshot()).placements.find(p=>p.id===id);
  const decoration=async id=>(await snapshot()).decorations.find(d=>d.id===id);
@@ -97,7 +98,7 @@ try{
    await clear();await idle();
    await page.locator(`#world [data-placement="${c.b}"]`).focus();
    await pressOn(sel);
-   eq(await focused(),ref.startsWith('placement')?`card:${(await page.locator(sel).getAttribute('aria-label'))}`:`drawn:${ref}`,`A press on ${label} focuses it`);
+   eq(await focused(),ref.startsWith('placement')?`card:${(await page.locator(sel).getAttribute('aria-label')).replace(/, (?:newest, )?changed .*$/,'')}`:`drawn:${ref}`,`A press on ${label} focuses it`);
    if(ref==='two'||ref===c.m)continue; // Option-arrow on a member reorders (canvas-keyboard-browser covers it)
    const b0=await placement(c.b),x0=await where(ref);
    await page.keyboard.press('Alt+ArrowRight');
@@ -113,7 +114,7 @@ try{
  // ---- 2. With nothing selected, board commands act on the focused item; with a selection, on the selection. ----
  await clear();await idle();
  const cardCount=async()=>(await snapshot()).placements.filter(p=>!p.removedAt&&!p.deletedAt).length;
- const selectedCards=()=>page.evaluate(()=>[...document.querySelectorAll('#world .workspace-card.selected')].map(c=>c.getAttribute('aria-label')).sort());
+ const selectedCards=()=>page.evaluate(()=>[...document.querySelectorAll('#world .workspace-card.selected')].map(c=>c.getAttribute('aria-label').replace(/, (?:newest, )?changed .*$/,'')).sort());
  const focusCard=async id=>{await page.locator(`#world .workspace-card[data-placement="${id}"]`).focus();await page.waitForTimeout(80);};
  await focusCard(c.b);eq(await selectedCards(),[],'Card B has focus and nothing is selected');
  await page.keyboard.press(`${mod}+i`);
@@ -167,9 +168,9 @@ try{
  await idle();
  await clear();await idle();
  {await focusCard(c.a);
-  const sent=page.waitForRequest(r=>r.url().endsWith('/api/operations')&&r.postDataJSON()?.type==='restackOccurrences',{timeout:3000});
+  const sent=page.waitForRequest(r=>r.url().endsWith('/api/operations')&&operationOf(r)?.type==='restackOccurrences',{timeout:3000});
   await page.keyboard.press(']');
-  eq(await sent.then(r=>r.postDataJSON().placementIds).catch(()=>null),[c.a],'] brings the focused card to the front');
+  eq(await sent.then(r=>operationOf(r).placementIds).catch(()=>null),[c.a],'] brings the focused card to the front');
   ok(await until(async()=>(await focused())==='card:Card A'),'Focus stays on it');}
  await clear();await idle();
  await focusCard(c.doc);await page.keyboard.press('e');
@@ -282,7 +283,7 @@ try{
 
  // ---- 6. The % popover's preset rows (Zoom to …, Fit) are one vertical toolbar: ↓ walks them and wraps, Home/End
  // reach the ends, nothing zooms until Enter. The slider after them is its own Tab stop and owns its arrows. ----
- for(const [where,toggle,slider,label,last]of[['board','#zoom-menu-toggle','#zoom-slider','Board zoom','Fit board'],['reader','#reader-zoom-toggle','#reader-zoom-slider','Item zoom','Fit this item']]){
+ for(const [where,toggle,slider,label,last]of[['board','#zoom-menu-toggle','#zoom-slider','Board zoom','Fit board'],['reader','#reader-zoom-toggle','#reader-zoom-slider','Item zoom','Fit page']]){
    if(where==='reader'){await clear();await page.locator(`#world .workspace-card[data-placement="${c.a}"]`).focus();await page.keyboard.press('Enter');await page.locator('#reader-dialog[open]').waitFor();await page.waitForTimeout(500);}
    const zoomText=()=>page.locator(toggle).textContent().then(t=>t.trim());
    const row=()=>page.evaluate(()=>document.activeElement.childNodes[0]?.textContent.trim());

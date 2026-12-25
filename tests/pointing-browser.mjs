@@ -289,6 +289,11 @@ try{
       await page.evaluate(()=>document.getElementById('viewport').focus());await page.keyboard.press(`${MOD}+i`); // the selected card's Inspector
       const inspector=()=>page.evaluate(()=>[...document.querySelectorAll('.calm-side')].some(e=>e.getBoundingClientRect().width>0));
       await until(inspector);assert.equal(await inspector(),true,'Inspector open');
+      // The rail is behind the Tools handle unless it is kept open: opening it leaves the Inspector alone too.
+      if(await page.locator('#edit-tools').isHidden()){
+        const h=await page.locator('#edit-tools-handle').boundingBox();await page.mouse.move(h.x+h.width/2,h.y-40);await page.mouse.move(h.x+h.width/2,h.y+h.height/2,{steps:3});
+        await page.locator('#edit-tools').waitFor({state:'visible'});assert.equal(await inspector(),true,'still open after the Tools handle');
+      }
       await page.locator('#edit-tools [data-pointing-enter]').click();
       await until(on);assert.equal(await inspector(),true,'still open after the rail key');
       await page.locator('[data-pointing-tool="marquee"]').click();assert.equal(await inspector(),true,'still open after a tool key');

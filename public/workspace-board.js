@@ -2,22 +2,28 @@ import {closePanel, sidePanel} from "./side-panel.js";
 import {setItemDisabled} from "./header-toolbar.js";
 import {segmentedHTML,setSegmented,onSegmented,focusSegmented} from './ui-segmented.js';
 import {followVisibility,setButtonOff,setPressed,onPress,setChoice,onChoose} from './ui-toolbar.js';
-import {sharedMenu,openMenu,menuItem,menuLink,menuSeparator,menuGroup,menuRadioGroup,keyboardContextMenu,menuOpen,inPopup,openOnArrowDown,openOnChecked,focusAfterOutsidePress,placeInBoardOrder} from './popups.js';
-import {widgetOwnsKey} from './ui-sdk.js';
-import {tips,tip,setTip,tipOuter} from './tips.js';
-import {bindCommitShortcut,commitShortcutLabel,setCommitHint} from './interaction.js';
+import {sharedMenu,openMenu,menuItem,menuLink,menuSeparator,menuRadioGroup,keyboardContextMenu,menuOpen,inPopup,openOnArrowDown,openOnChecked,focusAfterOutsidePress,placeInBoardOrder} from './popups.js';
+import {widgetOwnsKey,sdkPopupOpen} from './ui-sdk.js';
+import {tips,setTip,tipOuter} from './tips.js';
+import {bindCommitShortcut,setCommitHint} from './interaction.js';
+import {setViewScale} from "./view-scale.js";
+import {DrawnCards} from "./drawn-cards.js";
+import {swapFetch} from "./update-hold.js";
+import {SelectionActionsMenu,MORE_SELECTION_ICON} from "./selection-actions.js";
+import {ARRANGE_ICON,ArrangeMenu,arrangePositions} from "./arrange.js";
+export {arrangePositions} from "./arrange.js";
 import {bindDrawingPalette,colorDot,paletteMarkup} from './color-control.js';
 import {drawingPalette,drawingColor} from './drawing-palette.js';
 import {boardColorVariables,paperVariables,renderDrawingColor} from './theme-colors.js';
 import {token} from './tokens.js';
 import {boardSurfaces,surfacePoints} from './board-paint.js';
 import {Whiteboard,decorationMarkup,decorationUnchanged,lineBox} from "./whiteboard.js";
-import {placeWhiteboardPopover} from "./whiteboard-popover.js";
 import {decorationBounds,defaultArrowBend,resolveLine} from "./whiteboard-geometry.js";
 import {containerDropAt,containerDropLabel,containerDropUnchanged,containerMemberFor,containerPlacementIds,expandContainerSelection} from "./containers.js";
 import {completeGroups,containedOccurrences,includeGroupMembers,sameGroups,selectedGroups} from "./canvas-groups.js";
 import {FeedbackController} from "./feedback.js";
 import {newestBoardsFirst} from "./board-order.js";
+import {orderIsSet, stepSequence} from "./reading-order.js";
 import {reconcileChildren} from "./reconcile.js";
 import {coverMarkup, observeCovers} from "./board-covers.js";
 import {kindAttributes} from "./kinds.js";
@@ -25,8 +31,11 @@ import {KindLegend} from "./kind-legend.js";
 import {eventFiles,hasFileDrag,validateImportFiles,importLayout,pdfSupported,pdfPreviewURL} from "./file-import.js";
 import {CutIntent} from "./cut-intent.js";
 import {MovementHistory} from "./movement-history.js";
-import {timeHTML,exactTimeHTML} from "./relative-dates.js";
+import {applyOwnWrite} from "./own-writes.js";
+import {targetsUnchanged} from "./structural-guard.js";
 import {navigationGraph} from "./navigator-graph.js";
+import {sameDayWords,lastChanged,planAges,layoutAges,applyAges,drawnObstacles,ageTip,ageName,ageTagHTML,holds} from "./age-tags.js";
+import {exactTimeHTML,everyMinute} from "./relative-dates.js";
 import {isMacPlatform,stepModifierLabel} from "./reader-keys.js";
 import {snapBox,boundsOf,snapDisabled,GuideLayer} from "./snap-guides.js";
 import {stackRanks,stackRef} from "./stacking.js";
@@ -37,9 +46,12 @@ import {openEmojiPicker} from "./emoji-picker.js";
 import {copyCardPreview} from "./copy-preview.js";
 // Keyboard focus on the board's items (UI SDK canvas norms).
 import {BoardFocus,announce} from "./board-focus.js";
+import {TypedWords} from "./typed-words.js";
 import {fileVersion, fileVersions, modifiedTime, nearbyFileVersions, versionSheets} from "./version-stack.js";
 import {
   WorkspaceClient,
+  fieldFact,
+  reviewFacts,
   escape as esc,
   resourceURL,
   remoteURL,
@@ -56,56 +68,6 @@ import {
 const MODAL_OPEN = "dialog[open],ui-dialog-content[data-open][aria-modal=true],ui-alert-dialog-content[data-open]";
 // The opened-Tinka step modifier: ⌥ on a Mac, Ctrl elsewhere (see reader-keys.js).
 const MOD = stepModifierLabel(isMacPlatform());
-const svg16 = body => `<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
-const ARRANGE = [
-  ["align-left","Align left",'<path d="M2.5 2v12"/><rect x="4.5" y="4" width="8" height="3" rx=".6"/><rect x="4.5" y="9" width="5" height="3" rx=".6"/>'],
-  ["align-center","Align centres",'<path d="M8 2v12"/><rect x="3" y="4" width="10" height="3" rx=".6"/><rect x="5" y="9" width="6" height="3" rx=".6"/>'],
-  ["align-right","Align right",'<path d="M13.5 2v12"/><rect x="3.5" y="4" width="8" height="3" rx=".6"/><rect x="6.5" y="9" width="5" height="3" rx=".6"/>'],
-  ["align-top","Align top",'<path d="M2 2.5h12"/><rect x="4" y="4.5" width="3" height="8" rx=".6"/><rect x="9" y="4.5" width="3" height="5" rx=".6"/>'],
-  ["align-middle","Align middles",'<path d="M2 8h12"/><rect x="4" y="3" width="3" height="10" rx=".6"/><rect x="9" y="5" width="3" height="6" rx=".6"/>'],
-  ["align-bottom","Align bottom",'<path d="M2 13.5h12"/><rect x="4" y="3.5" width="3" height="8" rx=".6"/><rect x="9" y="6.5" width="3" height="5" rx=".6"/>'],
-  ["distribute-h","Distribute horizontally",'<path d="M2 2v12M14 2v12"/><rect x="6.5" y="4.5" width="3" height="7" rx=".6"/>'],
-  ["distribute-v","Distribute vertically",'<path d="M2 2h12M2 14h12"/><rect x="4.5" y="6.5" width="7" height="3" rx=".6"/>'],
-  ["tidy","Tidy into a grid",'<rect x="2.5" y="2.5" width="4.5" height="4.5" rx=".6"/><rect x="9" y="2.5" width="4.5" height="4.5" rx=".6"/><rect x="2.5" y="9" width="4.5" height="4.5" rx=".6"/><rect x="9" y="9" width="4.5" height="4.5" rx=".6"/>'],
-];
-const ARRANGE_ICON = svg16('<path d="M2.5 2v12"/><rect x="4.5" y="3.5" width="9" height="3.5" rx=".6"/><rect x="4.5" y="9" width="6" height="3.5" rx=".6"/>');
-// Pure arrangement maths (board units). Each object is {box:{x,y,width,height}}; returns new top-left points.
-export function arrangePositions(kind, objects, gap = 40) {
-  const boxes = objects.map(o => o.box), left = Math.min(...boxes.map(b => b.x)), top = Math.min(...boxes.map(b => b.y));
-  const right = Math.max(...boxes.map(b => b.x + b.width)), bottom = Math.max(...boxes.map(b => b.y + b.height));
-  const same = b => ({x:b.x,y:b.y});
-  if (kind === "align-left") return boxes.map(b => ({x:left,y:b.y}));
-  if (kind === "align-center") return boxes.map(b => ({x:(left + right) / 2 - b.width / 2,y:b.y}));
-  if (kind === "align-right") return boxes.map(b => ({x:right - b.width,y:b.y}));
-  if (kind === "align-top") return boxes.map(b => ({x:b.x,y:top}));
-  if (kind === "align-middle") return boxes.map(b => ({x:b.x,y:(top + bottom) / 2 - b.height / 2}));
-  if (kind === "align-bottom") return boxes.map(b => ({x:b.x,y:bottom - b.height}));
-  if (kind === "distribute-h" || kind === "distribute-v") {
-    const [pos,size] = kind === "distribute-h" ? ["x","width"] : ["y","height"];
-    const order = boxes.map((b,i) => i).sort((a,b) => boxes[a][pos] + boxes[a][size] / 2 - (boxes[b][pos] + boxes[b][size] / 2));
-    const start = boxes[order[0]][pos], end = Math.max(...order.map(i => boxes[i][pos] + boxes[i][size]));
-    const space = (end - start - order.reduce((sum,i) => sum + boxes[i][size],0)) / (order.length - 1);
-    const out = boxes.map(same);
-    let at = start;
-    for (const i of order) { out[i][pos] = at; at += boxes[i][size] + space; }
-    return out;
-  }
-  // Tidy: reading order (rows top to bottom, then left to right), into ⌈√n⌉ columns.
-  const sorted = boxes.map((b,i) => i).sort((a,b) => boxes[a].y - boxes[b].y);
-  const reading = [];
-  for (let k = 0; k < sorted.length;) {
-    const first = boxes[sorted[k]], row = [];
-    while (k < sorted.length && boxes[sorted[k]].y < first.y + first.height / 2) row.push(sorted[k++]);
-    reading.push(...row.sort((a,b) => boxes[a].x - boxes[b].x));
-  }
-  const columns = Math.ceil(Math.sqrt(reading.length)), widths = [], heights = [];
-  reading.forEach((i,n) => { const c = n % columns, r = Math.floor(n / columns);
-    widths[c] = Math.max(widths[c] || 0,boxes[i].width); heights[r] = Math.max(heights[r] || 0,boxes[i].height); });
-  const out = boxes.map(same);
-  reading.forEach((i,n) => { const c = n % columns, r = Math.floor(n / columns);
-    out[i] = {x:left + widths.slice(0,c).reduce((a,b) => a + b + gap,0),y:top + heights.slice(0,r).reduce((a,b) => a + b + gap,0)}; });
-  return out;
-}
 const EDIT_TOOL_ICONS = {
   pointer: '<path d="M4 3.5l11.5 5-5 1.8-2 5z"/>',
   pan: '<path d="M5.5 9V6.5a1 1 0 012 0v2-3.6a1 1 0 012 0v3-4a1 1 0 012 0V8 5.4a1 1 0 012 0v5.1l.6-.8a1.2 1.2 0 012 1.2l-2 3.9a3 3 0 01-2.6 1.6h-2a4.6 4.6 0 01-4.2-2.8l-1.6-3.5a1.1 1.1 0 012-1z"/>',
@@ -116,6 +78,7 @@ const EDIT_TOOL_ICONS = {
   arrow: '<path d="M4 15c2.2-5 5.5-7.3 11.5-8.8M11.5 4l4.1 2.2-2.3 4.2"/>',
   sticker: '<path d="M16.5 10a6.5 6.5 0 11-6.5-6.5A6.5 6.5 0 0116.5 10zM7.7 11.5a2.7 2.7 0 004.6 0M7.8 8.2h.1m4.2 0h.1"/>',
 };
+const EDIT_TOOLS_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1"/><circle cx="14" cy="6" r="3"/><path d="M6 11.5 9 16.5H3z"/><path d="M14 11.5v5M11.5 14h5"/></svg>';
 // [name, tools, kind]: a "choice" group is the canvas's current tool (one pressed at a time, a ui-toggle-group);
 // "actions" make something (ui-toolbar-buttons). The Navigation choice always keeps one pressed, Comment can be put down.
 const EDIT_TOOL_GROUPS = [
@@ -136,7 +99,8 @@ function inspectorColorMarkup(label,value,role) {
 }
 // `clear` (with `canClear`) adds "Remove color" after the palette, as the background image has "Remove image": the board
 // goes back to standing on the Background chosen in Appearance. It shows only while a colour is set.
-function bindInspectorColor(host,{label,read,save,options,role,clear,canClear=()=>false}) {
+// `capture` copies what the palette showed when it opened, so a save is checked against that and not against a later read.
+function bindInspectorColor(host,{label,read,save,options,role,clear,canClear=()=>false,capture}) {
   const trigger=host.querySelector("[data-inspector-color]"),panel=host.querySelector("[data-inspector-palette]");
   panel.innerHTML=paletteMarkup(["fill"],{options,resolve:(id,_channel,theme)=>renderDrawingColor(literalFill(id),role,theme)})
     +(clear?'<button type="button" class="tk-btn tk-sm tk-tonal inspector-color-clear" data-inspector-clear data-tip="Show the Background chosen in Appearance">Remove color</button>':"");
@@ -146,7 +110,7 @@ function bindInspectorColor(host,{label,read,save,options,role,clear,canClear=()
   tips(panel);
   // The write in flight, if any: a choice made meanwhile is dropped (the palette then shows what was saved), and Remove
   // color waits for it, so a quick Remove after a choice still clears the colour.
-  let writing=null,painted=read();
+  let writing=null,painted=read(),original=capture?.();
   const write=async run=>{
     writing=(async()=>{ try { await run(); } catch(error) { showFailure(error); } })();
     await writing;writing=null;sync(true);
@@ -154,7 +118,7 @@ function bindInspectorColor(host,{label,read,save,options,role,clear,canClear=()
   const setValue=bindDrawingPalette(palette,{channel:"fill",label,value:painted,toValue:literalFill,previewRole:role,
     choose:async value=>{
       if(writing||value===read())return;
-      await write(()=>save(value));
+      await write(async()=>{ await save(value,original);original=capture?.(); });
     },
   });
   const sync=(force=false)=>{
@@ -166,7 +130,7 @@ function bindInspectorColor(host,{label,read,save,options,role,clear,canClear=()
   };
   if(remove)remove.onclick=async()=>{
     while(writing)await writing;
-    if(canClear())await write(clear);
+    if(canClear())await write(async()=>{ await clear(original);original=capture?.(); });
     // The button has gone with the colour: the palette closes and focus goes back to its trigger.
     toggle(false);trigger.focus({preventScroll:true});
   };
@@ -174,6 +138,7 @@ function bindInspectorColor(host,{label,read,save,options,role,clear,canClear=()
     panel.hidden=!open;
     trigger.setAttribute("aria-expanded",String(open));
     if(open){
+      original=capture?.();
       sync(true);
       (palette.querySelector("[data-swatch][data-checked]")||palette.querySelector("[data-swatch]"))?.focus({preventScroll:true});
     }
@@ -223,6 +188,13 @@ export class WorkspaceBoard {
     this.client = new WorkspaceClient(config, snapshot.revision,{readOnly:!!hooks.viewOnly});
     this.history = new MovementHistory(this.client,config.workspaceId,() => this.updateHistoryControls());
     this.client.onState = () => { this.updateHistoryControls(); this.hooks.liveReady?.(); };
+    this.arranging = 0;
+    this.arranged = Promise.resolve();
+    this.unsent = 0;
+    // A drop that still waits its turn exists only here: leaving asks first.
+    window.addEventListener("beforeunload", event => { if (this.unsent) event.preventDefault(); });
+    this.dropped = new WeakMap(); // A record shown where it was dropped -> the saved record.
+    this.client.onWritten = receipt => { this.snapshot = applyOwnWrite(this.snapshot,receipt,record => this.dropped.get(record) || record); };
     this.selection = new Set();
     this.selectedFileVersions = new Map();
     // Drawn elements selected with cards (a mixed group) share Whiteboard's decorationSelection.
@@ -231,11 +203,11 @@ export class WorkspaceBoard {
     this.guides = new GuideLayer();
     this.cutIntent = new CutIntent(config.workspaceId,snapshot.workspaceId,()=>this.syncCutMarks());
     this.filters = {
-      search: "",
       favorites: false,
-      recent: false,
       archive: false,
     };
+    this.gridSort = "board"; this.gridSortKey = `tinka/${config.workspaceId}/${snapshot.id}/grid-sort`;
+    try { const sort = localStorage.getItem(this.gridSortKey); if (["changed", "name"].includes(sort)) this.gridSort = sort; } catch {}
     this.mode = "canvas";
     try {
       const stored = localStorage.getItem(
@@ -249,6 +221,10 @@ export class WorkspaceBoard {
       drafts = JSON.parse(localStorage.getItem(this.draftKey) || "{}");
     } catch {}
     this.pendingReview = new Map(Object.entries(drafts));
+    this.reviewBaselineKey = `${this.draftKey}/baselines`;
+    let baselines = {};
+    try { baselines = JSON.parse(localStorage.getItem(this.reviewBaselineKey) || '{}'); } catch {}
+    this.reviewBaselines = new Map(Object.entries(baselines));
     this.inFlightReview = new Map();
     this.saving = false;
     this.savePromise = null;
@@ -256,6 +232,10 @@ export class WorkspaceBoard {
     this.activeDecoration = null;
     // One Tab stop for the board's items, arrows between them (board-focus.js).
     this.boardFocus = new BoardFocus(this);
+    // What the canvas draws, and which pages run.
+    this.drawnCards = new DrawnCards({ world:$("world"),
+      pinned:id => this.documentEditing?.placementId === id || !!this.pointerGesture && (this.selection.has(id) || this.decorationSelection.has(id)),
+      ask:async input => { const response = await fetch(`/api/boards/${encodeURIComponent(this.snapshot.id)}/pictures`, {method:"POST", headers:{"Content-Type":"application/json","x-tinka-workspace":this.config.workspaceId}, body:JSON.stringify({...input, versions:Object.fromEntries(this.selectedFileVersions)})}); if (!response.ok) throw new Error(`No pictures (${response.status}).`); return response.json(); } });
   }
   adapt(snapshot = this.snapshot) {
     this.snapshot = snapshot;
@@ -297,19 +277,6 @@ export class WorkspaceBoard {
       const archived = !!(p.archivedAt || item.archivedAt);
       if (this.filters.archive ? !archived : archived) continue;
       if (this.filters.favorites && !item.review?.star) continue;
-      if (
-        this.filters.recent &&
-        Date.now() - Date.parse(item.createdAt) > 42 * 86400000
-      )
-        continue;
-      if (
-        this.filters.search &&
-        ![item.title, item.description, item.content?.text, item.preview?.text]
-          .join(" ")
-          .toLowerCase()
-          .includes(this.filters.search.toLowerCase())
-      )
-        continue;
       const roundId = p.roundId || item.legacy?.roundId || "items";
       if (!roundMap.has(roundId))
         roundMap.set(roundId, {
@@ -362,7 +329,7 @@ export class WorkspaceBoard {
       "Board canvas: scroll or arrow keys to pan, pinch or Control-scroll to zoom, plus and minus zoom, 0 shows 100%; Tab to the items, then arrow keys go to the nearest item that way, Option or Alt with an arrow moves it, Space selects it, Enter opens it or goes into a container and Escape comes back out; drag a card to move it or drop it into a board",
     );
     $("help-panel").innerHTML =
-      "<strong>Make yourself at home.</strong> Scroll with your mouse or trackpad, or swipe the background on a touch screen, to move around Canvas; Shift-scroll moves sideways. Pinch, or hold Control or ⌘ while scrolling, to zoom. Drag a card’s body to move it; drop inside a highlighted board to move the item into it. Escape cancels a drag. Notes and buttons keep their usual behavior. A click opens a preview. Tab to the board’s items, then use the arrow keys to go to the nearest item that way; Option (Alt) with an arrow moves the focused item, and anything selected or grouped with it, 1 unit, 10 with Shift. Space selects the focused item and Enter opens it. Enter goes into a container, the arrows then move among its contents, Option with an arrow moves one to another place in it, and Escape comes back out. Drag a card’s corner to resize it, or focus the corner and use the arrow keys. Move… in the selection toolbar also moves items into boards. Double-click text or a region label to edit it. Grid shows newer boards first, keeping other items in comparison order. Open an item to try it, then step with Previous, Next or the dots. Escape returns here. Stars and notes follow the item across references.";
+      "<strong>Make yourself at home.</strong> Scroll with your mouse or trackpad, or swipe the background on a touch screen, to move around Canvas; Shift-scroll moves sideways. Pinch, or hold Control or ⌘ while scrolling, to zoom. Drag a card’s body to move it; drop inside a highlighted board to move the item into it. Escape cancels a drag. Notes and buttons keep their usual behavior. A click opens a preview. Tab to the board’s items, then use the arrow keys to go to the nearest item that way; Option (Alt) with an arrow moves the focused item, and anything selected or grouped with it, 1 unit, 10 with Shift. Space selects the focused item and Enter opens it. Enter goes into a container, the arrows then move among its contents, Option with an arrow moves one to another place in it, and Escape comes back out. Drag a card’s corner to resize it, or focus the corner and use the arrow keys. Move… in the selection toolbar also moves items into boards. Double-click text or a region label to edit it. Grid starts in board order, with newer boards first; sort it by Last changed or Name without changing the board. The tag on a card’s top edge says when it last changed; the newest is marked, and pointing at a tag gives the exact time. Open an item to try it, then step with Previous, Next or the dots. Escape returns here. Stars and notes follow the item across references.";
     const bar = document.createElement("section");
     $("help-panel").append(" Use ⌘/Ctrl-X to cut selected items, then paste on another board to move them together. Originals stay safe until paste succeeds. Escape or ⌘/Ctrl-Z cancels a pending cut; text fields keep their normal cut.");
     $("help-panel").append(" Copy selected items with ⌘/Ctrl-C, then paste here or in another board with ⌘/Ctrl-V. Copies retain their arrangement and use the same files. A pasted link gets a saved representation; pasted text becomes a document. Undo also reverses paste. Text fields keep their normal clipboard.");
@@ -372,7 +339,7 @@ export class WorkspaceBoard {
     bar.id = "workspace-toolbar";
     bar.className = "workspace-toolbar";
     bar.setAttribute("aria-label", "Organize this board");
-    bar.innerHTML = `${segmentedHTML({ label: "Layout", className: "workspace-segments", items: [{ value: "grid", label: "Grid", attrs: { "data-mode": "grid" } }, { value: "canvas", label: "Canvas", attrs: { "data-mode": "canvas" } }] })}<label class="workspace-search"><span class="sr-only">Filter visible canvas items</span><input type="search" placeholder="Filter this canvas…" id="workspace-search"></label><button id="workspace-favorites" aria-pressed="false">☆ Favorites</button><button id="workspace-recent" aria-pressed="false">Last 6 weeks</button><button id="workspace-archive" aria-pressed="false">Archive</button><button id="workspace-owner" hidden>Open primary content</button><button id="workspace-retry-drafts" hidden>Retry unsaved feedback</button><button id="workspace-recover-text" hidden>Recover unsaved text</button>`;
+    bar.innerHTML = `${segmentedHTML({ label: "Layout", className: "workspace-segments", items: [{ value: "grid", label: "Grid", attrs: { "data-mode": "grid" } }, { value: "canvas", label: "Canvas", attrs: { "data-mode": "canvas" } }] })}<button id="workspace-favorites" aria-pressed="false">☆ Favorites</button><button id="workspace-archive" aria-pressed="false">Archive</button><button id="workspace-owner" hidden>Open primary content</button><button id="workspace-retry-drafts" hidden>Retry unsaved feedback</button><button id="workspace-recover-text" hidden>Recover unsaved text</button>`;
     $("board-info").prepend(bar);
     const add = document.createElement("button");
     add.id = "workspace-add";
@@ -420,7 +387,7 @@ export class WorkspaceBoard {
       // Browser text editing keeps its own undo; movement replay is available
       // only when no pointer gesture or operation is still being committed.
       e.preventDefault(); e.stopImmediatePropagation();
-      if (this.pointerGesture || this.decorationGesture || this.movePending || this.historyBusy || this.pasteBusy || this.history?.busy || this.client.pendingWrites || this.saving) return;
+      if (this.pointerGesture || this.decorationGesture || this.movePending || this.historyBusy || this.pasteBusy || this.history?.busy || this.arranging || this.client.pendingWrites || this.saving) return;
       if (!e.shiftKey && this.cutIntent.active()) { this.cancelCut(); return; }
       this.replayMovement(e.shiftKey ? "redo" : "undo");
     }, true);
@@ -432,13 +399,8 @@ export class WorkspaceBoard {
     $("canvas-header").after(selected);
     followVisibility(selected);
     onSegmented(bar.querySelector(".workspace-segments"), (mode) => this.setMode(mode));
-    $("workspace-search").oninput = (e) => {
-      this.filters.search = e.target.value;
-      this.rebuild();
-    };
     for (const [id, key] of [
       ["workspace-favorites", "favorites"],
-      ["workspace-recent", "recent"],
       ["workspace-archive", "archive"],
     ])
       $(id).onclick = () => {
@@ -481,9 +443,16 @@ export class WorkspaceBoard {
         });
       if (child) this.navigate(child.dataset.childBoard, child.closest("[data-placement]")?.dataset.placement);
     });
+    // The Grid's sort. It re-renders the control that is still handling the choice, so it waits for that to finish.
+    $("world").addEventListener("valuechange", event => {
+      const sort = event.target.closest?.(".workspace-grid-sort") && event.detail.value;
+      if (sort) queueMicrotask(() => this.setGridSort(sort));
+    }, true);
     $("workspace-retry-drafts").hidden = !this.pendingReview.size;
     $("workspace-retry-drafts").onclick = () => this.saveReview([], {});
-    window.addEventListener("pagehide", () => this.persistDrafts());
+    window.addEventListener("pagehide", () => { this.persistDrafts(); this.whiteboard?.persistDrafts(); });
+    everyMinute(() => this.syncAges({ refresh:true }));
+    if (!this.hooks.viewOnly) this.typed = new TypedWords(this.config.workspaceId, `board:${this.snapshot.id}`);
     if (!this.hooks.viewOnly) this.pressFocus();
     this.whiteboard = new Whiteboard(this);
     this.whiteboard.mount();
@@ -493,8 +462,11 @@ export class WorkspaceBoard {
     }
     document.addEventListener("focusout", () => queueMicrotask(() => { this.drainGeometryRefresh(); this.hooks.liveReady?.(); }));
     this.feedback = new FeedbackController({client:this.client,getBoard:()=>this.snapshot,
+      getRenderedBoard:()=>this.whiteboard?.renderedBoard() || this.snapshot,
+      getOverrides:()=>this.whiteboard?.overrides,
       getOrigin:()=>this.origin,screenToCanvas:point=>this.canvasPoint(point),
       getMode:()=>this.mode,refresh:()=>this.refresh({saveReview:false})});
+    this.feedback.typed=()=>this.typed;
     this.feedback.mount({toolbar:bar,world:$("world"),viewport:$("viewport")});
     this.feedback.reload().catch(error=>console.warn("Feedback unavailable:",error.message));
     // The Comment tool: pins, the comments layer menu and Send to agent.
@@ -504,6 +476,7 @@ export class WorkspaceBoard {
     this.arrangeInspector(bar);
     this.setMode(this.mode, false);
     this.loadCrumb();
+    if (!this.hooks.viewOnly) import("./typed-return.js").then(m => m.installTypedReturn(this)).catch(error => console.warn("Typed words not checked:", error.message));
     $("workspace-owner").hidden =
       !this.snapshot.items[this.snapshot.ownerItemId]?.content;
     $("workspace-owner").onclick = () => this.hooks.openOwner();
@@ -543,7 +516,7 @@ export class WorkspaceBoard {
     const segments = pick(".workspace-segments");
     // (the Layout control is already a segmented control, named in the bar's markup)
     const tonal = nodes => nodes.filter(Boolean).forEach(node => (node.matches("button") ? [node] : [...node.querySelectorAll("button")]).forEach(button => button.classList.add("tk-btn", "tk-sm", "tk-tonal")));
-    const toggles = [pick("#workspace-favorites"), pick("#workspace-recent"), pick("#workspace-archive")];
+    const toggles = [pick("#workspace-favorites"), pick("#workspace-archive")];
     tonal(toggles);
     const edits = [pick(".workspace-history-actions"), pick(".workspace-clipboard-actions"), pick("#workspace-owner"), pick("#workspace-retry-drafts"), pick("#workspace-recover-text")];
     tonal(edits);
@@ -552,9 +525,10 @@ export class WorkspaceBoard {
     const storedColor = () => this.snapshot.background?.color || token("--ground").toLowerCase();
     boardBackground.innerHTML = `${inspectorColorMarkup("Board color",storedColor(),"board")}<button type="button" class="tk-btn tk-sm tk-tonal" data-background-image>Background image…</button>`;
     this.boardColorSync=bindInspectorColor(boardBackground,{label:"Board color palette",read:storedColor,role:"board",
-      save:color=>this.saveBackground({...this.snapshot.background,color}),
+      capture:()=>structuredClone({id:this.snapshot.id,...(Object.hasOwn(this.snapshot,'background')?{background:this.snapshot.background}:{})}),
+      save:(color,original)=>this.saveBackground({...original.background,color},original),
       canClear:()=>!!this.snapshot.background?.color,
-      clear:()=>{const {color,...background}=this.snapshot.background||{};return this.saveBackground(background);}});
+      clear:original=>{const {color,...background}=original.background||{};return this.saveBackground(background,original);}});
     const image = boardBackground.querySelector("[data-background-image]");
     image.onclick = () => this.backgroundImageDialog(image);
     // Board color and Background image… are drawn as the Filter row is, so they are one toolbar too (one Tab stop, ←/→
@@ -568,12 +542,12 @@ export class WorkspaceBoard {
     boardBackground.prepend(backgroundBar);
     // "Pattern", not "Background": Background is the ground in Appearance (fribblr).
     const view = section("View", "", [choice("Layout", segments), choice("Pattern", pattern), boardBackground], "inspector-view");
-    // Favorites / Last 6 weeks / Archive: one toolbar (one Tab stop, arrows along it), as the same row on Home.
+    // Favorites / Archive: one toolbar (one Tab stop, arrows along it), as the same row on Home.
     const filterBar = document.createElement("ui-toolbar");
     filterBar.className = "inspector-row inspector-toggles";
     filterBar.setAttribute("aria-label", "Filter items");
     for (const button of toggles.filter(Boolean)) { const part = document.createElement("ui-toolbar-button"); part.append(button); filterBar.append(part); }
-    const filter = section("Filter", "", [pick(".workspace-search"), filterBar], "inspector-filter");
+    const filter = section("Filter", "", [filterBar], "inspector-filter");
     const order = document.createElement("button"); order.type = "button"; order.className = "tk-btn tk-sm tk-tonal";
     order.textContent = "Comparison order…"; order.onclick = () => this.orderForm();
     // The Edit and Feedback rows are drawn as the Filter row is, so they behave as it does: one toolbar each, named by
@@ -789,20 +763,72 @@ export class WorkspaceBoard {
     }
     location.href = `/boards/${encodeURIComponent(id)}/?from=${encodeURIComponent(this.snapshot.id)}`;
   }
+  clearFilters() {
+    this.filters = {favorites:false,archive:false};
+    for (const id of ["workspace-favorites","workspace-archive"]) $(id).setAttribute("aria-pressed","false");
+  }
+  revealable(id) {
+    const placement=this.snapshot.placements.find(p=>p.id===id&&!p.removedAt&&!p.archivedAt&&!p.deletedAt), item=this.snapshot.items[placement?.itemId];
+    return placement&&item&&!item.archivedAt&&!item.deletedAt ? placement : null;
+  }
   async revealPlacement(id) {
-    const placement=this.snapshot.placements.find(p=>p.id===id&&!p.removedAt&&!p.archivedAt&&!p.deletedAt);
-    const item=this.snapshot.items[placement?.itemId];
-    if(!placement||!item||item.archivedAt||item.deletedAt){toast('This item is no longer visible on this board. Open Navigator to find its current location.');return;}
-    this.filters={search:'',favorites:false,recent:false,archive:false};
-    $('workspace-search').value='';
-    for(const name of ['favorites','recent','archive'])$(`workspace-${name}`).setAttribute('aria-pressed','false');
+    const placement=this.revealable(id), item=this.snapshot.items[placement?.itemId];
+    if(!placement){toast('This item is no longer visible on this board. Search to find where it is now.');return;}
+    this.clearFilters();
     this.revealedPlacement=id;
     this.hooks.closeReader();this.selection=new Set([id]);this.rebuild();
     await new Promise(resolve=>requestAnimationFrame(resolve));
-    const card=$('world').querySelector(`[data-placement="${CSS.escape(id)}"]`);
-    if(this.mode==='canvas')this.recenterRevealed();else card?.scrollIntoView({block:'center'});
+    if(this.mode==='canvas')this.recenterRevealed();
+    this.ringRevealed([id]);
     toast(`Found ${item.title} on ${this.snapshot.title}.`);
-    if(card){this.revealFlash=id;card.classList.add('navigator-revealed');card.querySelector('[data-open]')?.focus({preventScroll:true});clearTimeout(this.revealTimer);this.revealTimer=setTimeout(()=>{if(this.revealFlash===id)this.revealFlash=null;$('world').querySelector(`[data-placement="${CSS.escape(id)}"]`)?.classList.remove('navigator-revealed');},5000);}
+  }
+  // Everything one run changed: framed together, ringed for a moment, nothing selected.
+  // The first id is the newest and takes the focus.
+  async revealRun(ids) {
+    const placements=ids.map(id=>this.revealable(id)).filter(Boolean);
+    if(!placements.length)return;
+    if(placements.length===1)return this.revealPlacement(placements[0].id);
+    const filtered=this.filters.favorites||this.filters.archive;
+    if(filtered)this.clearFilters();
+    this.revealedPlacement=null;
+    this.hooks.closeReader();if(filtered)this.rebuild();
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    if(this.mode==='canvas')this.hooks.frame(placements);
+    this.ringRevealed(placements.map(p=>p.id));
+  }
+  ringRevealed(ids) {
+    const card=id=>$('world').querySelector(`[data-placement="${CSS.escape(id)}"]`);
+    clearTimeout(this.revealTimer);
+    $('world').querySelectorAll('.navigator-revealed').forEach(el=>el.classList.remove('navigator-revealed'));
+    this.revealFlash=new Set(ids);
+    for(const id of ids)card(id)?.classList.add('navigator-revealed');
+    if(this.mode!=='canvas')card(ids[0])?.scrollIntoView({block:'center'});
+    const first=card(ids[0]);
+    if(first){this.boardFocus.setStop(this.boardFocus.key(first));first.focus({preventScroll:true});}
+    this.revealTimer=setTimeout(()=>{this.revealFlash=null;$('world').querySelectorAll('.navigator-revealed').forEach(el=>el.classList.remove('navigator-revealed'));},3200);
+  }
+  // The panel's "This board" search dims what does not match. Nothing is hidden or moved.
+  // matches: ids of Tinkas, boards and drawn elements, or null to clear.
+  dimOthers(matches) {
+    this.dim=matches?new Set(matches):null;
+    const world=$('world');world.classList.toggle('is-dimming',!!this.dim);
+    for(const card of world.querySelectorAll('.workspace-card[data-placement]'))card.classList.toggle('is-match',this.isMatch(this.snapshot.placements.find(p=>p.id===card.dataset.placement)?.itemId));
+    for(const el of world.querySelectorAll('[data-decoration]'))el.classList.toggle('is-match',!!this.dim?.has(el.dataset.decoration));
+  }
+  isMatch(itemId) { return !!this.dim&&(this.dim.has(itemId)||this.dim.has(this.snapshot.items[itemId]?.childBoardId)); }
+  // Text drawn on the board that a search matched.
+  async revealDrawing(id) {
+    this.hooks.closeReader();this.clearFilters();this.rebuild();
+    // Drawings only show on Canvas; going there for one does not change the remembered layout.
+    if(this.mode!=='canvas'){const key=`tinka/${this.config.workspaceId}/${this.snapshot.id}/layout`;this.setMode('canvas');try{localStorage.setItem(key,'grid');}catch{}}
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    if(!this.revealRef({kind:'decoration',id}))return;
+    this.boardFocus.focusKey(`decoration:${id}`,{reveal:false});
+  }
+  // Outline the card a panel row is about while the pointer rests on that row.
+  pointOut(id) {
+    $('world').querySelectorAll('.is-pointed').forEach(el=>el.classList.remove('is-pointed'));
+    if(id)$('world').querySelector(`[data-placement="${CSS.escape(id)}"]`)?.classList.add('is-pointed');
   }
   recenterRevealed() {
     const placement=this.snapshot.placements.find(p=>p.id===this.revealedPlacement&&!p.removedAt&&!p.archivedAt);
@@ -813,12 +839,12 @@ export class WorkspaceBoard {
   }
   async refresh({ saveReview = true, afterRender } = {}) {
     // A live refresh must not reset an in-progress pointer gesture.
-    if (this.pointerGesture || this.decorationGesture || this.moveCommitting || this.whiteboard?.editing || this.documentEditing) { this.pointerRefreshPending = true; return; }
+    if (this.pointerGesture || this.decorationGesture || this.moveCommitting || this.arranging || this.whiteboard?.editing || this.documentEditing) { this.pointerRefreshPending = true; return; }
     if (saveReview && this.pendingReview.size && !this.saving) await this.saveReview([], {});
     const snapshot = await this.client.get(
       `/api/boards/${encodeURIComponent(this.snapshot.id)}`,
     );
-    if (this.pointerGesture || this.decorationGesture || this.moveCommitting || this.whiteboard?.editing || this.documentEditing) { this.pointerRefreshPending = true; return; }
+    if (this.pointerGesture || this.decorationGesture || this.moveCommitting || this.arranging || this.whiteboard?.editing || this.documentEditing) { this.pointerRefreshPending = true; return; }
     // A read started before a completed operation must not roll its UI back.
     if (snapshot.revision < Math.max(this.snapshot.revision, this.client.revision)) return;
     this.pointerRefreshPending = false;
@@ -828,27 +854,221 @@ export class WorkspaceBoard {
     if (this.feedback) await this.feedback.reload();
     await this.commentPins?.reload();
   }
+  // Typing in the open comment card holds nothing: it is outside the board and updates itself in place.
   liveBlocked() {
-    return !!(this.documentEditing || this.pointerGesture || this.decorationGesture || this.decorationCommitting || this.moveCommitting || this.movePending ||
+    const focused = document.activeElement;
+    return !!(this.documentEditing || this.pointerGesture || this.decorationGesture || this.decorationCommitting || this.moveCommitting || this.movePending || this.arranging ||
       this.whiteboard?.editing || this.whiteboard?.finishing || this.client.pendingWrites || this.historyBusy || this.history?.busy || this.pasteBusy || this.saving ||
-      document.activeElement?.closest("input,textarea,select,[contenteditable]") && !document.activeElement.closest("[data-live-safe]") || document.querySelector(".workspace-dialog:is([open],[data-open])"));
+      focused?.closest("input,textarea,select,[contenteditable]") && !focused.closest(".ct-card,[data-live-safe]") || document.querySelector(".workspace-dialog:is([open],[data-open])"));
   }
-  // Arrangement writes survive an unrelated revision change: after a revision-only
-  // rejection the affected board is re-read once, and the same operation is
-  // resubmitted only if unchanged(latest) confirms the action's starting state.
-  writeArrangement(type, data, unchanged, {boardId = this.snapshot.id, ...options} = {}) {
-    return this.client.writeRechecked(type, data, async () => {
-      const latest = await this.client.get(`/api/boards/${encodeURIComponent(boardId)}`);
-      return unchanged(latest) ? latest.revision : null;
-    }, options);
+  structuralSource(snapshot = this.snapshot) {
+    // The displayed board wins over graph/catalog records. Graph data supplies
+    // destination identity; targeted snapshots retain full dependency facts.
+    const graph=this.workspaceGraph || {};
+    const boards=new Map((graph.boards || []).map(board=>[board.id,board]));
+    for(const child of Object.values(snapshot.childBoards || {}))boards.set(child.id,child);
+    boards.set(snapshot.id,snapshot);
+    const items=Object.fromEntries((graph.items || []).map(item=>[item.id,item]));
+    Object.assign(items,snapshot.items || {});
+    return structuredClone({boards:[...boards.values()],items,revision:snapshot.revision,
+      ...(snapshot.structural ? {structural:snapshot.structural} : {}),resourceRoots:snapshot.resourceRoots,metadata:graph});
+  }
+  writeStructural(type, data, options = {}, source = this.structuralSource()) {
+    return this.client.structural(type,data,source,options);
+  }
+  async writeArrangement(type, data, unchanged, {boardId = this.snapshot.id, source, ...options} = {}) {
+    // A drop made while an earlier save is under way waits for it, so its baseline
+    // holds what this tab just wrote. No board is read meanwhile: somebody else's
+    // change to the same thing is still refused, never overwritten. Whole lists keep
+    // their baseline.
+    const waits = ["updatePlacement","translatePlacements","updateDecoration","move","moveContainerMember"].includes(type);
+    const earlier = this.arranged;
+    let undrop, finish;
+    this.arranged = Promise.all([earlier,new Promise(resolve => finish = resolve)]);
+    this.arranging++;
+    this.unsent++;
+    try {
+      if (waits && this.arranging > 1) await earlier;
+      while (waits && this.client.pendingWrites) await this.client.queue.catch(() => {});
+      // Explicit source is used by lifted children; the normal board defers live
+      // reconciliation throughout its gesture. Legacy snapshots fail closed at
+      // their original revision instead of consulting the mutable client watermark.
+      let facts = source || this.structuralSource();
+      for (let attempt = 0;;attempt++) {
+        const saving = this.writeStructural(type,data,options,facts);
+        undrop ||= this.showDropped(type,data);
+        this.unsent--;
+        try { return await saving; }
+        catch (error) {
+          this.unsent++;
+          // A drop can restack the board, so it is guarded on all of it. When what was
+          // dropped still stands as it did, something unrelated changed: save it on the
+          // facts as they are now. A few tries, for a board others are filling.
+          if (attempt === 3 || !["GUARDED_PRECONDITION_CHANGED","WORKSPACE_REVISION_CHANGED"].includes(error.code)) throw error;
+          const latest = await this.client.get(`/api/boards/${encodeURIComponent(boardId)}`).catch(() => null);
+          if (!latest || !targetsUnchanged({type,...data},facts.boards?.find(board => board.id === boardId),latest)) throw error;
+          facts = this.structuralSource(latest);
+        }
+      }
+    } catch (error) {
+      this.unsent--;
+      undrop?.();
+      throw error;
+    } finally { this.arranging--; finish(); this.updateHistoryControls(); }
+  }
+  // Until its save answers, the displayed board holds a drop where it was released:
+  // the next gesture starts there, and arrows stay with what they are attached to.
+  showDropped(type, data) {
+    const placed = new Map(), drawn = new Map(), {dx,dy} = data;
+    if (type === "updatePlacement") placed.set(data.placementId,() => data.patch);
+    if (type === "updateDecoration") drawn.set(data.decorationId,() => data.patch);
+    if (type === "translatePlacements") {
+      for (const id of data.placementIds) placed.set(id,p => ({x:p.x + dx,y:p.y + dy}));
+      for (const id of data.decorationIds || []) drawn.set(id,d => this.shiftedDecoration(d,dx,dy));
+    }
+    const saved = new Map();
+    const show = (list, moved) => list?.map(record => {
+      if (!moved.has(record.id)) return record;
+      const shown = {...record,...moved.get(record.id)(record)};
+      saved.set(shown,record); this.dropped.set(shown,record);
+      return shown;
+    });
+    this.snapshot = {...this.snapshot,
+      ...(placed.size ? {placements:show(this.snapshot.placements,placed)} : {}),
+      ...(drawn.size ? {decorations:show(this.snapshot.decorations,drawn)} : {})};
+    return () => {
+      const back = list => list?.map(record => saved.get(record) || record);
+      this.snapshot = {...this.snapshot,placements:back(this.snapshot.placements),
+        ...(drawn.size ? {decorations:back(this.snapshot.decorations)} : {})};
+    };
   }
   syncGeometry(overrides) {
     this.whiteboard?.sync(overrides);
+    const effective = this.whiteboard?.overrides ?? overrides;
+    if (!this.pointerGesture && !this.moveCommitting) this.syncContainerCards(effective);
     // The comment layer goes back into the world first, so feedback.js sees it and
     // leaves the old numbered pins off.
-    this.commentPins?.sync(overrides);
-    this.feedback?.sync(overrides);
+    this.commentPins?.sync(effective);
+    this.feedback?.sync(effective);
     this.pointing?.sync(); // pointing marks follow what they point at (pointing-mode.js)
+  }
+  // ---- Age on cards: the tags are in the markup; their words and room depend on zoom ----
+  changedOf(item) {
+    const changes = this.snapshot.changes || {};
+    return item?.childBoardId && changes.boards?.[item.childBoardId] || changes.items?.[item?.id] || null;
+  }
+  createdOf(item) { return (item?.childBoardId && !item.content && this.snapshot.childBoardCreatedAt?.[item.childBoardId]) || item?.createdAt; }
+  // The board itself, for a line that speaks for all of it, drawings included.
+  wholeBoard() { const board = this.snapshot; return { changed:board.changes?.boards?.[board.id], createdAt:board.createdAt, drawn:!!board.decorations?.length }; }
+  planAges(concepts) {
+    this.ageEntries = concepts.map(c => ({ id:c.placement.id, item:c.graphItem, changed:this.changedOf(c.graphItem) }));
+    this.agePlan = planAges(this.ageEntries, undefined, this.wholeBoard());
+    this.ageZoom = null;
+  }
+  // Runs on every view change; panning costs nothing because only the zoom matters.
+  syncAges({ refresh = false } = {}) {
+    if (!this.agePlan || this.hooks.viewOnly) return;
+    const grid = this.mode === "grid", zoom = grid ? 1 : this.hooks.zoom();
+    if (refresh) this.agePlan = planAges(this.ageEntries, undefined, this.wholeBoard());
+    else if (this.ageZoom === zoom) return;
+    this.ageZoom = zoom;
+    setViewScale("--age-scale", Math.max(1, 1 / zoom));
+    const { tags, uniform, summary } = this.agePlan, byId = new Map(this.ageEntries.map(entry => [entry.id, entry]));
+    const layOut = fold => {
+      const placements = this.renderedPlacements().map(p => (!grid && this.whiteboard?.renderedPlacement(p)) || p);
+      // Grid gives every card its own column and row gap, so only its width matters there.
+      const cards = placements.map((p, index) => grid
+        ? { id:p.id, x:index * 1e5, y:0, width:["panel", "icon"].includes(p.presentation?.mode) ? p.width : 290, height:200 }
+        : { id:p.id, x:p.x, y:p.y, width:p.width, height:p.height });
+      return layoutAges(cards, tags, { zoom, fold, obstacles:grid ? [] : drawnObstacles(this.snapshot, this.whiteboard?.effectiveOverrides()) });
+    };
+    // One line speaks for every card, or the cards show their own dates. With neither, the line gives the board's.
+    let layout = null;
+    if (!uniform || !this.sayAge(summary)) {
+      layout = layOut(!uniform);
+      if (layout.sameDay && !this.sayAge(sameDayWords(this.ageEntries.filter(entry => entry.changed), this.wholeBoard()))) layout = layOut(false);
+      if (!layout.sameDay) this.sayAge(layout.dated ? "" : lastChanged(this.wholeBoard().changed));
+    }
+    applyAges($("world"), layout?.tags || new Map(), tags, id => { const entry = byId.get(id); return entry ? ageTip(entry.changed, this.createdOf(entry.item)) : ""; });
+  }
+  // Put a line in the status line and the Inspector. False when there is none, or the status line has no room for it.
+  sayAge(line) {
+    const tip = line ? ageTip(this.wholeBoard().changed) : "";
+    for (const el of document.querySelectorAll("[data-age-summary]")) {
+      if (el.textContent !== line) el.textContent = line;
+      el.hidden = !line;
+      setTip(el, tip);
+    }
+    const el = $("age-status"), bar = el?.closest(".status-line"); // (its parent is its tooltip trigger)
+    if (!line || !el) return !!line;
+    // Measured only when the words, the window or what the foot gave up changed, never on each step of a zoom.
+    const key = () => `${innerWidth} ${bar.closest(".canvas-footer")?.dataset.give || ""} ${bar.textContent}`;
+    if (this.ageRoom?.key !== key()) { this.hooks.fitFoot?.(); this.ageRoom = { key:key(), seen:el.getClientRects().length > 0 }; }
+    return this.ageRoom.seen;
+  }
+  // A saved file changes dates without changing the board. Read them once and put them on the cards in
+  // place: a redraw would close whatever menu is open.
+  refreshChanges() {
+    clearTimeout(this.changesTimer);
+    this.changesTimer = setTimeout(async () => {
+      const read = this.changesRead = (this.changesRead || 0) + 1;
+      let fresh;
+      try { fresh = await this.client.get(`/api/boards/${encodeURIComponent(this.snapshot.id)}`); } catch { return; }
+      // A board newer than the one shown arrives on its own, with its own dates.
+      if (read !== this.changesRead || fresh.id !== this.snapshot.id || fresh.revision !== this.snapshot.revision || JSON.stringify(fresh.changes) === JSON.stringify(this.snapshot.changes)) return;
+      const sorted = this.mode === "grid" && this.gridSort === "changed", order = () => this.gridOrder(this.hooks.concepts()).map(c => c.key).join("\n"), before = sorted && order();
+      this.snapshot.changes = fresh.changes;
+      this.ageEntries = (this.ageEntries || []).map(entry => ({ ...entry, changed:this.changedOf(entry.item) }));
+      this.syncAges({ refresh:true });
+      this.nameAges();
+      if (sorted && order() !== before) { this.gridStale = true; this.settleGrid(); }
+    }, 600);
+  }
+  // The dated names of each card's buttons, as build() writes them.
+  nameAges() {
+    for (const { id, changed } of this.ageEntries) {
+      const dated = ageName(changed, !!this.agePlan.tags.get(id)?.newest);
+      for (const el of $("world").querySelectorAll(`.workspace-card[data-placement="${CSS.escape(id)}"]:is([data-age-base], :has([data-age-base]))`)) for (const named of [el, ...el.querySelectorAll("[data-age-base]")]) if (named.dataset.ageBase) named.setAttribute("aria-label", named.dataset.ageBase + dated);
+    }
+  }
+  // Last changed follows new dates, but nothing moves under an open menu, editor, comment card or drag; it waits for that to end.
+  settleGrid() {
+    clearTimeout(this.gridTimer);
+    if (!this.gridStale) return;
+    const open = this.liveBlocked() || document.querySelector(`${MODAL_OPEN},.ct-card`) || sdkPopupOpen();
+    if (open) this.gridTimer = setTimeout(() => this.settleGrid(), 300);
+    else this.rebuild();
+  }
+  updateWorldBounds(concepts = this.hooks.concepts()) {
+    const world = $("world");
+    if (this.mode !== "canvas") {
+      world.style.width = "";
+      world.style.height = "";
+      return;
+    }
+    const overrides = this.whiteboard?.effectiveOverrides();
+    const p = concepts.map(c => this.whiteboard?.renderedPlacement(c.placement) || c.placement);
+    const d = (this.snapshot.decorations || []).map(d => decorationBounds(d,this.snapshot,overrides));
+    world.style.width =
+      Math.max(
+        800,
+        ...p.map((p) => p.x + p.width + this.origin.x + 70),
+        ...d.map((d) => (d.x || 0) + (d.width || 300) + this.origin.x + 70),
+      ) + "px";
+    world.style.height =
+      Math.max(
+        600,
+        ...p.map((p) => p.y + p.height + this.origin.y + 70),
+        ...d.map((d) => (d.y || 0) + (d.height || 80) + this.origin.y + 70),
+      ) + "px";
+  }
+  applyAutoTextLayout() {
+    if (this.mode !== "canvas") return;
+    this.syncContainerCards();
+    this.updateWorldBounds();
+    this.hooks.layout();
+    this.syncGeometry(this.whiteboard?.transientOverrides);
+    if (this.hooks.viewOnly) this.hooks.fit?.("board");
   }
   containerCanvasContains(point) {
     const viewport=$("viewport").getBoundingClientRect();
@@ -856,7 +1076,7 @@ export class WorkspaceBoard {
   }
   containerDragTarget(member, screen, allowed) {
     if (!this.containerCanvasContains(screen)) return null;
-    const hit=containerDropAt(this.snapshot,member,this.canvasPoint(screen));
+    const hit=containerDropAt(this.whiteboard?.renderedBoard() || this.snapshot,member,this.canvasPoint(screen));
     return hit&&{...hit,blocked:!allowed};
   }
   showContainerDrop(hit) {
@@ -876,11 +1096,32 @@ export class WorkspaceBoard {
       width:`${vertical?thickness:length}px`,height:`${vertical?length:thickness}px`});
     world.append(marker);
   }
+  syncContainerCards(overrides = this.whiteboard?.overrides) {
+    if (this.mode !== "canvas") return;
+    const placementsById = new Map((this.snapshot.placements || []).map(p => [p.id, p]));
+    const overridePlacements = overrides?.placements;
+    const autoPlacements = this.whiteboard?.autoOverrides?.placements;
+    const positions = new Map();
+    for (const d of this.snapshot.decorations || []) {
+      if (!d.container?.children?.length) continue;
+      for (const ref of d.container.children) {
+        if (!ref?.placementId) continue;
+        const p = placementsById.get(ref.placementId);
+        if (!p) continue;
+        const pos = overridePlacements?.get(p.id) || autoPlacements?.get(p.id) || p;
+        positions.set(p.id, { x: pos.x ?? p.x, y: pos.y ?? p.y });
+      }
+    }
+    if (positions.size) this.positionContainerCards(positions);
+  }
   positionContainerCards(placements) {
     const world=$("world");
     for(const [id,box] of placements) {
       const card=world.querySelector(`[data-placement="${CSS.escape(id)}"]`);
-      if(card)Object.assign(card.style,{left:`${box.x+this.origin.x}px`,top:`${box.y+this.origin.y}px`});
+      if(!card)continue;
+      const left=`${box.x+this.origin.x}px`, top=`${box.y+this.origin.y}px`;
+      if(card.style.left!==left)card.style.left=left;
+      if(card.style.top!==top)card.style.top=top;
     }
   }
   async transferContainerMember(member, source, hit, position) {
@@ -1066,7 +1307,7 @@ export class WorkspaceBoard {
       // M shows or hides the board map.
       else if (!command && !event.shiftKey && key === "m" && this.mode === "canvas")
         action = () => this.hooks.toggleMap?.();
-      // A shows or hides the edit tools palette.
+      // A pins the canvas tools open, or lets them tuck behind their handle again.
       else if (!command && !event.shiftKey && key === "a" && this.mode === "canvas" && $("edit-tools"))
         action = () => this.toggleEditTools();
       else if (!command && !event.shiftKey && ["v","h"].includes(key) && this.mode === "canvas" && $("edit-tools"))
@@ -1103,14 +1344,14 @@ export class WorkspaceBoard {
       <dl><dt>⌘/Ctrl-A</dt><dd>Select all visible items</dd>
       <dt>⌘/Ctrl-D</dt><dd>Duplicate selection (with nothing selected, the focused item)</dd>
       <dt>] / [</dt><dd>Bring the selection (or the focused item) to the front / send it to the back</dd>
-      <dt>⌘/Ctrl-G</dt><dd>Group the selected Canvas objects, or ungroup the selected group (select with Space, then ⌘/Ctrl-G)</dd>
+      <dt>⌘/Ctrl-G</dt><dd>Group the selected items, or ungroup the selected group (select with Space, then ⌘/Ctrl-G)</dd>
       <dt>${isMacPlatform() ? "Option" : "Alt"}-drag</dt><dd>Place another copy on this canvas. Cards share their item; drawn elements have their own content.</dd>
       <dt>${isMacPlatform() ? "K · J" : `${MOD}← · ${MOD}→ or K · J`}</dt><dd>Select the previous · next item, in the same order as an opened item steps, and bring it into view</dd>
       <dt>Tab, then arrow keys</dt><dd>Go to the board’s items: the arrows move to the nearest item that way; Home · End go to the first · last</dd>
       <dt>Space</dt><dd>Select or deselect the focused item (a grouped item brings its group)</dd>
       <dt>Enter</dt><dd>Open the focused item, or the one selected; on a container, go in among its contents</dd>
       <dt>Escape on an item in a container</dt><dd>Back out to the container</dd>
-      <dt>⌘/Ctrl-K or /</dt><dd>Find across this project (Navigator)</dd>
+      <dt>⌘/Ctrl-K or /</dt><dd>What changed last, and search across this project</dd>
       <dt>⌘/Ctrl-I</dt><dd>Inspector for the selected item (with nothing selected, the focused one) or this board</dd>
       <dt>Shift-click · ⌘/Ctrl-click</dt><dd>Add an item to the selection</dd>
       <dt>F</dt><dd>Fit the selection, then the whole board (⌥-click Fit always fits the board)</dd>
@@ -1121,7 +1362,7 @@ export class WorkspaceBoard {
       <dt>Arrow keys on a resize corner</dt><dd>Resize the card, shape, text or sticker 1 unit, 10 with Shift</dd>
       <dt>⌥/Alt-F10</dt><dd>Move to the selected drawing's bar (it also follows the drawing's own controls in Tab order); Escape comes back</dd>
       <dt>+ · − · 0</dt><dd>Zoom in · out · to 100%, with the canvas or an item focused. Zooming out stops where the whole board is in view; there a blue band at the edge shows the way up, and zooming on (two −, or a pinch a third smaller) goes up to the parent board, or Home</dd>
-      <dt>A</dt><dd>Show or hide the edit tools</dd>
+      <dt>A</dt><dd>Keep the canvas tools open, or tuck them behind the Tools handle</dd>
       <dt>T · S · D</dt><dd>Add Text · a Sticky note · a Markdown Document at the pointer</dd>
       <dt>E</dt><dd>Edit the selected (or focused) Markdown document</dd>
       <dt>C · Shift-C</dt><dd>Comment tool: click the board, a card or a drawn element to comment, or press Enter on the focused one · Show or hide comments</dd>
@@ -1142,7 +1383,7 @@ export class WorkspaceBoard {
   }
   // Work in progress blocks every board command, clicked or typed.
   commandBusy() {
-    return this.hooks.viewOnly || this.pointerGesture || this.decorationGesture || this.movePending || this.historyBusy || this.pasteBusy ||
+    return this.hooks.viewOnly || this.pointerGesture || this.decorationGesture || this.movePending || this.historyBusy || this.pasteBusy || this.arranging ||
       this.client.pendingWrites || this.saving || document.querySelector("dialog[open],ui-dialog-content[data-open][aria-modal=true],ui-alert-dialog-content[data-open]");
   }
   // Keyboard and native clipboard events also yield to focused fields and panels.
@@ -1329,7 +1570,7 @@ export class WorkspaceBoard {
         this.moveCommitting=true;
         let response;
         try {
-          response=await this.client.write("move",operation,{recordHistory:false,includeHistory:true,operationId:intent.operationId});
+          response=await this.writeStructural("move",operation,{recordHistory:false,includeHistory:true,operationId:intent.operationId});
         } catch(error) {
           this.cutIntent.update(intent,error.rejected ? {state:"pending",operation:null,operationId:null} : {state:"uncertain"});
           throw error;
@@ -1338,9 +1579,7 @@ export class WorkspaceBoard {
         if(response.history) this.history.record(response.history,{type:"move",data:operation},intent.operationId);
         this.cutIntent.consume(intent);
         this.moveCommitting=false;
-        this.filters={search:"",favorites:false,recent:false,archive:false};
-        $("workspace-search").value="";
-        for(const id of ["workspace-favorites","workspace-recent","workspace-archive"])$(id).setAttribute("aria-pressed","false");
+        this.clearFilters();
         this.selection=new Set(response.result.placementIds || []);
         await this.refresh({saveReview:false});
         this.hooks.revealPlacements?.(this.snapshot.placements.filter(p=>this.selection.has(p.id)));
@@ -1398,6 +1637,7 @@ export class WorkspaceBoard {
     window.addEventListener("pagehide",clear);
   }
   async importMedia(files, point) {
+    const source=this.structuralSource();
     this.pasteBusy = true;
     this.pasteCancelled = false;
     this.movePending = true;
@@ -1412,12 +1652,10 @@ export class WorkspaceBoard {
       if (this.pasteCancelled) return;
       const targetPosition = point || this.pastePosition({placements});
       this.moveCommitting = true;
-      const result = await this.client.importFiles(files,{workspaceId:this.snapshot.workspaceId,targetBoardId:this.snapshot.id,targetPosition,placements},this.pasteController.signal);
+      const result = await this.client.importFiles(files,{workspaceId:this.snapshot.workspaceId,targetBoardId:this.snapshot.id,targetPosition,placements},this.pasteController.signal,source);
       written = true;
       this.moveCommitting = false;
-      this.filters = {search:"",favorites:false,recent:false,archive:false};
-      $("workspace-search").value = "";
-      for (const id of ["workspace-favorites","workspace-recent","workspace-archive"]) $(id).setAttribute("aria-pressed","false");
+      this.clearFilters();
       this.selection = new Set(result.placementIds || []);
       await this.refresh({saveReview:false});
       this.hooks.revealPlacements?.(this.snapshot.placements.filter(p=>this.selection.has(p.id)));
@@ -1442,9 +1680,10 @@ export class WorkspaceBoard {
     const viewport = $("viewport").getBoundingClientRect();
     const top = this.canvasPoint({x:viewport.left + 24,y:viewport.top + 24});
     const bottom = this.canvasPoint({x:viewport.right - 24,y:viewport.bottom - 24});
-    const occupied = this.snapshot.placements.filter(p => !p.removedAt && !p.deletedAt && !p.archivedAt);
+    const occupied = this.snapshot.placements.filter(p => !p.removedAt && !p.deletedAt && !p.archivedAt)
+      .map(p => this.whiteboard?.renderedPlacement(p) || p);
     if (clipboard.decorations?.length)
-      occupied.push(...this.snapshot.decorations.map(d => decorationBounds(d,this.snapshot)));
+      occupied.push(...this.snapshot.decorations.map(d => decorationBounds(d,this.snapshot,this.whiteboard?.effectiveOverrides())));
     const free = point => !occupied.some(p => point.x < p.x + p.width + 16 && point.x + width + 16 > p.x &&
       point.y < p.y + p.height + 16 && point.y + height + 16 > p.y);
     const center = {x:Math.round((top.x + bottom.x - width) / 2),y:Math.round((top.y + bottom.y - height) / 2)};
@@ -1495,8 +1734,8 @@ export class WorkspaceBoard {
           this.pasteController = new AbortController();
           const timeout = setTimeout(() => this.pasteController.abort(),7000);
           try {
-            const response = await fetch("/api/link-preview",{method:"POST",headers:{"Content-Type":"application/json","x-tinka-workspace":this.config.workspaceId},
-              body:JSON.stringify({url:source.url}),signal:this.pasteController.signal});
+            const response = await swapFetch("/api/link-preview",{method:"POST",headers:{"Content-Type":"application/json","x-tinka-workspace":this.config.workspaceId},
+              body:JSON.stringify({url:source.url}),signal:this.pasteController.signal},{workspaceId:this.config.workspaceId});
             if (response.ok) metadata = await response.json();
           } catch {} finally { clearTimeout(timeout); }
         }
@@ -1512,17 +1751,15 @@ export class WorkspaceBoard {
       this.moveCommitting = true;
       let result;
       if (source.kind === "duplicate") {
-        const response = await this.client.write("pastePlacements",operation,{recordHistory:false,includeHistory:true});
+        const response = await this.writeStructural("pastePlacements",operation,{recordHistory:false,includeHistory:true});
         result = response.result;
         if (response.history) this.history.record(response.history,{type:"duplicate",data:operation});
-      } else result = await this.client.write("pastePlacements",operation);
+      } else result = await this.writeStructural("pastePlacements",operation);
       written = true;
       if (source.kind === "duplicate") this.cutIntent.clear(cut);
       this.moveCommitting = false;
       this.lastPastePosition = targetPosition;
-      this.filters = {search:"",favorites:false,recent:false,archive:false};
-      $("workspace-search").value = "";
-      for (const id of ["workspace-favorites","workspace-recent","workspace-archive"]) $(id).setAttribute("aria-pressed","false");
+      this.clearFilters();
       const drawingIds = result.decorationIds || [];
       if (drawingIds.length && this.mode !== "canvas") this.setMode("canvas",false);
       this.whiteboard?.clearSelection({finishEdit:false,focus:false});
@@ -1532,9 +1769,10 @@ export class WorkspaceBoard {
           this.setMixedGroup(drawingIds);
           this.syncSelection(); this.selectionMenu();
         } else if (drawingIds.length) this.whiteboard?.selectDecorations(drawingIds);
-        const positions = this.snapshot.placements.filter(p => this.selection.has(p.id));
+        const positions = this.snapshot.placements.filter(p => this.selection.has(p.id))
+          .map(p => this.whiteboard?.renderedPlacement(p) || p);
         const ids = new Set(drawingIds);
-        positions.push(...this.snapshot.decorations.filter(d => ids.has(d.id)).map(d => decorationBounds(d,this.snapshot)));
+        positions.push(...this.snapshot.decorations.filter(d => ids.has(d.id)).map(d => decorationBounds(d,this.snapshot,this.whiteboard?.effectiveOverrides())));
         this.hooks.revealPlacements?.(positions);
         this.focusCreated({placementIds:result.placementIds,decorationIds:drawingIds});
       }});
@@ -1565,7 +1803,7 @@ export class WorkspaceBoard {
     this.updateHistoryControls();
   }
   updateHistoryControls() {
-    const busy = this.pointerGesture || this.decorationGesture || this.decorationCommitting || this.movePending || this.historyBusy || this.pasteBusy || this.client?.pendingWrites || this.saving || this.history?.busy;
+    const busy = this.pointerGesture || this.decorationGesture || this.decorationCommitting || this.movePending || this.historyBusy || this.pasteBusy || this.arranging || this.client?.pendingWrites || this.saving || this.history?.busy;
     for (const direction of ["undo","redo"]) {
       const button = $("workspace-" + direction);
       if (!button) continue;
@@ -1584,7 +1822,7 @@ export class WorkspaceBoard {
     if (paste) setButtonOff(paste, !!busy);
   }
   async replayMovement(direction, {explicit = false} = {}) {
-    if (this.pointerGesture || this.decorationGesture || this.movePending || this.historyBusy || this.pasteBusy || this.history?.busy || this.client.pendingWrites || this.saving ||
+    if (this.pointerGesture || this.decorationGesture || this.movePending || this.historyBusy || this.pasteBusy || this.history?.busy || this.arranging || this.client.pendingWrites || this.saving ||
         (!explicit && document.activeElement?.closest("input,textarea,select,[contenteditable],[role=dialog]")) || document.querySelector("dialog[open],ui-dialog-content[data-open][aria-modal=true],ui-alert-dialog-content[data-open]") ||
         !this.history.available(direction)) return;
     this.historyBusy = true;
@@ -1626,13 +1864,40 @@ export class WorkspaceBoard {
     this.commentPins?.renderBar();
     if (rebuild) this.rebuild();
   }
+  // Grid's order is this browser's view of the board, remembered like its layout. It never
+  // touches the saved arrangement or comparison order. Board order puts newer boards first
+  // in their own slots.
+  gridOrder(entries) {
+    if (this.gridSort === "name") return [...entries].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric:true, sensitivity:"base" }));
+    if (this.gridSort === "changed") return newestBoardsFirst(entries, c => this.changedOf(c.graphItem)?.at);
+    return newestBoardsFirst(entries, c => this.snapshot.childBoardCreatedAt?.[c.graphItem.childBoardId], c => !!c.graphItem.childBoardId);
+  }
+  // Under an open comment card, Last changed keeps the cards where they are and adds new ones at the
+  // end; settleGrid puts them in order once the card closes.
+  heldGridOrder(entries) {
+    const sorted = this.gridOrder(entries);
+    if (this.gridSort !== "changed" || !document.querySelector(".ct-card")) return sorted;
+    const shown = new Map([...$("world").querySelectorAll(".workspace-grid-round .workspace-card")].map((card, index) => [card.dataset.placement, index]));
+    const at = c => shown.get(c.placement.id) ?? shown.size, held = [...sorted].sort((a, b) => at(a) - at(b));
+    if (held.some((c, index) => c !== sorted[index])) this.gridStale = true;
+    return held;
+  }
+  setGridSort(sort) {
+    if (!["changed", "name", "board"].includes(sort) || sort === this.gridSort) return;
+    this.gridSort = sort;
+    try { localStorage.setItem(this.gridSortKey, sort); } catch {}
+    this.rebuild();
+  }
   build(concepts, versionCard = null) {
     if (!versionCard) this.whiteboard?.reconcileSelection();
     const world = $("world");
+    this.drawnCards.active = this.mode === "canvas" && !this.hooks.viewOnly;
     if (this.mode === "canvas" && !versionCard) {
+      this.whiteboard?.refreshAutoFit();
+      const overrides = this.whiteboard?.effectiveOverrides();
       const entries = [
-          ...concepts.map((c) => c.placement),
-          ...(this.snapshot.decorations || []).map(d => decorationBounds(d,this.snapshot)),
+          ...concepts.map((c) => this.whiteboard?.renderedPlacement(c.placement) || c.placement),
+          ...(this.snapshot.decorations || []).map(d => decorationBounds(d,this.snapshot,overrides)),
         ],
         origin = {
           x: 70 - Math.min(0, ...entries.map((e) => e.x || 0)),
@@ -1644,12 +1909,13 @@ export class WorkspaceBoard {
           origin.y - this.origin.y,
         );
       this.origin = origin;
-    }
+    } else if (!versionCard) this.whiteboard?.clearAutoFit();
+    if (!versionCard) { this.planAges(concepts); this.gridStale = false; }
     // Keep the URL stamped by live content updates when its source is unchanged.
     // Cards and drawn elements paint in the board's one shared stacking order.
     const stackRank = this.mode === "canvas" ? stackRanks(this.snapshot, {fresh:true}) : null;
     const previews = new Map((versionCard ? [versionCard] : [...world.querySelectorAll("[data-placement]")]).map(card =>
-      [card.dataset.placement, { frame: card.querySelector(".workspace-live-preview iframe"), image: card.querySelector(".workspace-card-preview img"), pdf:card.querySelector(".workspace-pdf-preview") }]));
+      [card.dataset.placement, { frame: card.querySelector(".workspace-live-preview iframe"), picture: card.querySelector(".workspace-page-picture"), image: card.querySelector(".workspace-card-preview > img:not(.workspace-page-picture)"), pdf:card.querySelector(".workspace-pdf-preview") }]));
     const renderCard = (c) => {
       const item = c.graphItem,
         p = c.placement,
@@ -1675,10 +1941,14 @@ export class WorkspaceBoard {
         ? `/app/media.html?${new URLSearchParams({kind:"markdown",root:item.content.resource.rootId,path:item.content.resource.path,name:item.title,item:item.id,chrome:"none",mode:panel?"panel":"card"})}` : null;
       if (documentPreview) { const stamp=new URL(this.hooks.preview(c),location.href).searchParams.get("v"); if(stamp) documentPreview += `&v=${encodeURIComponent(stamp)}`; }
       const preview = previous?.frame?.dataset.previewSource === previewSource
-        ? previous.frame.getAttribute("src") : documentPreview || this.hooks.preview(c, version);
+        ? previous.frame.getAttribute("src") : previous?.picture?.dataset.previewSource === previewSource
+        ? previous.picture.dataset.page : documentPreview || this.hooks.preview(c, version);
+      if (live && !documentContent) this.drawnCards.show(p.id, previewSource, version?.id);
+      const picture = live && !documentContent ? this.drawnCards.page(p.id, version?.id) : null;
       const imageSource = JSON.stringify([item.id, img || url]);
+      if (img || url && item.content.kind === "image") this.drawnCards.show(p.id, imageSource, img || url);
       const image = previous?.image?.dataset.previewSource === imageSource
-        ? previous.image.getAttribute("src") : img || url;
+        ? previous.image.dataset.full : img || url;
       const pdf = !img && item.content?.kind === "pdf" ? resourceURL(item.content.resource) : null;
       const pdfSource = JSON.stringify([item.id,pdf]);
       const pdfURL = previous?.pdf?.dataset.previewSource === pdfSource ? previous.pdf.getAttribute("src") : pdf && pdfPreviewURL(pdf);
@@ -1690,35 +1960,42 @@ export class WorkspaceBoard {
       const boardTile = !!item.childBoardId, placeOnly = boardTile && !item.content;
       const childBoard = boardTile ? this.snapshot.childBoards?.[item.childBoardId] : null;
       const childCount = childBoard ? childBoard.placements.filter(entry => !entry.removedAt && !entry.deletedAt && !entry.archivedAt).length : this.snapshot.boardCovers?.[item.childBoardId]?.count;
-      const placeMeta = boardTile ? `<span class="workspace-place-meta">Board${Number.isFinite(childCount) ? ` · ${childCount} ${childCount === 1 ? "item" : "items"}` : ""}${childBoard?.updatedAt ? ` · ${timeHTML(childBoard.updatedAt, { prefix: "edited ", verb: "Edited" })}` : ""}</span>` : "";
+      const placeMeta = boardTile ? `<span class="workspace-place-meta">Board${Number.isFinite(childCount) ? ` · ${holds(childCount, childBoard?.decorations?.length)}` : ""}</span>` : "";
+      const dated = ageName(this.changedOf(item), !!this.agePlan?.tags.get(p.id)?.newest);
+      const named = base => `data-age-base="${esc(base)}" aria-label="${esc(base + dated)}"`;
       const badges = `<span class="workspace-badges" aria-hidden="true">${review.star ? '<span class="workspace-badge workspace-badge-star" data-tip="Favorite"><svg viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.3.9-4.6 4.4 1.1 6.3-5.6-3-5.6 3 1.1-6.3L3 9.6l6.2-.9Z"/></svg></span>' : ""}${review.note ? '<span class="workspace-badge workspace-badge-note" data-tip="Has notes"><svg viewBox="0 0 24 24"><path d="M6 3.5h9l3.5 3.5v13.5H6z"/><path d="M9 11h6M9 15h4"/></svg></span>' : ""}${voteState.mine ? `<span class="workspace-badge workspace-badge-vote" data-tip="Your vote">${esc(choice)}</span>` : ""}</span>`;
       const tileNumber = String(c.shownNumber ?? "").trim().slice(0, 8);
-      const titleButton = `${tileNumber ? `<span class="workspace-concept-number workspace-caption-number">${esc(tileNumber)}</span>` : ""}<button type="button" class="workspace-panel-title" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" data-tip="${esc(item.title)}" data-tip-truncated>${esc(item.title)}</button>`;
+      const titleButton = `${tileNumber ? `<span class="workspace-concept-number workspace-caption-number">${esc(tileNumber)}</span>` : ""}<button type="button" class="workspace-panel-title" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" data-tip="${esc(item.title)}" data-tip-truncated ${named(item.title)}>${esc(item.title)}</button>`;
       const select = `<button type="button" class="workspace-select-dot" data-placement-select="${esc(p.id)}" aria-pressed="${selected}" aria-label="${selected ? "Deselect" : "Select"} ${esc(item.title)}" data-tip="${selected ? "Deselect" : "Select"} (or Shift-click the item)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5.5 10.2 3 3 6-6.4"/></svg></button>`;
       const ticker = version && !unavailable && !this.hooks.viewOnly ? this.fileVersionTicker(item, version, p.id) : "";
       const footer = `<footer class="workspace-item-footer workspace-panel-caption">${p.presentation?.featuredFrom ? `<div class="workspace-feature-caption">${panel ? titleButton : ''}${sourceLine}</div>` : panel ? titleButton : placeMeta || '<span class="workspace-item-spacer" aria-hidden="true"></span>'}${ticker}${badges}${this.mode === "canvas" ? `<button type="button" class="workspace-resize" data-resize="${esc(p.id)}" aria-label="Resize bottom right of ${esc(item.title)}" data-tip="Drag to resize, or focus and use arrow keys" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown">◢</button>` : ""}</footer>`;
       const more = `<button type="button" class="workspace-tile-more" data-item-controls="${esc(p.id)}" data-controls-focus="menu" aria-label="Actions for ${esc(item.title)}" aria-haspopup="menu" aria-expanded="${this.tileMenuPlacement === p.id}" data-tip="Item actions"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></svg>${review.note ? '<span class="workspace-note-dot" aria-hidden="true"></span>' : ""}</button>`;
       const toolbar = rovingMarkup(`<div class="workspace-tile-toolbar" role="toolbar" data-roving aria-label="Actions for ${esc(item.title)}"><button type="button" class="workspace-tool-open" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" aria-label="${placeOnly ? "Open board" : "Open"} ${esc(item.title)}">${placeOnly ? "Open board" : "Open"}</button>${this.editableDocument(item) ? `<button type="button" class="workspace-tool-open workspace-tool-edit" data-edit-document-item="${esc(item.id)}" aria-label="Edit ${esc(item.title)}" data-tip="Edit document" aria-keyshortcuts="E">Edit</button>` : ""}<button type="button" data-item-feedback="${esc(item.id)}" aria-label="Comments on ${esc(item.title)}" data-tip="Comments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><path d="M7 9h10M7 13h7"/></svg></button><button type="button" class="workspace-vote-trigger" data-item-vote="${esc(item.id)}"${this.feedback?.showsVote?.(item.id) === false ? " hidden" : ""} data-vote-value="${esc(voteState.mine || "")}" aria-haspopup="dialog" aria-pressed="${!!voteState.mine}" aria-label="Vote on ${esc(item.title)}${voteState.mine ? `. Your vote: ${esc(choice)}` : ""}" data-tip="${voteState.mine ? `Your vote: ${esc(choice)}` : "Vote"}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10H3v10h18V10h-2M3 14h18M8 3h8v9H8z"/><path d="m10 7 2 2 3-3"/></svg><span data-vote-summary>${esc(choice)}</span></button><button type="button" class="shortlist" data-star="${esc(c.key)}" aria-label="Favorite ${esc(item.title)}" aria-pressed="${!!review.star}" data-tip="Favorite"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.3.9-4.6 4.4 1.1 6.3-5.6-3-5.6 3 1.1-6.3L3 9.6l6.2-.9Z"/></svg></button></div>`);
+      const pagePicture = () => `<img class="workspace-page-picture" src="${esc(picture.src)}" data-page="${esc(preview)}" data-preview-source="${esc(previewSource)}" data-title="${esc(item.title)} ${panel ? "design" : "live"} preview" alt="${esc(item.title)} preview" decoding="sync">`;
       const visual = unavailable
         ? `<div class="workspace-build-placeholder"><strong>${item.build.state === "building" ? "In progress" : "Reserved"}</strong><span>${esc(item.build.message || "The preview will appear when this work is ready for review.")}</span></div>`
-        : live ? `<iframe ${excerpt ? 'class="workspace-document-excerpt"' : ""} src="${esc(preview)}" data-preview-source="${esc(previewSource)}" title="${esc(item.title)} ${panel ? "design" : "live"} preview" tabindex="-1" loading="lazy" inert></iframe>`
-        : img || (url && item.content.kind === "image") ? `<img src="${esc(image)}" data-preview-source="${esc(imageSource)}" referrerpolicy="no-referrer" alt="${esc(item.title)} preview">`
+        : picture && !picture.live ? pagePicture()
+        : live ? `${picture ? pagePicture() : ""}<iframe ${excerpt ? 'class="workspace-document-excerpt"' : ""} src="${esc(preview)}" data-preview-source="${esc(previewSource)}" title="${esc(item.title)} ${panel ? "design" : "live"} preview" tabindex="-1" loading="lazy" inert></iframe>`
+        : img || (url && item.content.kind === "image") ? `<img src="${esc(this.drawnCards.image(p.id, image, img || url))}" data-full="${esc(image)}" data-preview-source="${esc(imageSource)}" referrerpolicy="no-referrer" alt="${esc(item.title)} preview" loading="${this.drawnCards.of(p.id, "image", img || url) ? "eager" : "lazy"}" decoding="async">`
         : pdf ? `<div class="workspace-pdf-fallback"><strong>${esc(item.title)}</strong><span>PDF · ${pdfSupported() ? "Page 1 preview" : "Preview unavailable in this browser"}</span><small>Open to read all pages or download the original.</small></div>${pdfSupported() ? `<iframe class="workspace-pdf-preview" src="${esc(pdfURL)}" data-preview-source="${esc(pdfSource)}" title="${esc(item.title)} first page" loading="lazy" tabindex="-1" inert></iframe>` : ""}`
         : item.childBoardId && !item.content ? coverMarkup(this.snapshot.boardCovers?.[item.childBoardId],item.childBoardId)
         : item.content?.text ? `<div class="workspace-document-preview">${esc(item.content.text.slice(0,2400))}</div>`
         : `<span class="workspace-title-art">${esc(item.preview?.text || item.title)}</span>`;
       const paper = paperVariables(p.presentation?.paper, theme => boardSurfaces(this.snapshot, theme, surfacePoints(p))[0]);
+      const pos = this.mode === "canvas" ? (this.whiteboard?.renderedPlacement(p) || p) : p;
       const dimensions = this.mode === "canvas"
-        ? `left:${p.x + this.origin.x}px;top:${p.y + this.origin.y}px;width:${p.width}px;height:${p.height}px;z-index:${stackRank?.get(stackRef("placement", p.id)) || 1};`
+        ? `left:${pos.x + this.origin.x}px;top:${pos.y + this.origin.y}px;width:${p.width}px;height:${p.height}px;z-index:${stackRank?.get(stackRef("placement", p.id)) || 1};`
         : panel || icon ? `width:${p.width}px;height:${p.height}px;` : "";
-      return `<article tabindex="-1" class="workspace-card ${panel ? "workspace-panel" : icon ? "workspace-icon" : "workspace-compact"} ${selected ? "selected" : ""} ${selected && this.selection.size === 1 ? "solo" : ""} ${boardTile ? "workspace-board-tile" : ""} ${placeOnly ? "workspace-place-only" : ""} ${this.revealFlash === p.id ? "navigator-revealed" : ""} ${this.pulsePlacement === p.id ? "return-pulse" : ""}" data-key="${esc(c.key)}" data-placement="${esc(p.id)}" ${kindAttributes(item)}${versionSheets(item) ? ` data-sheets="${versionSheets(item)}"` : ""} data-build-state="${esc(item.build?.state || "ready")}"${paper ? " data-custom-paper" : ""} style="${dimensions}${paper}--panel-viewport-width:${viewport.width}px;--panel-viewport-height:${viewport.height}px;">${select}${more}<div class="workspace-card-body">${icon ? `<button type="button" class="workspace-icon-entry" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" aria-label="Open ${esc(item.title)}"><span aria-hidden="true">${item.childBoardId ? "▱" : item.content?.kind === "image" ? "▧" : item.content?.kind === "html" ? "▤" : "◇"}</span><strong>${esc(item.title)}</strong></button>` : `<div class="workspace-card-preview ${panel ? "workspace-panel-preview" : ""} ${live ? "workspace-live-preview" : ""} ${excerpt ? "workspace-document-excerpt-preview" : ""}" ${live && !documentContent || panel ? `data-preview-width="${viewport.width}" data-preview-height="${viewport.height}"` : ""}>${visual}<button type="button" class="workspace-preview-launch" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" aria-label="${placeOnly ? "Open board" : "Open"} ${esc(item.title)}"><span>${placeOnly ? 'Open board <kbd aria-hidden="true">↵</kbd>' : `Open ${esc(item.title)} ↗`}</span></button></div>${!panel ? `<div class="workspace-card-copy"><div class="workspace-compact-meta">${tileNumber ? `<span class="workspace-concept-number">${esc(tileNumber)}</span>` : ""}${unavailable ? `<span class="workspace-build-label">${item.build.state === "building" ? "In progress" : "Reserved"}</span>` : ""}</div><h3><button type="button" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}">${esc(item.title)}</button></h3>${item.description ? `<p>${esc(item.description)}</p>` : ""}${item.question ? `<p class="workspace-question">${esc(item.question)}</p>` : ""}${item.childBoardId && item.content ? `<button type="button" class="workspace-child" data-child-board="${esc(item.childBoardId)}">Open board ↗</button>` : ""}</div>` : ""}`}</div>${footer}${toolbar}${this.mode === "canvas" && !this.hooks.viewOnly ? tileResizeEdges : ""}</article>`;
+      return `<article tabindex="-1" class="workspace-card ${panel ? "workspace-panel" : icon ? "workspace-icon" : "workspace-compact"} ${selected ? "selected" : ""} ${selected && this.selection.size === 1 ? "solo" : ""} ${boardTile ? "workspace-board-tile" : ""} ${placeOnly ? "workspace-place-only" : ""} ${this.revealFlash?.has(p.id) ? "navigator-revealed" : ""} ${this.isMatch(item.id) ? "is-match" : ""} ${this.pulsePlacement === p.id ? "return-pulse" : ""}" data-key="${esc(c.key)}" data-placement="${esc(p.id)}" ${kindAttributes(item)}${versionSheets(item) ? ` data-sheets="${versionSheets(item)}"` : ""} data-build-state="${esc(item.build?.state || "ready")}"${paper ? " data-custom-paper" : ""} style="${dimensions}${paper}--panel-viewport-width:${viewport.width}px;--panel-viewport-height:${viewport.height}px;">${select}${more}<div class="workspace-card-body">${icon ? `<button type="button" class="workspace-icon-entry" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" ${named("Open " + item.title)}><span aria-hidden="true">${item.childBoardId ? "▱" : item.content?.kind === "image" ? "▧" : item.content?.kind === "html" ? "▤" : "◇"}</span><strong>${esc(item.title)}</strong></button>` : `<div class="workspace-card-preview ${panel ? "workspace-panel-preview" : ""} ${live ? "workspace-live-preview" : ""} ${excerpt ? "workspace-document-excerpt-preview" : ""}" ${live && !documentContent || panel ? `data-preview-width="${viewport.width}" data-preview-height="${viewport.height}"` : ""}>${visual}<button type="button" class="workspace-preview-launch" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" ${named((placeOnly ? "Open board " : "Open ") + item.title)}><span>${placeOnly ? 'Open board <kbd aria-hidden="true">↵</kbd>' : `Open ${esc(item.title)} ↗`}</span></button></div>${!panel ? `<div class="workspace-card-copy"><div class="workspace-compact-meta">${tileNumber ? `<span class="workspace-concept-number">${esc(tileNumber)}</span>` : ""}${unavailable ? `<span class="workspace-build-label">${item.build.state === "building" ? "In progress" : "Reserved"}</span>` : ""}</div><h3 aria-label="${esc(item.title)}"><button type="button" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" ${named(item.title)}>${esc(item.title)}</button></h3>${item.description ? `<p>${esc(item.description)}</p>` : ""}${item.question ? `<p class="workspace-question">${esc(item.question)}</p>` : ""}${item.childBoardId && item.content ? `<button type="button" class="workspace-child" data-child-board="${esc(item.childBoardId)}">Open board ↗</button>` : ""}</div>` : ""}`}</div>${footer}${toolbar}${this.mode === "canvas" && !this.hooks.viewOnly ? tileResizeEdges : ""}${this.hooks.viewOnly ? "" : ageTagHTML}</article>`;
     };
     // The roving group (board-focus.js): one Tab stop for the board's items.
-    const card = c => this.boardFocus.cardMarkup(renderCard(c), c.placement.id, c.graphItem.title);
+    const card = c => this.boardFocus.cardMarkup(renderCard(c), c.placement.id, c.graphItem.title, ageName(this.changedOf(c.graphItem), !!this.agePlan?.tags.get(c.placement.id)?.newest));
     if (versionCard) {
       const template = document.createElement("template");
       template.innerHTML = card(concepts[0]);
       this.reconcileChildren(versionCard, template.content.firstElementChild);
+      this.drawnCards.collect(); this.drawnCards.request();
+      this.ageZoom = null; this.syncAges();
       return;
     }
     const cards = concepts.map(card).join("");
@@ -1732,7 +2009,10 @@ export class WorkspaceBoard {
         const r = this.snapshot.rounds.find((r) => r.id === id) || {
           title: "On this board",
         };
-        return `<section class="workspace-grid-round" data-round="${esc(id)}"><header><p class="workspace-eyebrow">${r.number ? "ROUND " + esc(r.number) : "ITEMS"}${r.date ? " · " + esc(r.date) : ""}</p><h2>${esc(r.title || "Exploration")}</h2>${r.description ? `<p>${esc(r.description)}</p>` : ""}</header><div class="workspace-cards">${newestBoardsFirst(entries, c => this.snapshot.childBoardCreatedAt?.[c.graphItem.childBoardId], c => !!c.graphItem.childBoardId).map(card).join("")}</div></section>`;
+        // Grid's order, on the first group: a segmented control (arrows sort as they move).
+        const sorter = id === groups.keys().next().value ? segmentedHTML({label:"Sort this Grid", className:"workspace-grid-sort", value:this.gridSort,
+          items:[["changed", "Last changed"], ["name", "Name"], ["board", "Board order"]].map(([value, label]) => ({value, label, attrs:{"data-grid-sort":value}}))}) : "";
+        return `<section class="workspace-grid-round" data-round="${esc(id)}"><header><p class="workspace-eyebrow">${r.number ? "ROUND " + esc(r.number) : "ITEMS"}${r.date ? " · " + esc(r.date) : ""}</p><h2>${esc(r.title || "Exploration")}</h2>${r.description ? `<p>${esc(r.description)}</p>` : ""}${sorter}</header><div class="workspace-cards">${this.heldGridOrder(entries).map(card).join("")}</div></section>`;
       })
       .join("");
     // On Canvas, stickies, shapes, text, regions and arrows also make a board non-empty.
@@ -1746,25 +2026,7 @@ export class WorkspaceBoard {
     this.boardFocus.ensureStop(lostFocus);
     // A card being edited in place keeps its editing state across re-renders.
     if (this.documentEditing) import("./board-document.js").then(m => m.reapplyEditing(this)).catch(() => {});
-    if (this.mode === "canvas") {
-      const p = concepts.map((c) => c.placement),
-        d = (this.snapshot.decorations || []).map(d => decorationBounds(d,this.snapshot));
-      world.style.width =
-        Math.max(
-          800,
-          ...p.map((p) => p.x + p.width + this.origin.x + 70),
-          ...d.map((d) => (d.x || 0) + (d.width || 300) + this.origin.x + 70),
-        ) + "px";
-      world.style.height =
-        Math.max(
-          600,
-          ...p.map((p) => p.y + p.height + this.origin.y + 70),
-          ...d.map((d) => (d.y || 0) + (d.height || 80) + this.origin.y + 70),
-        ) + "px";
-    } else {
-      world.style.width = "";
-      world.style.height = "";
-    }
+    this.updateWorldBounds(concepts);
     const bg = this.snapshot.background || {};
     this.boardColorSync?.();
     const canvas = $("viewport");
@@ -1784,10 +2046,16 @@ export class WorkspaceBoard {
     this.syncCutMarks();
     this.sizePreviews();
     this.coverObserver = observeCovers(world,this.coverObserver);
+    this.drawnCards.collect();
     this.hooks.layout();
+    // New cards, sizes and versions may need pictures; moving things does not.
+    const wants = JSON.stringify([this.mode, concepts.map(c => [c.placement.id, c.placement.presentation, c.graphItem.content, c.graphItem.preview, c.graphItem.versionStack?.defaultId])]);
+    if (wants !== this.pictureWants) { this.pictureWants = wants; this.drawnCards.request(); }
+    this.syncAges();
     this.positionContext();
     this.syncGeometry();
     this.commentPins?.restoreFocus(pinFocus);
+    this.settleGrid();
   }
   reconcile(parent, markup) {
     const template = document.createElement("template");
@@ -1815,65 +2083,93 @@ export class WorkspaceBoard {
     this.previewObserver = new ResizeObserver((entries) => {
       for (const { target } of entries) this.sizePreview(target);
     });
-    document.querySelectorAll(".workspace-live-preview").forEach((el) => {
-      this.sizePreview(el);
+    // Read every size, then write: one layout for the whole board instead of one per page.
+    const previews = [...document.querySelectorAll(".workspace-live-preview")], scales = previews.map((el) => this.previewScale(el));
+    previews.forEach((el, index) => {
+      el.style.setProperty("--preview-scale", String(scales[index]));
       this.previewObserver.observe(el);
     });
   }
-  sizePreview(el) {
+  sizePreview(el) { el.style.setProperty("--preview-scale", String(this.previewScale(el))); }
+  previewScale(el) {
     const width = Number(el.dataset.previewWidth) || 1000,
       height = Number(el.dataset.previewHeight) || 720;
-    const scale = !el.classList.contains("workspace-document-excerpt-preview")
+    return !el.classList.contains("workspace-document-excerpt-preview")
       ? Math.min(el.clientWidth / width, el.clientHeight / height)
       : el.clientWidth / width;
-    el.style.setProperty("--preview-scale", String(scale));
   }
   // The selection bar is one ui-toolbar built once; a selection change updates it in place (labels, which actions show),
   // so a focused action stays focused and the toolbar keeps its place in the tab order (one Tab stop, arrows along it).
   selectionMenu() {
-    this.closeArrangeMenu();
+    // Only another selection closes the bar's menus: a waiting live update is drawn as soon as focus leaves the field or
+    // handle that held it, which is often the very press that opens one of them.
+    const shown = [...this.selection, "|", ...(this.decorationSelection || [])].join();
+    if (shown !== this.barSelection) { this.closeArrangeMenu(); this.selectionActions?.close(); }
+    this.barSelection = shown;
     const el = $("workspace-selection");
     if (!el.dataset.built) {
       el.dataset.built = "1";
       const part = html => `<ui-toolbar-button>${html}</ui-toolbar-button>`;
-      const bulk = (name, label, extra = "") => part(`<button type="button" class="tk-btn tk-sm ${extra}" data-bulk="${name}">${label}</button>`);
       el.innerHTML = `<strong role="status"></strong>`
-        + part(`<button type="button" class="tk-btn tk-sm tk-icon" data-arrange-open aria-label="Arrange" aria-haspopup="menu" aria-expanded="false" data-tip="Arrange: align, distribute, tidy into a grid" hidden>${ARRANGE_ICON}</button>`)
-        + part(`<button type="button" class="tk-btn tk-sm" data-edit-document aria-keyshortcuts="E" data-tip="Edit document" hidden>Edit document</button>`)
-        + part(`<button type="button" class="tk-btn tk-sm" data-selection-details aria-label="Item details" aria-keyshortcuts="Meta+I Control+I" data-tip="Item details" hidden>Details…</button>`)
-        + part(`<button type="button" class="tk-btn tk-sm" data-bulk="canvas-group" aria-keyshortcuts="Meta+G Control+G" hidden></button>`)
-        + bulk("feature", "Show on parent…") + bulk("move", "Move…") + bulk("reference", "Add reference…", "selection-wide") + bulk("new-board-around", "New board around selection…")
-        + bulk("archive", "Archive here", "selection-wide") + bulk("remove", "Remove from board…", "tk-danger")
+        + part(`<button type="button" class="tk-btn tk-sm" data-arrange-open aria-haspopup="menu" aria-expanded="false" data-tip="Align, distribute, tidy into a grid" hidden>${ARRANGE_ICON}<span>Arrange</span></button>`)
+        + part(`<button type="button" class="tk-btn tk-sm" data-bulk="move"></button>`)
+        + part(`<button type="button" class="tk-btn tk-sm tk-icon" data-selection-more aria-label="More selection actions" aria-haspopup="menu" aria-expanded="false" data-tip="More selection actions">${MORE_SELECTION_ICON}</button>`)
         + `<span class="tk-divider" aria-hidden="true"></span>`
         + part(`<button type="button" class="tk-btn tk-sm tk-icon" data-bulk="clear" aria-label="Clear selection" aria-keyshortcuts="Escape" data-tip="Clear selection"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5.5 5.5 9 9m0-9-9 9"/></svg></button>`);
       el.querySelectorAll("[data-bulk]").forEach((b) => (b.onclick = () => this.bulk(b.dataset.bulk)));
       el.querySelector("[data-arrange-open]").onclick = event => this.arrangeMenu(event.currentTarget, event);
-      el.querySelector("[data-selection-details]").onclick = () => { const id = [...this.selection][0]; if (id) this.itemControls(id, "notes"); };
-      el.querySelector("[data-edit-document]").onclick = () => { const doc = this.selectedDocument(); if (doc) this.editDocument(doc.id); };
-      // Arrange is a menu button in the bar: ArrowDown opens its menu at the first item (the one ArrowDown wiring for it).
+      el.querySelector("[data-selection-more]").onclick = event => this.moreSelectionActions(event.currentTarget, event);
+      // Arrange and More are menu buttons in the bar: ArrowDown opens their menus at the first item.
       openOnArrowDown(el, "[data-arrange-open]", (event, button) => { if (button.getAttribute("aria-expanded") !== "true") this.arrangeMenu(button, event); });
+      openOnArrowDown(el, "[data-selection-more]", (event, button) => { if (button.getAttribute("aria-expanded") !== "true") this.moreSelectionActions(button, event); });
       tips(el);
     }
     el.hidden = !this.selection.size;
     const count = this.selectedCount();
     el.querySelector("strong").textContent = `${count} selected`;
-    const grouping = this.selection.size && this.groupAction();
-    const groupButton = el.querySelector('[data-bulk="canvas-group"]');
-    groupButton.hidden = !grouping;
-    if (grouping) groupButton.textContent = grouping.label;
-    el.querySelector('[data-bulk="archive"]').textContent = this.filters.archive ? "Restore here" : "Archive here";
-    const withDrawn = this.canvasGroups().some(group => group.placementIds.some(id => this.selection.has(id)) && group.decorationIds.length);
-    for (const action of ["feature","move","reference","new-board-around","archive"])
-      el.querySelector(`[data-bulk="${action}"]`).hidden = withDrawn;
-    const one = this.selection.size === 1;
+    const mixed = this.mixedGroup && this.decorationSelection.size;
+    const move = el.querySelector('[data-bulk="move"]');
+    move.hidden = this.lockedGroupSelected();
+    move.textContent = mixed ? `Move ${this.selectedCards()}…` : "Move…";
     el.querySelector("[data-arrange-open]").hidden = !(this.mode === "canvas" && count >= 2 && this.arrangeObjects().length >= 2);
-    el.querySelector("[data-selection-details]").hidden = !one;
-    el.querySelector("[data-edit-document]").hidden = !(one && this.selectedDocument());
     this.updateHistoryControls();
     this.emitSelection();
     this.positionEditTools();
   }
-  // The board's items and regions, for Navigator's "On this board" outline.
+  // Selected cards are in a group with drawn elements: the group stays whole, so nothing that would take only its cards
+  // to another board is offered.
+  lockedGroupSelected() {
+    return this.canvasGroups().some(group => group.placementIds.some(id => this.selection.has(id)) && group.decorationIds.length);
+  }
+  selectedCards() { return `${this.selection.size} card${this.selection.size === 1 ? "" : "s"}`; }
+  // The bar's More menu: every action without a key of its own. With drawn elements selected too, the actions that take
+  // only the cards say so.
+  moreSelectionActions(anchor, event) {
+    this.closeArrangeMenu();
+    const menu = this.selectionActions ||= new SelectionActionsMenu();
+    const locked = this.lockedGroupSelected(), mixed = this.mixedGroup && this.decorationSelection.size, cards = this.selectedCards();
+    const entries = [], add = (action, label, options = {}) => entries.push({action, label, ...options});
+    if (this.selection.size === 1) {
+      if (this.selectedDocument()) add("edit-document", "Edit document", {shortcut:"e"});
+      add("details", mixed ? "Card details…" : "Details…", {shortcut:"mod+i"});
+    }
+    const grouping = this.groupAction();
+    if (grouping) add("canvas-group", grouping.label, {shortcut:"mod+g"});
+    if (!locked) {
+      add("feature", mixed ? `Show ${cards} on parent…` : "Show on parent…");
+      add("reference", mixed ? `Add reference to ${cards}…` : "Add reference…");
+      add("new-board-around", mixed ? `New board around ${cards}…` : "New board around selection…");
+    }
+    entries.push("separator");
+    if (!locked) add("archive", this.filters.archive ? (mixed ? `Restore ${cards} here` : "Restore here") : (mixed ? `Archive ${cards} here` : "Archive here"));
+    add("remove", "Remove from board…", {danger:true});
+    menu.toggle({anchor, event, entries, context:"board", attribute:"data-bulk", returnTo:"#workspace-selection [data-selection-more]",
+      run:action => {
+        if (action === "details") this.itemControls([...this.selection][0], "notes");
+        else if (action === "edit-document") { const doc = this.selectedDocument(); if (doc) this.editDocument(doc.id); }
+        else this.bulk(action);
+      }});
+  }
   // A brief green pulse that survives keyed reconciliation while it plays.
   pulse(id) {
     clearTimeout(this.pulseTimer);
@@ -1881,17 +2177,6 @@ export class WorkspaceBoard {
     const card = $("world").querySelector(`[data-placement="${CSS.escape(id)}"]`);
     if (card) { card.classList.remove("return-pulse"); void card.offsetWidth; card.classList.add("return-pulse"); }
     this.pulseTimer = setTimeout(() => { this.pulsePlacement = null; $("world").querySelector(`[data-placement="${CSS.escape(id)}"]`)?.classList.remove("return-pulse"); }, 1800);
-  }
-  outline() {
-    if (!this.snapshot?.placements) return [];
-    const regions = (this.snapshot.decorations || []).filter(d => d.type === "region" && String(d.text || "").trim()).map(d => ({ label: String(d.text).trim().split("\n")[0].slice(0, 80), x: d.x, y: d.y, width: d.width, height: d.height }));
-    const kinds = {html:"Prototype",image:"Image",markdown:"Document",pdf:"PDF",video:"Video",note:"Note",text:"Text",url:"Link"};
-    return this.renderedPlacements().map(p => {
-      const item = this.snapshot.items[p.itemId] || {};
-      const cx = p.x + p.width / 2, cy = p.y + p.height / 2;
-      const region = regions.find(r => cx >= r.x && cx <= r.x + r.width && cy >= r.y && cy <= r.y + r.height)?.label;
-      return { placementId: p.id, title: item.title || "Untitled", kind: item.childBoardId && !item.content ? "Board" : kinds[item.content?.kind] || "Idea", region, y: p.y, x: p.x };
-    }).sort((a, b) => a.y - b.y || a.x - b.x).map(({x, y, ...entry}) => entry);
   }
   syncSelection() {
     this.checkMixedGroup();
@@ -1912,7 +2197,7 @@ export class WorkspaceBoard {
     this.updateHistoryControls();
     this.emitSelection();
   }
-  // Navigator lights the matching outline rows from this event.
+  // The left panel lights the matching rows from this event.
   emitSelection() {
     const placementIds = [...this.selection].filter(id => this.snapshot.placements.some(p => p.id === id));
     const signature = JSON.stringify(placementIds);
@@ -1964,7 +2249,7 @@ export class WorkspaceBoard {
         })) await this.removePlacements(ids);
         return;
       }
-      await this.client.write("archive", {
+      await this.writeStructural("archive", {
         boardId: this.snapshot.id,
         placementIds: ids,
         archived: !this.filters.archive,
@@ -1983,7 +2268,7 @@ export class WorkspaceBoard {
   async removePlacements(ids) {
     // This shared write guard deliberately permits the confirmed toolbar dialog.
     if (!ids.length || this.pointerGesture || this.decorationGesture || this.movePending ||
-        this.historyBusy || this.history?.busy || this.pasteBusy || this.client.pendingWrites || this.saving) return;
+        this.historyBusy || this.history?.busy || this.pasteBusy || this.arranging || this.client.pendingWrites || this.saving) return;
     const eligible = new Set(this.clipboardCandidates().map(p => p.id));
     if (new Set(ids).size !== ids.length || ids.some(id => !eligible.has(id))) return;
     this.movePending = true;
@@ -1993,7 +2278,7 @@ export class WorkspaceBoard {
     let confirmedRemoved = false;
     try {
       // A mixed group's drawn elements are deleted in the same write, so one Undo restores all.
-      await this.client.write("remove", {boardId:this.snapshot.id,placementIds:ids,...(drawn.length ? {decorationIds:drawn} : {})});
+      await this.writeStructural("remove", {boardId:this.snapshot.id,placementIds:ids,...(drawn.length ? {decorationIds:drawn} : {})});
       confirmedRemoved = true;
       if (drawn.length) { this.mixedGroup = false; this.decorationSelection = new Set(); }
       // Clear only the intent captured before this request, never a newer tab's cut.
@@ -2001,6 +2286,8 @@ export class WorkspaceBoard {
       ids.forEach(id => this.selection.delete(id));
       if (ids.includes(this.contextPlacement)) this.closeContext();
       await this.refresh({saveReview:false});
+      // Focus was in the selection bar, its menu or the question, and they are gone: it goes to the board's next stop.
+      this.boardFocus.afterBar();
       toast(drawn.length ? `Removed ${ids.length} item${ids.length === 1 ? "" : "s"} and ${drawn.length} drawn element${drawn.length === 1 ? "" : "s"}.`
         : `Removed ${ids.length} item${ids.length === 1 ? "" : "s"} from this board.`,
         {action:{label:"Undo", onAction:() => this.replayMovement("undo", {explicit:true})}});
@@ -2015,45 +2302,48 @@ export class WorkspaceBoard {
     }
   }
   newBoardAround(ids) {
+    const source=this.structuralSource();
     makeDialog(
       "New board from selection",
       '<label>Board name<input name="title" required maxlength="1000" autofocus></label><button type="submit" class="workspace-primary">Create board and move</button>',
       async (f) => {
-        await this.client.write("move", {
+        await this.writeStructural("move", {
           sourceBoardId: this.snapshot.id,
           placementIds: ids,
           newBoard: {
             title: f.get("title").trim(),
             parentBoardId: this.snapshot.id,
           },
-        });
+        }, {}, source);
         this.selection.clear();
         await this.refresh();
         toast("Board created around your selection.");
-      }, {compact:true,shortcutHint:"Enter to create"},
+      }, {compact:true,shortcutHint:"Enter to create",keep:{workspaceId:this.config.workspaceId,id:`new-board-around:${this.snapshot.id}`}},
     );
   }
   newBoard() {
     newBoardDialog(this.client, {
       parentBoardId: this.snapshot.id,
+      snapshot:this.structuralSource(),
       opener: $("workspace-add"),
       refresh: () => this.refresh(),
     });
   }
   addChildren(item) {
     if (!item) return;
+    const source=this.structuralSource();
     makeDialog(
       "Add a board to this item",
       `<label>Board name<input name="title" required maxlength="1000" autofocus value="${esc(item.title)}"></label><button type="submit" class="workspace-primary">Add board</button>`,
       async (f) => {
-        await this.client.write("createBoard", {
+        await this.writeStructural("createBoard", {
           itemId: item.id,
           title: f.get("title").trim(),
-        });
+        }, {}, source);
         await this.refresh();
         this.reader(item);
         toast("Board added. Primary content is still on Content.");
-      }, {compact:true,shortcutHint:"Enter to create"},
+      }, {compact:true,shortcutHint:"Enter to create",keep:{workspaceId:this.config.workspaceId,id:`child-board:${item.id}`}},
     );
   }
   // The opened Tinka's chrome (its down chip, path and Inspector) follows its item.
@@ -2211,8 +2501,15 @@ export class WorkspaceBoard {
     };
     popover.querySelector("[data-context-open]").onclick = () => { const open = document.querySelector(`[data-placement="${CSS.escape(id)}"] [data-open]:not(:disabled)`); this.closeContext(); open?.click(); };
     popover.querySelector("[data-context-board]")?.addEventListener("click", () => { this.closeContext(); this.navigate(item.childBoardId); });
-    const applyAppearance = async ({ mode: chosen }) => {
-      const placement = this.snapshot.placements.find(p => p.id === id);
+    let presentationSource=this.structuralSource();
+    let presentationRecord=structuredClone(this.snapshot.placements.find(p=>p.id===id));
+    // A second choice waits for the first to be saved: it is guarded on what that one wrote.
+    let choosing = Promise.resolve(), lastChoice = null;
+    const applyAppearance = choice => { lastChoice = choice; return choosing = choosing.then(() => saveAppearance(choice)); };
+    // The control shows the last choice, so a save says nothing to it; one that fails puts it back, unless another follows.
+    const saveAppearance = async choice => {
+      const { mode: chosen } = choice;
+      const placement = presentationRecord;
       const presentation = { mode: "card", ...(placement.presentation || {}), mode:chosen };
       const patch = { presentation };
       if (chosen && chosen !== (placement.presentation?.mode || "card")) {
@@ -2220,23 +2517,30 @@ export class WorkspaceBoard {
         Object.assign(patch, { width, height });
       }
       try {
-        await this.client.write("updatePlacement", { boardId: this.snapshot.id, placementId: id, patch });
+        await this.writeStructural("updatePlacement", { boardId: this.snapshot.id, placementId: id, patch },{},presentationSource);
         Object.assign(placement, patch);
-        setSegmented(popover.querySelector(".workspace-appearance-buttons"), presentation.mode || "card");
         await this.refresh();
-      } catch (error) { showFailure(error); }
+        presentationSource=this.structuralSource();
+        presentationRecord=structuredClone(this.snapshot.placements.find(p=>p.id===id));
+      } catch (error) {
+        if (choice === lastChoice) setSegmented(popover.querySelector(".workspace-appearance-buttons"), presentationRecord?.presentation?.mode || "card");
+        showFailure(error);
+      }
     };
     onSegmented(popover.querySelector(".workspace-appearance-buttons"), value => applyAppearance({ mode: value }));
     const latestPlacement=()=>this.snapshot.placements.find(entry=>entry.id===id);
     this.contextPaperSync=bindInspectorColor(popover.querySelector(".inspector-paper"),{
       label:"Paper color palette",options:[...tilePaperChoices,...drawingPalette],role:"paper",
       read:()=>latestPlacement()?.presentation?.paper||"#f6f7f1",
-      save:async paper=>{
-        const placement=latestPlacement();
+      capture:()=>({source:this.structuralSource(),placement:structuredClone(latestPlacement())}),
+      save:async (paper,original)=>{
+        const placement=original.placement;
         if(!placement)return;
         const presentation={mode:"card",...placement.presentation,paper};
-        await this.client.write("updatePlacement",{boardId:this.snapshot.id,placementId:id,patch:{presentation}});
+        await this.writeStructural("updatePlacement",{boardId:this.snapshot.id,placementId:id,patch:{presentation}},{},original.source);
         await this.refresh({saveReview:false});
+        presentationSource=this.structuralSource();
+        presentationRecord=structuredClone(this.snapshot.placements.find(p=>p.id===id));
       },
     });
     const actions = popover.querySelector(".inspector-acts");
@@ -2300,7 +2604,7 @@ export class WorkspaceBoard {
     if (this.tileMenuPlacement && this.tileMenuPlacement !== id) this.tileMenuClosed();
     content.setAttribute("aria-label", `Actions for ${item.title}`);
     const mi = (value, label, options = {}) => menuItem(value, label, {...options, attrs:`data-tile-menu="${value}"`});
-    content.innerHTML = mi("open", placeOnly ? "Open board" : "Open experiment", {shortcut:"enter", disabled:unavailable})
+    content.innerHTML = mi("open", placeOnly ? "Open board" : "Open item", {shortcut:"enter", disabled:unavailable})
       + (handoff ? menuLink(handoff, "Handoff") : "")
       + (this.editableDocument(item) ? mi("edit-document", "Edit document", {shortcut:"e"}) + mi("edit-document-source", "Edit Markdown source") : "")
       + mi("notes", "Notes") + mi("details", "Details…", {shortcut:"mod+i"})
@@ -2705,10 +3009,11 @@ export class WorkspaceBoard {
     const restore = gesture => {
       if (gesture.copy) return;
       for (const {element,p} of gesture.entries) {
+        const box = this.whiteboard?.renderedPlacement(p) || p;
         element.classList.remove("workspace-dragging");
         Object.assign(element.style, {
-          left: `${p.x + this.origin.x}px`, top: `${p.y + this.origin.y}px`,
-          width: `${p.width}px`, height: `${p.height}px`,
+          left: `${box.x + this.origin.x}px`, top: `${box.y + this.origin.y}px`,
+          width: `${box.width}px`, height: `${box.height}px`,
         });
       }
       this.syncGeometry();
@@ -2756,7 +3061,8 @@ export class WorkspaceBoard {
       }
       const template = document.createElement("template");
       for (const drawing of gesture.decorations) {
-        template.innerHTML = decorationMarkup({...drawing,id:`copy-${crypto.randomUUID()}`},this.snapshot,this.origin);
+        const rendered = this.whiteboard?.renderedDecoration(drawing) || drawing;
+        template.innerHTML = decorationMarkup({...rendered,id:`copy-${crypto.randomUUID()}`},this.snapshot,this.origin,false,this.whiteboard?.effectiveOverrides());
         const ghost = template.content.firstElementChild;
         ghost.classList.add("workspace-copy-ghost");
         ghost.removeAttribute("data-decoration");
@@ -2853,7 +3159,7 @@ export class WorkspaceBoard {
         proxy.innerHTML = `<span aria-hidden="true">↗</span><div><strong>${esc(item.title)}</strong><small>From ${esc(board.title)}</small></div>`;
         document.body.append(proxy);
         positionProxy(proxy, gesture.x, gesture.y);
-        gesture.lifted = {boardId:board.id,p:{...p},item,tile,proxy};
+        gesture.lifted = {boardId:board.id,p:{...p},item,tile,proxy,source:this.structuralSource()};
         tile.classList.add("workspace-cover-lifted");
         activate(gesture);
         setHint(`Lifted ${item.title} · drag to place`);
@@ -2928,7 +3234,7 @@ export class WorkspaceBoard {
     }, true);
     window.addEventListener("pointerdown", e => {
       if (menuOpen() || this.panTool || this.mode !== "canvas" || e.button !== 0 || e.isPrimary === false || e.pointerType === "touch" ||
-          e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || this.movePending || drag || marquee || pointers.size) return;
+          e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || this.movePending || this.arranging > 1 || drag || marquee || pointers.size) return;
       const element = e.target.closest?.("#world [data-decoration]");
       if (!element ||
           e.target.closest("button,input,textarea,select,[contenteditable],[data-endpoint],[data-decoration-resize],[data-port]")) return;
@@ -3009,7 +3315,7 @@ export class WorkspaceBoard {
     viewport.addEventListener(
       "pointerdown",
       (e) => {
-        if (this.panTool || this.mode !== "canvas" || e.button !== 0 || this.movePending || pointers.size > 1) return;
+        if (this.panTool || this.mode !== "canvas" || e.button !== 0 || this.movePending || this.arranging > 1 || pointers.size > 1) return;
         if (drag && drag.pointerId !== e.pointerId) {
           cancel();
           return;
@@ -3125,10 +3431,12 @@ export class WorkspaceBoard {
           dy = screenY / drag.zoom;
         // Smart guides: the moving group's (or resized card's) edges and centres snap to
         // other objects within six screen pixels; ⌘ (Ctrl off macOS) held turns it off.
+        const startOf = entry => this.whiteboard?.renderedPlacement(entry.p) || entry.p;
+        const resizeStart = drag.resize ? (drag.entries[0] ? startOf(drag.entries[0]) : (this.whiteboard?.renderedPlacement(drag.p) || drag.p)) : drag.p;
         if (!snapDisabled(e, isMacPlatform())) {
           drag.snapTargets ||= this.snapTargets(new Set(drag.entries.map(entry => entry.p.id)), new Set((drag.decorations || []).map(d => d.id)));
-          const moving = [...drag.entries.map(entry => entry.p), ...(drag.decorations || []).map(d => decorationBounds(d,this.snapshot))];
-          const box = drag.resize ? resizePlacementBox(drag.p,drag.resize,dx,dy) : moving.length ? boundsOf(moving) : null;
+          const moving = [...drag.entries.map(startOf), ...(drag.decorations || []).map(d => decorationBounds(d,this.snapshot,this.whiteboard?.effectiveOverrides()))];
+          const box = drag.resize ? resizePlacementBox(resizeStart,drag.resize,dx,dy) : moving.length ? boundsOf(moving) : null;
           if (box) {
             const snap = snapBox(drag.resize ? box : {...box,x:box.x + dx,y:box.y + dy}, drag.snapTargets, 6 / drag.zoom, {resize:drag.resize});
             dx += snap.dx; dy += snap.dy;
@@ -3141,21 +3449,25 @@ export class WorkspaceBoard {
           return;
         }
         const singleCard=!drag.fromDecoration&&drag.entries.length===1;
+        const primaryStart = singleCard ? startOf(drag.entries[0]) : drag.p;
         drag.patch = drag.resize
-          ? resizePlacementBox(drag.p,drag.resize,dx,dy)
-          : singleCard ? {x:Math.round(drag.p.x + dx),y:Math.round(drag.p.y + dy)}
+          ? resizePlacementBox(resizeStart,drag.resize,dx,dy)
+          : singleCard ? {x:Math.round(primaryStart.x + dx),y:Math.round(primaryStart.y + dy)}
           : { x:drag.p.x + drag.translation.dx, y:drag.p.y + drag.translation.dy };
         for (const entry of drag.entries) {
+          const box = startOf(entry);
           const patch = drag.resize || singleCard ? drag.patch : {
-            x:entry.p.x + drag.translation.dx, y:entry.p.y + drag.translation.dy,
+            x:box.x + drag.translation.dx, y:box.y + drag.translation.dy,
           };
           for (const [key,value] of Object.entries(patch))
             entry.element.style[key === "x" ? "left" : key === "y" ? "top" : key] =
               (key === "x" ? value + this.origin.x : key === "y" ? value + this.origin.y : value) + "px";
         }
-        this.syncGeometry({placements:new Map(drag.entries.map(entry => [entry.p.id,
-          drag.resize || singleCard ? drag.patch : {x:entry.p.x + drag.translation.dx,y:entry.p.y + drag.translation.dy}])),
-          ...(drag.decorations ? {decorations:new Map(drag.decorations.map(d => [d.id,this.shiftedDecoration(d,drag.translation.dx,drag.translation.dy)]))} : {})});
+        this.syncGeometry({placements:new Map(drag.entries.map(entry => {
+          const box = startOf(entry);
+          return [entry.p.id, drag.resize || singleCard ? drag.patch : {x:box.x + drag.translation.dx,y:box.y + drag.translation.dy}];
+        })),
+          ...(drag.decorations ? {decorations:new Map(drag.decorations.map(d => [d.id,this.shiftedDecoration(this.whiteboard?.renderedDecoration(d) || d,drag.translation.dx,drag.translation.dy)]))} : {})});
         const container=containerTarget(drag,e.clientX,e.clientY), target=dropTarget(drag,e.clientX,e.clientY);
         this.showContainerDrop(container?.hit);
         if(container?.hit||container?.inside&&container.source&&!target) {
@@ -3236,7 +3548,7 @@ export class WorkspaceBoard {
               placementIds:movedIds,
               targetBoardId: target.boardId,
               ...(target.targetPosition ? {targetPosition:target.targetPosition} : {}),
-            }, latest => placementsUnchanged(latest, sources), {boardId:subject.boardId});
+            }, latest => placementsUnchanged(latest, sources), {boardId:subject.boardId,...(done.lifted?{source:done.lifted.source}:{})});
             this.moveCommitting = false;
             moved = true;
             if (!done.lifted) {
@@ -3262,8 +3574,8 @@ export class WorkspaceBoard {
           }
           return;
         }
+        // The next drag may start while a drop is being saved; its own drop then waits.
         if (!done.resize && (done.entries.length > 1 || done.decorations?.length)) {
-          this.movePending = true;
           this.moveCommitting = true;
           let saved = false;
           try {
@@ -3287,13 +3599,11 @@ export class WorkspaceBoard {
               : `Could not confirm the positions. Check the latest board before trying again. ${error.message}`);
           } finally {
             this.moveCommitting = false;
-            this.movePending = false;
             this.updateHistoryControls();
             drainRefresh();
           }
           return;
         }
-        this.movePending = true;
         this.moveCommitting = true;
         try {
           await this.writeArrangement("updatePlacement", {
@@ -3310,7 +3620,6 @@ export class WorkspaceBoard {
           this.rebuild();
         } finally {
           this.moveCommitting = false;
-          this.movePending = false;
           this.updateHistoryControls();
           drainRefresh();
         }
@@ -3406,7 +3715,7 @@ export class WorkspaceBoard {
     else if (type === "sticker") this.openStickerPicker(opener || $("workspace-add"), point);
     else if (type === "document") this.createDocument(point);
     else if (type === "board") this.newBoard();
-    else if (type === "idea") itemForm(this.client, {boardId:this.snapshot.id, opener:opener || $("workspace-add"), refresh:() => this.refresh()});
+    else if (type === "idea") itemForm(this.client, {snapshot:this.structuralSource(), boardId:this.snapshot.id, opener:opener || $("workspace-add"), refresh:() => this.refresh()});
   }
   // The emoji sticker picker (emoji-picker.js): a UI SDK popover beside its opener. Pressing the opener again closes it.
   openStickerPicker(anchor, point) {
@@ -3449,7 +3758,7 @@ export class WorkspaceBoard {
     this.decorationCommitting=true;
     try {
       this.hooks.holdView?.();
-      await this.client.write('createDecoration',{boardId:this.snapshot.id,decoration},{operationId});
+      await this.writeStructural('createDecoration',{boardId:this.snapshot.id,decoration},{operationId});
       await this.refresh({saveReview:false});
       this.whiteboard.select(decoration.id);
       $("world").querySelector(`[data-decoration="${CSS.escape(decoration.id)}"]`)?.focus({preventScroll:true});
@@ -3486,7 +3795,7 @@ export class WorkspaceBoard {
     this.keyQueueTimer = setTimeout(tick, 16);
   }
   keysBusy() {
-    return !!(this.movePending || this.historyBusy || this.history?.busy || this.pasteBusy || this.client.pendingWrites || this.saving || this.decorationCommitting);
+    return !!(this.movePending || this.historyBusy || this.history?.busy || this.pasteBusy || this.arranging || this.client.pendingWrites || this.saving || this.decorationCommitting);
   }
   // Board commands only: plain keys, arrows, Delete/Backspace/Enter, and ⌘/Ctrl-Z, -D, -A, -G. Native
   // clipboard and browser shortcuts, fields, editors, dialogs and IME composition pass through.
@@ -3585,7 +3894,8 @@ export class WorkspaceBoard {
       ...(shaped ? {shape:type === "sticky" ? "rectangle" : type} : {}),
       ...(type === "arrow" ? {endArrow:true,flipY:true} : type === "text" ? {textSizing:"auto"} : {}) };
     if (!screen) {
-      const occupied = [...this.snapshot.placements.filter(p => !p.removedAt && !p.archivedAt), ...(this.snapshot.decorations || []).filter(d => region || d.type !== "region")];
+      const overrides = this.whiteboard?.effectiveOverrides();
+      const occupied = [...this.snapshot.placements.filter(p => !p.removedAt && !p.archivedAt).map(p => this.whiteboard?.renderedPlacement(p) || p), ...(this.snapshot.decorations || []).filter(d => region || d.type !== "region").map(d => decorationBounds(d,this.snapshot,overrides))];
       const free = point => !occupied.some(p => point.x < p.x + p.width + 16 && point.x + d.width + 16 > p.x && point.y < p.y + p.height + 16 && point.y + d.height + 16 > p.y);
       const bounds = $("viewport").getBoundingClientRect();
       const topLeft = this.canvasPoint({ x: bounds.left + 20, y: bounds.top + 20 });
@@ -3605,7 +3915,7 @@ export class WorkspaceBoard {
         d.from={x:from.x,y:from.y}; d.to={x:to.x,y:to.y};
         d.route="curved"; d.bend=defaultArrowBend(from,to);
       }
-      await this.client.write("createDecoration",{boardId:this.snapshot.id,decoration:d});
+      await this.writeStructural("createDecoration",{boardId:this.snapshot.id,decoration:d});
       await this.refresh({saveReview:false});
       const element = document.querySelector(`[data-decoration="${CSS.escape(d.id)}"]`);
       element?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -3619,10 +3929,14 @@ export class WorkspaceBoard {
   // point is the same screen (client) point createDecoration takes, or undefined
   // for the viewport centre; this.canvasPoint(point) converts it to board units.
   // The compact toolbar shares the board's creation actions and keyboard shortcuts.
+  // It is tucked behind a small Tools handle: hover or tap opens it, and it tucks away
+  // after a drawing tool is used or soon after the pointer leaves. A (or the zoom-pill
+  // button) pins it open; the saved edit-tools setting "on" means pinned.
   editToolsKey() { return `tinka/${this.config.workspaceId}/edit-tools`; }
   installEditTools() {
     if (this.hooks.viewOnly || $("edit-tools")) return;
-    try { this.editToolsOpen = localStorage.getItem(this.editToolsKey()) !== "off"; } catch { this.editToolsOpen = true; }
+    try { this.editToolsOpen = localStorage.getItem(this.editToolsKey()) === "on"; } catch { this.editToolsOpen = false; }
+    this.editToolsExpanded = false;
     const palette = document.createElement("ui-toolbar");
     palette.id = "edit-tools";
     palette.className = "edit-tools";
@@ -3643,24 +3957,66 @@ export class WorkspaceBoard {
       if (!button || button.closest("ui-toggle") || this.boardCommandBlocked()) return;
       const tool = button.dataset.editTool;
       this.setCanvasTool("pointer");
+      // The sticker picker is anchored to its button, so the rail waits for it to close.
       if (tool === "sticker") this.openStickerPicker(button);
-      else this.createDecoration(tool);
+      else { this.createDecoration(tool); this.tuckEditTools(); }
     };
     // The current tool is the board's to own: a choice asks for it here, syncEditTools() writes the answer back.
-    palette.querySelectorAll("[data-edit-choice]").forEach(group => onChoose(group, tool => { if (!this.boardCommandBlocked()) this.setCanvasTool(tool || "pointer"); }));
+    palette.querySelectorAll("[data-edit-choice]").forEach(group => onChoose(group, tool => {
+      if (this.boardCommandBlocked()) return;
+      this.setCanvasTool(tool || "pointer");
+      if (tool === "comment") this.tuckEditTools();
+    }));
+    palette.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || !this.editToolsExpanded || this.editToolsOpen || event.defaultPrevented || inPopup(event)) return;
+      event.preventDefault(); event.stopPropagation();
+      this.tuckEditTools({focusHandle:true});
+    });
     followVisibility(palette);
     tips(palette);
-    document.body.append(palette);
+    const handle = document.createElement("button");
+    handle.id = "edit-tools-handle";
+    handle.type = "button";
+    handle.className = "tk-btn edit-tools-handle";
+    handle.setAttribute("aria-label", "Canvas tools");
+    handle.setAttribute("aria-controls", "edit-tools");
+    handle.setAttribute("aria-expanded", "false");
+    handle.innerHTML = `${EDIT_TOOLS_ICON}<span>Tools</span>`;
+    // A handle that appears under a resting pointer (the rail just tucked) waits for the pointer to leave it first.
+    handle.addEventListener("pointerenter", event => { if (event.pointerType === "mouse" && !this.editToolsHoverHeld) this.expandEditTools(); });
+    handle.addEventListener("pointerleave", () => { this.editToolsHoverHeld = false; });
+    document.addEventListener("pointermove", event => { this.toolsPointer = { x: event.clientX, y: event.clientY }; }, { passive: true, capture: true });
+    handle.addEventListener("click", () => {
+      this.expandEditTools({ tuckAfter: 2500 });
+      // Carry focus into the rail, onto its Tab stop (a pointer's focus lets the rail tuck again, pointer-focus.js).
+      requestAnimationFrame(() => (palette.querySelector('button[tabindex="0"]') || palette.querySelector("button"))?.focus());
+    });
+    // A rail that appeared under a still pointer is not what a press in the next moment was aimed at.
+    let astray = false;
+    for (const type of ["pointerdown","pointerup","mousedown","mouseup","click"]) palette.addEventListener(type, event => {
+      const at = this.railUnderPointer;
+      if (type === "pointerdown") astray = !!at && performance.now() - at.time < 500 && Math.hypot(event.clientX - at.x, event.clientY - at.y) < 6;
+      if (!astray || type === "click" && !event.detail) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+    }, true);
+    palette.addEventListener("pointerenter", () => clearTimeout(this.editToolsTuckTimer));
+    palette.addEventListener("pointerleave", () => this.scheduleTuckEditTools());
+    palette.addEventListener("focusout", event => { if (!palette.contains(event.relatedTarget)) this.scheduleTuckEditTools(); });
+    // A press anywhere else tucks an opened (unpinned) rail away.
+    document.addEventListener("pointerdown", event => {
+      if (this.editToolsExpanded && !this.editToolsOpen && !palette.contains(event.target) && !handle.contains(event.target) && !event.target.closest?.("#edit-tools-toggle,.workspace-sticker-picker")) this.tuckEditTools();
+    }, true);
+    document.body.append(palette, handle);
     const toggle = document.createElement("button");
     toggle.id = "edit-tools-toggle";
     toggle.type = "button";
     toggle.className = "tk-btn tk-icon edit-tools-toggle";
     toggle.setAttribute("aria-controls", "edit-tools");
-    toggle.setAttribute("aria-label", "Edit tools");
+    toggle.setAttribute("aria-label", "Keep canvas tools open");
     toggle.setAttribute("aria-keyshortcuts", "A");
-    toggle.dataset.tip = "Edit tools";
-    toggle.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1"/><circle cx="14" cy="6" r="3"/><path d="M6 11.5 9 16.5H3z"/><path d="M14 11.5v5M11.5 14h5"/></svg>';
-    // A pressed/unpressed item of the view pill (ui-toggle): the board owns whether the tools show.
+    toggle.dataset.tip = "Keep canvas tools open";
+    toggle.innerHTML = EDIT_TOOLS_ICON;
+    // A pressed/unpressed item of the view pill (ui-toggle): the board owns whether the tools stay open.
     const item = document.createElement("ui-toggle");
     item.append(toggle);
     onPress(item, () => this.toggleEditTools());
@@ -3679,17 +4035,82 @@ export class WorkspaceBoard {
     if (!!this.commentPins?.armed !== comment) this.commentPins?.arm(comment);
     this.syncEditTools();
   }
+  // A pins the rail open or lets it tuck behind the handle again.
   toggleEditTools(open = !this.editToolsOpen) {
     this.editToolsOpen = open;
+    this.editToolsExpanded = false;
+    clearTimeout(this.editToolsTuckTimer);
     try { localStorage.setItem(this.editToolsKey(), open ? "on" : "off"); } catch {}
-    if (!open && this.panTool) this.setCanvasTool("pointer");
-    else this.syncEditTools();
+    this.syncEditTools();
+  }
+  expandEditTools({ tuckAfter = 0 } = {}) {
+    clearTimeout(this.editToolsTuckTimer);
+    if (this.editToolsOpen || this.mode !== "canvas") return;
+    if (!this.editToolsExpanded) { this.editToolsExpanded = true; this.syncEditTools(); }
+    // The timer waits while the pointer is over the rail, so a pointer that never crosses it still lets it tuck.
+    this.scheduleTuckEditTools(tuckAfter || 1200);
+  }
+  tuckEditTools({ focusHandle = false } = {}) {
+    clearTimeout(this.editToolsTuckTimer);
+    if (this.editToolsOpen || !this.editToolsExpanded) return;
+    const palette = $("edit-tools"), hadFocus = palette?.contains(document.activeElement);
+    this.editToolsExpanded = false;
+    this.syncEditTools();
+    const handle = $("edit-tools-handle"), r = handle?.getBoundingClientRect(), p = this.toolsPointer;
+    this.editToolsHoverHeld = !!(r && p && p.x >= r.left - 8 && p.x <= r.right + 8 && p.y >= r.top - 8 && p.y <= r.bottom + 8);
+    if (focusHandle || hadFocus) handle?.focus({ preventScroll: true });
+  }
+  // Tuck after the pointer has been away a moment; never while it is over the rail or
+  // keyboard focus is inside it.
+  scheduleTuckEditTools(delay = 1200) {
+    clearTimeout(this.editToolsTuckTimer);
+    if (this.editToolsOpen || !this.editToolsExpanded) return;
+    this.editToolsTuckTimer = setTimeout(() => {
+      const palette = $("edit-tools");
+      const focused = palette?.contains(document.activeElement) && !document.activeElement.hasAttribute("data-pointer-focus");
+      const picking = !!this.stickerPicker && palette?.contains(this.stickerPicker.anchor);
+      if (palette?.matches(":hover") || $("edit-tools-handle")?.matches(":hover") || focused || picking) this.scheduleTuckEditTools(delay);
+      else this.tuckEditTools();
+    }, delay);
   }
   positionEditTools() {
-    const palette = $("edit-tools"), selection = $("workspace-selection");
-    if (!palette || palette.hidden) return;
+    const palette = $("edit-tools"), handle = $("edit-tools-handle"), selection = $("workspace-selection");
+    if (!palette || (palette.hidden && (!handle || handle.hidden))) return;
     const selectedTop = selection && !selection.hidden ? selection.getBoundingClientRect().top : innerHeight;
-    palette.style.bottom = `${Math.max(60,innerHeight-selectedTop+8)}px`;
+    const footer = document.querySelector('.canvas-footer');
+    const foot = footer?.getBoundingClientRect(), narrow = innerWidth <= 720 || foot?.width > 0 && foot.width < 440;
+    // Centred on the foot, which is what the open panels leave of the board (a selection bar has already centred it).
+    if (!palette.style.left && foot?.width) palette.style.left = `${foot.left + foot.width / 2}px`;
+    // Between two panels the rail folds into rows, so none of it lies under them.
+    const folds = narrow && innerWidth > 720;
+    palette.toggleAttribute("data-folds", folds);
+    palette.style.maxWidth = folds ? `${foot.width}px` : "";
+    const footerSpace = innerWidth <= 720 && footer?.querySelector('.update-chip') ? innerHeight-footer.getBoundingClientRect().top+4 : 60;
+    // Where the open board map takes the width above the footer (a phone, two open panels), the tools go above it.
+    const map = narrow ? $("board-map") : null;
+    const mapTop = map && !map.hidden ? map.getBoundingClientRect().top : innerHeight;
+    palette.style.bottom = `${Math.max(footerSpace,innerHeight-selectedTop+8,innerHeight-mapTop+8)}px`;
+    if (handle && !handle.hidden && !this.positionToolsHandle(handle, footer, palette.style.bottom))
+      palette.style.bottom = `${parseFloat(palette.style.bottom) + handle.offsetHeight + 10}px`;
+  }
+  // The handle rests in the footer's own row, between the legend (or the status words) and the view pill, where it covers
+  // none of the board that the footer does not already; without room there it sits above the row. Its rail opens over it
+  // either way, never in its place, so the press that follows the hover lands on the handle and not on a tool.
+  positionToolsHandle(handle, footer, above) {
+    handle.style.left = $("edit-tools").style.left;
+    handle.style.bottom = above;
+    const pill = footer?.querySelector(".zoom-pill")?.getBoundingClientRect(), h = handle.getBoundingClientRect();
+    if (!pill?.width || !h.width) return false;
+    // The row's own parts say when they change size (a count, the Back key, a status message).
+    this.footerParts ||= {seen:new WeakSet(), observer:new ResizeObserver(() => this.positionEditTools())};
+    const parts = [...footer.querySelectorAll(".kind-legend, .status-line")];
+    for (const el of [...parts, footer.querySelector(".zoom-pill")]) if (!this.footerParts.seen.has(el)) { this.footerParts.seen.add(el); this.footerParts.observer.observe(el); }
+    const space = 12, left = Math.max(footer.getBoundingClientRect().left, ...parts.map(el => el.getBoundingClientRect()).filter(r => r.width && r.left < pill.left).map(r => r.right)) + space;
+    if (pill.left - space - left < h.width) return false;
+    const middle = Math.min(Math.max(h.left + h.width / 2, left + h.width / 2), pill.left - space - h.width / 2);
+    handle.style.left = `${middle}px`;
+    handle.style.bottom = `${innerHeight - (pill.top + pill.height / 2) - h.height / 2}px`;
+    return true;
   }
   syncEditTools() {
     const palette = $("edit-tools"), toggle = $("edit-tools-toggle");
@@ -3697,11 +4118,23 @@ export class WorkspaceBoard {
     const canvas = this.mode === "canvas";
     if (!canvas) this.panTool = false;
     $("viewport").classList.toggle("canvas-pan-tool",!!this.panTool);
-    palette.hidden = !(canvas && this.editToolsOpen);
+    if (!canvas) this.editToolsExpanded = false;
+    const open = canvas && (this.editToolsOpen || this.editToolsExpanded);
+    const appears = open && palette.hidden;
+    palette.hidden = !open;
+    palette.classList.toggle("edit-tools-pinned", !!this.editToolsOpen);
+    const handle = $("edit-tools-handle");
+    const rests = handle && !handle.hidden;
+    if (handle) { handle.hidden = !canvas || this.editToolsOpen; handle.setAttribute("aria-expanded", String(open)); }
     const current = this.panTool ? "pan" : this.commentPins?.armed ? "comment" : "pointer";
     for (const group of palette.querySelectorAll("[data-edit-choice]")) setChoice(group, [...group.querySelectorAll("[data-edit-tool]")].some(b => b.dataset.editTool === current) ? current : null);
     if (toggle) { toggle.hidden = !canvas; setPressed(toggle, !!this.editToolsOpen); }
+    if (handle && rests === handle.hidden) this.hooks.fitFoot?.();
     this.positionEditTools();
+    if (appears) {
+      const r = palette.getBoundingClientRect(), p = this.toolsPointer;
+      this.railUnderPointer = p && p.x >= r.left && p.x <= r.right && p.y >= r.top - 8 && p.y <= r.bottom + 8 ? { ...p, time:performance.now() } : null;
+    }
   }
   // A mixed group: cards (this.selection) with drawn elements (this.decorationSelection),
   // made by the selection box or ⌘A. It moves, deletes and duplicates together.
@@ -3827,8 +4260,9 @@ export class WorkspaceBoard {
     if (this.mode !== "canvas" || section?.type !== "region" || section.shape) return;
     const inside = box => box.x >= section.x && box.y >= section.y &&
       box.x + box.width <= section.x + section.width && box.y + box.height <= section.y + section.height;
-    const cards = this.renderedPlacements().filter(p => !p.archivedAt && !this.snapshot.items[p.itemId].archivedAt && inside(p));
-    const drawn = this.snapshot.decorations.filter(d => inside(decorationBounds(d,this.snapshot)));
+    const overrides = this.whiteboard?.effectiveOverrides();
+    const cards = this.renderedPlacements().filter(p => !p.archivedAt && !this.snapshot.items[p.itemId].archivedAt && inside(this.whiteboard?.renderedPlacement(p) || p));
+    const drawn = this.snapshot.decorations.filter(d => inside(decorationBounds(d,this.snapshot,overrides)));
     const cardIds = new Set(cards.map(p => p.id));
     const drawnIds = new Set(drawn.map(d => d.id));
     const contained = endpoint => (!endpoint?.decorationId || drawnIds.has(endpoint.decorationId)) &&
@@ -3876,9 +4310,10 @@ export class WorkspaceBoard {
   // Align, distribute and tidy treat each complete group as a single object.
   // An attached arrow follows its target.
   arrangeObjects() {
-    const cards = this.clipboardCandidates().map(p => ({kind:"placement",id:p.id,box:{x:p.x,y:p.y,width:p.width,height:p.height}}));
+    const overrides = this.whiteboard?.effectiveOverrides();
+    const cards = this.clipboardCandidates().map(p => { const box = this.whiteboard?.renderedPlacement(p) || p; return {kind:"placement",id:p.id,box:{x:box.x,y:box.y,width:box.width,height:box.height}}; });
     const drawn = this.keyboardDecorations().filter(d => !(d.from?.placementId || d.from?.decorationId || d.to?.placementId || d.to?.decorationId))
-      .map(d => ({kind:"decoration",id:d.id,d,box:decorationBounds(d,this.snapshot)}));
+      .map(d => ({kind:"decoration",id:d.id,d,box:decorationBounds(d,this.snapshot,overrides)}));
     const cardMap = new Map(cards.map(object => [object.id,object]));
     const drawnMap = new Map(drawn.map(object => [object.id,object]));
     const groups = completeGroups(this.canvasGroups(),this.selection,this.decorationSelection);
@@ -3901,43 +4336,30 @@ export class WorkspaceBoard {
   // typeahead finds "Align …" or "Distribute …" by name), so each icon carries its name beside it. It opens on the side
   // of its bar away from the selection, so the objects stay in view while they move, and follows the bar as the
   // view pans or zooms.
-  arrangeMenuElement() {
-    if (this.arrangeMenuUI) return this.arrangeMenuUI;
-    const ui = this.arrangeMenuUI = sharedMenu({id:"arrange-menu", label:"Arrange", className:"arrange-menu"});
-    ui.content.setAttribute("align", "center");
-    ui.content.setAttribute("side-offset", "7");
-    ui.content.setAttribute("collision-padding", "8");
-    ui.root.addEventListener("action", e => this.arrange(e.detail.value));
-    ui.root.addEventListener("openchange", e => { if (!e.detail.value) { this.arrangeAnchor?.setAttribute("aria-expanded", "false"); this.arrangeAnchor = null; } });
-    return ui;
-  }
-  get arrangePopup() { return !!this.arrangeMenuUI?.root.open; }
-  closeArrangeMenu() { if (this.arrangeMenuUI?.root.open) this.arrangeMenuUI.root.api.close({reason:"imperative"}); }
+  get arrangeUI() { return this.arrangeMenuUI ||= new ArrangeMenu({run:kind => this.arrange(kind)}); }
+  get arrangePopup() { return !!this.arrangeMenuUI?.isOpen; }
+  closeArrangeMenu() { this.arrangeMenuUI?.close(); }
   // The side of the bar away from the selection: above a bar that sits above the objects, else below (the SDK flips
-  // it when there is no room). Called again when the view moves (canvas.js), so the menu keeps to its bar.
+  // it when there is no room).
+  arrangeSide(anchor) {
+    const box = boundsOf(this.arrangeObjects().map(object => object.box));
+    const top = this.boardToScreen({x:box.x,y:box.y}).y, bottom = this.boardToScreen({x:box.x+box.width,y:box.y+box.height}).y;
+    const bar = (anchor.closest("[role=toolbar]") || anchor).getBoundingClientRect();
+    return bar.top + bar.bottom < top + bottom ? "top" : "bottom";
+  }
+  // Called when the view moves (canvas.js), so the menu keeps to its bar.
   positionArrangeMenu() {
     if (!this.arrangePopup) return;
-    const anchor = this.arrangeAnchor;
+    const {anchor} = this.arrangeUI;
     if (!anchor?.isConnected || !anchor.getClientRects().length || this.arrangeObjects().length < 2) { this.closeArrangeMenu(); return; }
-    const objects = this.arrangeObjects(), box = boundsOf(objects.map(object => object.box));
-    const top = this.boardToScreen({x:box.x,y:box.y}).y, bottom = this.boardToScreen({x:box.x+box.width,y:box.y+box.height}).y;
-    const bar = anchor.closest("[role=toolbar]")?.getBoundingClientRect() || anchor.getBoundingClientRect();
-    this.arrangeMenuUI.content.setAttribute("side", bar.top + bar.bottom < top + bottom ? "top" : "bottom");
+    this.arrangeUI.setSide(this.arrangeSide(anchor));
   }
   arrangeMenu(anchor, event) {
     const count = this.arrangeObjects().length;
     if (count < 2 || !anchor) return;
-    const {root, content} = this.arrangeMenuElement();
-    const item = ([kind,label,icon]) => menuItem(kind, label, {icon:svg16(icon), disabled:kind.startsWith("distribute") && count < 3, attrs:`data-arrange="${kind}"`});
-    content.innerHTML = menuGroup("Align", ARRANGE.slice(0,6).map(item).join("")) + menuGroup("Distribute", ARRANGE.slice(6,8).map(item).join(""))
-      + menuSeparator + menuItem("tidy", "Tidy into grid", {icon:svg16(ARRANGE[8][2]), tip:"Tidy the selection into a grid, keeping reading order", attrs:'data-arrange="tidy"'});
-    this.arrangeAnchor?.setAttribute("aria-expanded", "false");
-    this.arrangeAnchor = anchor;
-    anchor.setAttribute("aria-haspopup", "menu");
-    anchor.setAttribute("aria-expanded", "true");
-    this.positionArrangeMenu();
+    this.selectionActions?.close();
     const returnTo = anchor.matches("[data-arrange-open]") ? "#workspace-selection [data-arrange-open]" : anchor.matches("[data-whiteboard-action=arrange]") ? '.whiteboard-toolbar [data-whiteboard-action="arrange"]' : undefined;
-    openMenu(root, {anchor, event, returnTo});
+    this.arrangeUI.open(anchor, {event, count, side:this.arrangeSide(anchor), returnTo});
   }
   // One arrangePlacements write: one revision and one Undo step.
   async arrange(kind) {
@@ -3967,9 +4389,10 @@ export class WorkspaceBoard {
   }
   // Smart-guide targets: every rendered card and drawn element (arrows aside) not moving.
   snapTargets(placementIds = new Set(), decorationIds = new Set()) {
-    const cards = this.renderedPlacements().filter(p => !placementIds.has(p.id) && !p.archivedAt).map(p => ({x:p.x,y:p.y,width:p.width,height:p.height}));
+    const overrides = this.whiteboard?.effectiveOverrides();
+    const cards = this.renderedPlacements().filter(p => !placementIds.has(p.id) && !p.archivedAt).map(p => { const box = this.whiteboard?.renderedPlacement(p) || p; return {x:box.x,y:box.y,width:box.width,height:box.height}; });
     const drawn = (this.snapshot.decorations || []).filter(d => d.type !== "line" && !decorationIds.has(d.id))
-      .map(d => decorationBounds(d,this.snapshot));
+      .map(d => decorationBounds(d,this.snapshot,overrides));
     return [...cards, ...drawn];
   }
   boardToScreen(point) {
@@ -3988,7 +4411,7 @@ export class WorkspaceBoard {
     if (ref?.boardId && ref.boardId !== this.snapshot.id && ref.kind !== "board") {
       location.href = `/boards/${encodeURIComponent(ref.boardId)}/${ref.kind === "placement" ? `#items/${encodeURIComponent(ref.id)}` : ""}`; return false;
     }
-    const box = refBox(this.snapshot, ref);
+    const box = refBox(this.whiteboard?.renderedBoard() || this.snapshot, ref);
     if (!box) { toast(ref?.label ? `${ref.label} is not on this board now.` : "That is not on this board now."); return false; }
     if (this.mode !== "canvas") this.setMode("canvas");
     this.hooks.revealPlacements?.([{id:box.placement?.id || `ref-${ref.id}`, x:box.x, y:box.y, width:box.width, height:box.height}]);
@@ -4003,7 +4426,7 @@ export class WorkspaceBoard {
   openRef(ref) {
     if (ref?.kind === "board") { location.href = `/boards/${encodeURIComponent(ref.id)}/`; return; }
     if (!this.revealRef(ref)) return;
-    const box = refBox(this.snapshot, ref);
+    const box = refBox(this.whiteboard?.renderedBoard() || this.snapshot, ref);
     if (box?.decoration) { this.whiteboard?.select(box.decoration.id); return; }
     const card = [...$("world").querySelectorAll(".workspace-card[data-placement]")].find(c => c.dataset.placement === box.placement.id);
     card?.querySelector("[data-open]:not(:disabled)")?.click();
@@ -4020,9 +4443,13 @@ export class WorkspaceBoard {
   editDocument(itemId, options = {}) {
     return import("./board-document.js").then(m => m.editBoardDocument(this, itemId, options)).catch(showFailure);
   }
-  quickJot() {
+  documentWordsLeft(itemId) {
+    const words = this.documentWords ||= new TypedWords(this.config.workspaceId, "documents");
+    return words.others().some(entry => entry.id === itemId);
+  }
+  quickJot(options) {
     if (this.mode !== "canvas") this.setMode("canvas");
-    return import("./quick-jot.js").then(m => m.openQuickJot(this)).catch(showFailure);
+    return import("./quick-jot.js").then(m => m.openQuickJot(this, options)).catch(showFailure);
   }
   copyNotes() {
     return import("./board-notes-export.js").then(m => m.copyBoardNotes(this)).catch(showFailure);
@@ -4208,7 +4635,7 @@ export class WorkspaceBoard {
     if (single) {
       const d = single;
       let patch = {x:d.x + dx, y:d.y + dy};
-      if (d.type === "line") { const r = resolveLine(d,this.snapshot), from = {x:r.from.x + dx,y:r.from.y + dy}, to = {x:r.to.x + dx,y:r.to.y + dy}; patch = {...lineBox(from,to),from,to}; }
+      if (d.type === "line") { const r = resolveLine(d,this.snapshot,this.whiteboard?.effectiveOverrides()), from = {x:r.from.x + dx,y:r.from.y + dy}, to = {x:r.to.x + dx,y:r.to.y + dy}; patch = {...lineBox(from,to),from,to}; }
       await this.whiteboard.save(d.id,patch,undefined,decorationUnchanged(d));
       return {keys:[d.id], label:label({decorationId:d.id}), at:{x:Math.round(patch.x), y:Math.round(patch.y)}};
     }
@@ -4221,7 +4648,7 @@ export class WorkspaceBoard {
     await this.refresh({saveReview:false});
     const first = placements.find(p => p.id === focus?.placementId) || decorations.find(d => d.id === focus?.decorationId) || placements[0] || decorations[0];
     const firstRef = placements.includes(first) ? {placementId:first.id} : {decorationId:first.id};
-    const at = first.type === "line" ? decorationBounds(first,board) : first;
+    const at = first.type === "line" ? decorationBounds(first,board,this.whiteboard?.effectiveOverrides()) : first;
     return {keys:[...placementIds,...decorationIds], label:label(firstRef), at:{x:Math.round(at.x + dx), y:Math.round(at.y + dy)}};
   }
   // A keyboard move or resize holds the board busy until its write and refresh land, so the next press (queued by
@@ -4241,23 +4668,25 @@ export class WorkspaceBoard {
   resizePlacementBox(p, edge, dx, dy) { return resizePlacementBox(p, edge, dx, dy); }
   // Focus the card for a placement, keeping the board's Tab stop on it (the board step and the reader's return use it).
   focusPlacement(id, options) { return this.boardFocus.focusKey(`placement:${id}`, options); }
-  async deleteDecoration() { return this.whiteboard.remove(); }
-  async saveBackground(background) {
-    await this.client.write("updateBoard", {boardId:this.snapshot.id,patch:{background}});
+  async deleteDecoration() { await this.whiteboard.remove(); this.boardFocus.afterBar(); }
+  async saveBackground(background, original = this.snapshot) {
+    await this.client.guarded('updateBoard', {boardId:original.id,patch:{background}},
+      [fieldFact('boardField',{boardId:original.id},original,'background')]);
     await this.refresh({saveReview:false});
   }
   backgroundImageDialog(opener) {
-    const resource = this.snapshot.background?.resource;
+    const original = structuredClone({id:this.snapshot.id,...(Object.hasOwn(this.snapshot,'background')?{background:this.snapshot.background}:{})});
+    const resource = original.background?.resource;
     const dialog = makeDialog(
       "Background image",
       `<label>Resource root<input name="root" value="${esc(resource?.rootId)}" autofocus></label><label>Image path<input name="path" value="${esc(resource?.path)}"></label>${resource ? '<button type="button" data-remove-image>Remove image</button>' : ''}<button type="submit" class="workspace-primary">Save image</button>`,
       async (f) => {
         const rootId = f.get("root").trim(), path = f.get("path").trim();
         if (Boolean(rootId) !== Boolean(path)) throw new Error("Enter both the resource root and image path.");
-        const {resource, ...background} = this.snapshot.background || {};
+        const {resource, ...background} = original.background || {};
         if (rootId) background.resource = {rootId,path};
-        await this.saveBackground(background);
-      }, {opener,compact:true},
+        await this.saveBackground(background, original);
+      }, {opener,compact:true,keep:{workspaceId:this.config.workspaceId,id:`background:${original.id}`}},
     );
     dialog.querySelector("[data-remove-image]")?.addEventListener("click", () => {
       const form = dialog.querySelector("form");
@@ -4270,24 +4699,26 @@ export class WorkspaceBoard {
   // end), as a container's members move on the board; a pointer drags a row.
   async orderForm() {
     await import("./order-list.js");
-    const placements = new Map(this.snapshot.reviewOrder
-      .map((id) => this.snapshot.placements.find((p) => p.id === id))
-      .filter((p) => p && !p.removedAt)
-      .map((p) => [p.id, p]));
+    const original = {id:this.snapshot.id,reviewOrder:[...this.snapshot.reviewOrder]};
+    const active = this.snapshot.placements.filter((p) => !p.removedAt && !p.deletedAt), set = orderIsSet(this.snapshot);
+    const placements = new Map(stepSequence(this.snapshot).map((id) => [id, active.find((p) => p.id === id)]));
     const title = id => this.snapshot.items[placements.get(id)?.itemId]?.title || placements.get(id)?.itemId || "Item";
     const hint = "workspace-order-keys";
+    let followBoard = false;
     const d = makeDialog(
       "Comparison order",
-      `<p>Set which item opens next in the reader. Drag a row, or press Space to pick it up, ↑ or ↓ to move it and Space to drop it; Escape puts it back.</p><p id="${hint}" class="sr-only">Space picks up the item, the up and down arrows move it, Space drops it, Escape puts it back. Option or Alt with an arrow moves it one place at once.</p><fr-order-list id="workspace-order" class="workspace-order-list" aria-label="Comparison order" aria-describedby="${hint}">${[...placements.keys()].map((id, i) => `<fr-order-item value="${esc(id)}"><div class="workspace-order-row" aria-describedby="${hint}"><svg class="workspace-order-grip" viewBox="0 0 12 16" aria-hidden="true"><circle cx="4" cy="4" r="1.2"/><circle cx="8" cy="4" r="1.2"/><circle cx="4" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="4" cy="12" r="1.2"/><circle cx="8" cy="12" r="1.2"/></svg><span class="workspace-order-number" aria-hidden="true">${i + 1}</span><span class="workspace-order-title">${esc(title(id))}</span></div></fr-order-item>`).join("")}</fr-order-list><button type="submit" class="workspace-primary">Save order</button>`,
+      `<p>${set ? "Next follows this order. New items come at its end." : "Next follows the board as you see it, area by area and row by row. Save an order here to use that instead."} Drag a row, or press Space to pick it up, ↑ or ↓ to move it and Space to drop it; Escape puts it back.</p><p id="${hint}" class="sr-only">Space picks up the item, the up and down arrows move it, Space drops it, Escape puts it back. Option or Alt with an arrow moves it one place at once.</p><fr-order-list id="workspace-order" class="workspace-order-list" aria-label="Comparison order" aria-describedby="${hint}">${[...placements.keys()].map((id, i) => `<fr-order-item value="${esc(id)}"><div class="workspace-order-row" aria-describedby="${hint}"><svg class="workspace-order-grip" viewBox="0 0 12 16" aria-hidden="true"><circle cx="4" cy="4" r="1.2"/><circle cx="8" cy="4" r="1.2"/><circle cx="4" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="4" cy="12" r="1.2"/><circle cx="8" cy="12" r="1.2"/></svg><span class="workspace-order-number" aria-hidden="true">${i + 1}</span><span class="workspace-order-title">${esc(title(id))}</span></div></fr-order-item>`).join("")}</fr-order-list>${set ? '<button type="button" class="tk-btn tk-sm tk-tonal" data-order-seen>Follow the board instead</button>' : ""}<button type="submit" class="workspace-primary">Save order</button>`,
       async () => {
-        await this.client.write("updateBoard", {
-          boardId: this.snapshot.id,
-          patch: { reviewOrder: list.api.order() },
-        });
+        await this.client.guarded("updateBoard", {
+          boardId: original.id,
+          patch: { reviewOrder: followBoard ? active.map((p) => p.id) : list.api.order() },
+        }, [fieldFact("boardField",{boardId:original.id},original,"reviewOrder")]);
         await this.refresh();
       },
     );
     const list = d.querySelector("#workspace-order");
+    // The order of adding is what a board has when nobody has set one: saving that goes back to the board as seen.
+    d.querySelector("[data-order-seen]")?.addEventListener("click", () => { followBoard = true; d.querySelector("form").requestSubmit(); });
     list.label = title;
     list.value = [...placements.keys()];
     list.addEventListener("valuechange", event => { list.value = event.detail.value; });
@@ -4320,6 +4751,7 @@ export class WorkspaceBoard {
         this.draftKey,
         JSON.stringify(Object.fromEntries(this.pendingReview)),
       );
+      localStorage.setItem(this.reviewBaselineKey, JSON.stringify(Object.fromEntries(this.reviewBaselines)));
     } catch {
       this.hooks.saveStatus(
         "Feedback is pending · browser storage unavailable",
@@ -4345,9 +4777,19 @@ export class WorkspaceBoard {
         if (
           value !== baseline ||
           (Object.hasOwn(inFlight, field) && value !== inFlight[field])
-        )
+        ) {
           patch[field] = value;
-        else delete patch[field];
+          const saved = this.reviewBaselines.get(id) || {};
+          // A restored legacy draft with no baseline cannot safely claim current
+          // state. Keep it available, but require deliberate reconciliation.
+          if (!Object.hasOwn(saved,field) && !Object.hasOwn(this.pendingReview.get(id) || {},field))
+            this.reviewBaselines.set(id,{...saved,[field]:baseline});
+        }
+        else {
+          delete patch[field];
+          const saved={...this.reviewBaselines.get(id)};delete saved[field];
+          if(Object.keys(saved).length)this.reviewBaselines.set(id,saved);else this.reviewBaselines.delete(id);
+        }
       }
       if (!Object.keys(patch).length) this.pendingReview.delete(id);
       else if (
@@ -4359,14 +4801,15 @@ export class WorkspaceBoard {
   }
   // Explicit tile editors own their draft until ACK. A failed attempt never
   // enters the shared autosave queue, so Cancel cannot leak it through a star.
-  async saveTileNote(itemId, note) {
+  async saveTileNote(itemId, note, baseline) {
     if(this.saving)await this.savePromise;
     const priorNote=this.pendingReview.get(itemId)?.note;
     let failure;
     this.saving=true;
     this.savePromise=(async()=>{
       try {
-        await this.client.write('review',{itemId,patch:{note}});
+        if(typeof baseline !== 'string')throw new Error('This retained note has no original baseline. Copy your draft, Cancel, and reopen Notes to review the latest note.');
+        await this.client.guarded('review',{itemId,patch:{note}},reviewFacts(itemId,{note:baseline},['note']));
         const item=this.snapshot.items[itemId];
         if(item)item.review={...item.review,note};
         for(const c of this.hooks.concepts())if(c.graphItem.id===itemId)c.graphItem.review={...c.graphItem.review,note};
@@ -4375,6 +4818,8 @@ export class WorkspaceBoard {
         // or the independent star field in this or another item's pending patch.
         if(pending && Object.hasOwn(pending,'note') && pending.note===priorNote){
           const remaining={...pending};delete remaining.note;
+          const saved={...this.reviewBaselines.get(itemId)};delete saved.note;
+          if(Object.keys(saved).length)this.reviewBaselines.set(itemId,saved);else this.reviewBaselines.delete(itemId);
           if(Object.keys(remaining).length)this.pendingReview.set(itemId,remaining);else this.pendingReview.delete(itemId);
         }
         this.persistDrafts();this.rebuild();
@@ -4388,24 +4833,60 @@ export class WorkspaceBoard {
     if(this.pendingReview.size)void this.saveReview([],{});
     if(!saved)throw failure;
   }
+  reviewConflict(error, attempted) {
+    if (!attempted) return showFailure(error);
+    const {id,patch}=attempted;
+    const note=Object.hasOwn(patch,'note') ? `<label>Your retained note<textarea rows="4" readonly>${esc(patch.note)}</textarea></label>` : '';
+    const dialog=makeDialog('Change not saved',
+      `<p>${esc(error.message)}</p>${note}<p>Keep this draft to copy or review it. Discard loads the latest saved feedback for the fields in this attempt.</p><button type="button" data-keep-review autofocus>Keep draft</button><button type="submit">Discard this draft and load latest</button>`,
+      async()=>{
+        // Fetch first. Losing the connection or dismissing this dialog never
+        // discards text. A newer local edit is also outside this attempt.
+        const snapshot=await this.client.get(`/api/boards/${encodeURIComponent(this.snapshot.id)}`);
+        if(snapshot.revision<this.client.revision)throw new Error('Work changed while loading. Your draft is retained; try again.');
+        const remaining={...this.pendingReview.get(id)},baseline={...this.reviewBaselines.get(id)};
+        for(const field of Object.keys(patch))if(Object.hasOwn(remaining,field)&&remaining[field]===patch[field]){
+          delete remaining[field];delete baseline[field];
+        }
+        if(Object.keys(remaining).length)this.pendingReview.set(id,remaining);else this.pendingReview.delete(id);
+        if(Object.keys(baseline).length)this.reviewBaselines.set(id,baseline);else this.reviewBaselines.delete(id);
+        this.persistDrafts();this.hooks.data(this.adapt(snapshot));
+        this.hooks.saveStatus(this.pendingReview.size?'Other feedback drafts remain in this browser':'Latest item feedback loaded',this.pendingReview.size?'local':'saved');
+      });
+    dialog.querySelector('[data-keep-review]').onclick=()=>dialog.querySelector('.workspace-close').click();
+    return dialog;
+  }
   async saveReview(concepts = [], notes = {}) {
     this.captureReview(concepts, notes);
     if (this.saving) return this.savePromise;
     this.saving = true;
     this.savePromise = (async () => {
+      let attempted;
       try {
         while (this.pendingReview.size) {
           const [id, patch] = this.pendingReview.entries().next().value;
+          attempted={id,patch};
           this.inFlightReview.set(id, patch);
-          await this.client.write("review", { itemId: id, patch });
+          const baseline=this.reviewBaselines.get(id);
+          if (!baseline || Object.keys(patch).some(field => !Object.hasOwn(baseline,field))) {
+            const error=new Error('This retained feedback has no original baseline. Keep or copy your draft, then load the latest saved feedback before editing again.');
+            error.code='REVIEW_BASELINE_MISSING';throw error;
+          }
+          await this.client.guarded('review',{itemId:id,patch},reviewFacts(id,baseline,Object.keys(patch)));
           const item = this.snapshot.items[id];
           if (item) item.review = { ...item.review, ...patch };
           for (const c of this.hooks.concepts())
             if (c.graphItem.id === id)
               c.graphItem.review = { ...c.graphItem.review, ...patch };
           this.inFlightReview.delete(id);
-          if (this.pendingReview.get(id) === patch)
-            this.pendingReview.delete(id);
+          if (this.pendingReview.get(id) === patch) {
+            this.pendingReview.delete(id);this.reviewBaselines.delete(id);
+          } else {
+            // Later typing starts from this confirmed ACK, not an unrelated read.
+            const baseline={...this.reviewBaselines.get(id)};
+            for(const field of Object.keys(patch))baseline[field]=patch[field];
+            this.reviewBaselines.set(id,baseline);
+          }
           this.persistDrafts();
         }
         this.hooks.saveStatus("Item notes saved on this Mac", "saved");
@@ -4419,7 +4900,8 @@ export class WorkspaceBoard {
         );
         // A conflict offers the latest board; other failures report quietly
         // without stealing focus from the note being written.
-        if (e.conflict) showFailure(e);
+        if (['GUARDED_PRECONDITION_CHANGED','REVIEW_BASELINE_MISSING'].includes(e.code)) this.reviewConflict(e,attempted);
+        else if (e.conflict) showFailure(e);
         else toast(`Notes remain in this browser. ${e.message}`);
         return false;
       } finally {

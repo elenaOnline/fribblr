@@ -1,6 +1,8 @@
-import {writesReady} from './update-hold.js';
+import {swapFetch} from './update-hold.js';
+import {structuralBaseline} from './structural-guard.js';
 import {segmentedHTML,setSegmented,onSegmented} from './ui-segmented.js';
-import {bindForm,restoreFocus,commitShortcutLabel,setCommitHint} from './interaction.js';
+import {bindForm,restoreFocus,setCommitHint} from './interaction.js';
+import {TypedWords,whileTyping} from './typed-words.js';
 import {toast, dismissToast} from './toasts.js';
 import './vendor/ui-sdk/web/dialog.js';
 import './vendor/ui-sdk/web/alert-dialog.js';
@@ -40,6 +42,25 @@ export function contentURL(item, revision) {
     (revision?.resource || revision?.url ? revision : item.content);
   return remoteURL(c?.url) || resourceURL(c?.resource);
 }
+// Baselines are copied from the data the editor actually displayed, never the
+// client's mutable workspace revision. Absent and null are deliberately distinct.
+export function fieldFact(kind, scope, record, field) {
+  const present = Object.hasOwn(record || {}, field);
+  return {kind, ...scope, field, present, ...(present ? {value:structuredClone(record[field])} : {})};
+}
+export function reviewFacts(itemId, review, fields) {
+  return fields.map(field => ({kind:'itemField',itemId,field:`review.${field}`,present:true,
+    value:field === 'note' ? review?.note || '' : !!review?.star}));
+}
+export function commentFacts(thread, message, fields) {
+  return fields.map(field => {
+    const scope={threadId:thread.id,...(message && message.id !== thread.id ? {messageId:message.id} : {})};
+    if(field==='status')return {kind:'commentField',...scope,field,present:true,value:thread.status || (thread.resolved?'resolved':'open')};
+    if(field==='to')return {kind:'commentField',...scope,field,present:true,value:structuredClone(thread.to || null)};
+    if(field==='refs')return {kind:'commentField',...scope,field,present:true,value:(message?.refs || []).map(({exists,state,currentLabel,...ref})=>structuredClone(ref))};
+    return fieldFact('commentField',scope,message || thread,field);
+  });
+}
 export class WorkspaceClient {
   constructor(config, revision = 0, {readOnly=false} = {}) {
     this.config = config;
@@ -47,24 +68,29 @@ export class WorkspaceClient {
     this.readOnly = readOnly;
     this.queue = Promise.resolve();
     this.pendingWrites = 0;
+    this.guardedAttempts = new Map();
   }
   async get(url) {
     const r = await fetch(url, { cache: "no-store" });
     const d = await r.json();
-    if (!r.ok) throw new Error(d.error || `Request failed (${r.status})`);
+    if (!r.ok) throw Object.assign(new Error(d.error || `Request failed (${r.status})`), {status:r.status});
     return d;
   }
-  importFiles(files, metadata, signal) {
+  importFiles(files, metadata, signal, source) {
     if(this.readOnly)return Promise.reject(new Error("This board view is read-only."));
     const operationId = crypto.randomUUID();
+    metadata=structuredClone(metadata);
+    const captured=this.captureStructural('importFiles',{targetBoardId:metadata.targetBoardId},source);
+    let guarded=captured.baseline ? {type:'guardedImport',baseline:captured.baseline} : {expectedRevision:captured.revision};
+    if(captured.baseline&&new TextEncoder().encode(JSON.stringify({...metadata,...guarded,operationId})).length>15000)guarded={expectedRevision:captured.revision};
+    if(!captured.baseline&&!Number.isSafeInteger(captured.revision))return Promise.reject(new Error('This import has no displayed baseline. Reload its board before trying again.'));
     this.pendingWrites++;
     this.onState?.();
     const pending = this.queue.catch(()=>{}).then(async()=>{
-      await writesReady();
       const body = new FormData();
-      body.append("metadata",JSON.stringify({...metadata,expectedRevision:this.revision,operationId}));
+      body.append("metadata",JSON.stringify({...metadata,...guarded,operationId}));
       for (const file of files) body.append("files",file,file.name || "Pasted image");
-      const response = await fetch("/api/imports",{method:"POST",headers:{"x-tinka-workspace":this.config.workspaceId},body,signal});
+      const response = await swapFetch("/api/imports",{method:"POST",headers:{"x-tinka-workspace":this.config.workspaceId},body,signal},{workspaceId:this.config.workspaceId});
       const data = await response.json();
       if (!response.ok) {
         const error = new Error(data.error || `Import failed (${response.status}).`);
@@ -86,15 +112,14 @@ export class WorkspaceClient {
     const pending = this.queue
       .catch(() => {})
       .then(async () => {
-        await writesReady();
         const appendOnly=expectedRevision===undefined&&['addComment','replyComment','addHighlight'].includes(type);
         let d;
         for(let attempt=0;attempt<2;attempt++) {
-          const r = await fetch("/api/operations", {
+          const r = await swapFetch("/api/operations", {
             method: "POST",
             headers: {"Content-Type":"application/json","x-tinka-workspace":this.config.workspaceId},
-            body: JSON.stringify({type,...data,expectedRevision:expectedRevision??this.revision,operationId}),
-          });
+            body: JSON.stringify({type,...data,...(type === 'guarded' ? {} : {expectedRevision:expectedRevision??this.revision}),operationId}),
+          }, {workspaceId:this.config.workspaceId});
           d = await r.json();
           if(r.ok)break;
           const revisionOnly=r.status===409&&d.code==='WORKSPACE_REVISION_CHANGED'&&Number.isSafeInteger(d.revision)&&d.revision>=0;
@@ -105,17 +130,60 @@ export class WorkspaceClient {
           }
           const e=new Error(appendOnly&&revisionOnly
             ? 'Work changed again while posting. Your draft is retained; try Post again.'
-            : r.status===409&&!appendOnly
+            : type === 'guarded'
+              ? d.code === 'GUARDED_PRECONDITION_CHANGED' ? data.baseline?.version===2 ? 'This arrangement or one of its targets changed elsewhere. Review the latest board before trying again.' : 'This field changed elsewhere. Your draft is retained. Review the latest value before saving again.' : d.error || `Change failed (${r.status})`
+              : revisionOnly&&!appendOnly
               ? 'This workspace changed elsewhere. Reload the board, review the latest version, then retry your change.'
               : d.error||`Change failed (${r.status})`);
           e.conflict=r.status===409;e.rejected=r.status>=400&&r.status<500;e.status=r.status;e.code=d.code;e.revision=d.revision;throw e;
         }
         this.revision = Math.max(this.revision,d.revision);
-        if (d.history && recordHistory && type !== "restoreMovement") this.onHistory?.(d.history,{type,data});
+        // A replayed answer is an older receipt; the board may have moved on since.
+        if (d.history && !d.replayed) this.onWritten?.(d.history);
+        const historyOperation=type==='guarded' ? {type:data.operation.type,data:data.operation} : {type,data};
+        if (d.history && recordHistory && historyOperation.type !== "restoreMovement") this.onHistory?.(d.history,historyOperation);
         return includeHistory ? {result:d.result || d,history:d.history || null,replayed:!!d.replayed} : d.result || d;
       }).finally(() => { this.pendingWrites--; this.onState?.();this.onSettled?.(); });
     this.queue = pending;
     return pending;
+  }
+  guarded(type, data, facts, {operationId, ...options} = {}) {
+    // Freeze before queueing: another local write or refresh cannot authorize a
+    // stale form. A server without this contract must reject, never downgrade.
+    const operation = structuredClone({type,...data});
+    const baseline = {version:1,facts:structuredClone(facts)};
+    const key=JSON.stringify({operation,baseline});
+    operationId ||= this.guardedAttempts.get(key) || crypto.randomUUID();
+    this.guardedAttempts.set(key,operationId);
+    if(this.guardedAttempts.size>64)this.guardedAttempts.delete(this.guardedAttempts.keys().next().value);
+    return this.write('guarded',{operation,baseline},{...options,operationId}).then(result=>{this.guardedAttempts.delete(key);return result;});
+  }
+  captureStructural(type,data,source) {
+    const baseline=source?.baseline || structuralBaseline({type,...data},source);
+    return structuredClone({...(baseline?{baseline}:{}),revision:source?.revision});
+  }
+  structural(type, data, source, options = {}) {
+    // Capture before joining the queue: a newer unrelated acknowledgement never
+    // gives an older gesture or dialog permission to replace its target.
+    const operation = structuredClone({type,...data});
+    const snapshot = source;
+    const bytes=value=>new TextEncoder().encode(JSON.stringify(value)).length;
+    if(bytes({type,...data,operationId:options.operationId || '00000000-0000-0000-0000-000000000000',expectedRevision:snapshot?.revision})>900000)
+      return Promise.reject(new Error('This action is too large to save at once. Choose a smaller selection; nothing was changed.'));
+    let baseline = snapshot?.baseline || structuralBaseline(operation,snapshot);
+    // Decide before dispatch. A guard conflict never triggers a weaker retry.
+    if(baseline&&bytes({type:'guarded',operationId:options.operationId || '00000000-0000-0000-0000-000000000000',operation,baseline})>900000)baseline=null;
+    if (!baseline) {
+      if (!Number.isSafeInteger(snapshot?.revision) || snapshot.revision < 0)
+        return Promise.reject(new Error('This action has no displayed baseline. Reload its board before trying again.'));
+      return this.write(type,operation,{...options,expectedRevision:snapshot.revision});
+    }
+    const key=JSON.stringify({operation,baseline});
+    const operationId=options.operationId || this.guardedAttempts.get(key) || crypto.randomUUID();
+    this.guardedAttempts.set(key,operationId);
+    if(this.guardedAttempts.size>64)this.guardedAttempts.delete(this.guardedAttempts.keys().next().value);
+    return this.write('guarded',{operation,baseline},{...options,operationId})
+      .then(result=>{this.guardedAttempts.delete(key);return result;});
   }
   // Another writer advancing the workspace revision is not an arrangement
   // conflict. After a revision-only rejection, recheck(error) confirms that every
@@ -187,8 +255,62 @@ function firstField(root) {
 }
 // Fields whose value is typed text (a discard question guards them in makeDialog).
 const TEXT_TYPES = new Set(['text', 'search', 'url', 'email', 'tel', 'password', 'number']);
+const dialogWords = new Map();
+export function dialogTypedWords(workspaceId) {
+  if (!dialogWords.has(workspaceId)) dialogWords.set(workspaceId, new TypedWords(workspaceId, "dialogs"));
+  return dialogWords.get(workspaceId);
+}
+// What was typed into a dialog's fields, compared with what it opened with.
+function keepFields(form, status, {workspaceId, id, name, ...about}) {
+  const typed = dialogTypedWords(workspaceId);
+  const read = () => Object.fromEntries([...new Set([...form.elements].filter(field => field.name && !field.readOnly &&
+    /^(textarea|text|url|radio)$/.test(field.type)).map(field => field.name))].map(field => [field, form.elements[field].value]));
+  const base = read();
+  let touched = false, done = false, shown = false;
+  const write = () => {
+    if (done) return;
+    const values = Object.entries(read()).filter(([field, value]) => value !== base[field]);
+    if (values.length) typed.put(id, {...about, name, values:Object.fromEntries(values), base:Object.fromEntries(values.map(([field]) => [field, base[field]]))});
+    else typed.drop(id);
+  };
+  const typing = whileTyping(write), changed = event => { if (event.isTrusted) touched = true; typing.soon(); };
+  const set = (field, value) => {
+    const target = form.elements[field]; if (!target || target.value === value) return;
+    target.value = value;
+    (target.length && !target.type ? [...target].find(option => option.checked) : target)?.dispatchEvent(new Event("change", {bubbles:true}));
+  };
+  const show = entry => {
+    if (done || touched || shown || !entry?.values) return false;
+    shown = true;
+    for (const [field, value] of Object.entries(entry.values)) set(field, value);
+    const note = document.createElement("div"); note.className = "workspace-kept"; note.setAttribute("role", "status");
+    const line = document.createElement("p"); line.textContent = "Your words from last time are back. ";
+    const clear = Object.assign(document.createElement("button"), {type:"button", textContent:"Start over"});
+    clear.onclick = () => { for (const field of Object.keys(entry.values)) set(field, base[field]); typing.now(); note.remove(); form.querySelector("[autofocus]")?.focus(); };
+    line.append(clear); note.append(line);
+    for (const [field, before] of Object.entries(entry.base || {})) {
+      if (!(field in base) || before === base[field]) continue;
+      const other = document.createElement("p"); other.textContent = `Changed elsewhere since. The saved ${field} is now: “${base[field]}”`; note.append(other);
+    }
+    (form.querySelector("ui-dialog-title") || form.querySelector("h2")).after(note); write();
+    return true;
+  };
+  form.addEventListener("input", changed); form.addEventListener("change", changed);
+  window.addEventListener("pagehide", typing.now);
+  // The newest words for this dialog; older ones wait for the next time it opens.
+  if (!show(typed.get(id))) {
+    const take = (other, entry) => other === id && show(entry);
+    typed.claimLeft(take); typed.claim(take);
+  }
+  return {finish(saved) {
+    typing.stop(); window.removeEventListener("pagehide", typing.now);
+    if (saved) typed.drop(id);
+    else { write(); const entry = typed.get(id); if (entry) typed.put(id, {...entry, closed:true}); }
+    done = true;
+  }};
+}
 export function makeDialog(title, body, onSubmit, {
-  opener = document.activeElement, compact = false, shortcutHint, onDismiss, className = '',
+  opener = document.activeElement, compact = false, shortcutHint, onDismiss, className = '', keep,
 } = {}) {
   const root = document.createElement('ui-dialog');
   root.innerHTML = `<ui-dialog-backdrop hidden></ui-dialog-backdrop><ui-dialog-content class="workspace-dialog ${className}" hidden><form><ui-dialog-close><button class="workspace-close" type="button" aria-label="Close dialog">×</button></ui-dialog-close><ui-dialog-title as-child><h2>${escape(title)}</h2></ui-dialog-title>${body}<p class="workspace-form-status" role="status"></p></form></ui-dialog-content>`;
@@ -215,6 +337,8 @@ export function makeDialog(title, body, onSubmit, {
       status.before(hint);
     }
   }
+  // `keep` ({workspaceId, id, title}) holds what is typed until it is saved or cleared; closing keeps it.
+  const kept = keep && keepFields(form, status, {name:title, ...keep});
   let controller, dirty = false, done = false, saved = false;
   const finish = () => {
     if (done) return; done = true;
@@ -223,13 +347,13 @@ export function makeDialog(title, body, onSubmit, {
   d.close = () => { if (!controller?.pending || saved) root.api.close(); };
   // Only typed text makes a stray Escape or backdrop press ask before closing: a choice (a radio, a checkbox, a select, a
   // slider) costs one press to make again. Text back to what it was asks nothing. The close key never asks. A dialog
-  // that keeps its draft (onDismiss) has nothing to lose, so it never asks.
+  // that keeps its draft (`keep`, onDismiss) has nothing to lose, so it never asks.
   // Each field's value is noted just before the user's first edit to it (beforeinput), so text a caller fills in is not the user's.
   const typed = el => el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && TEXT_TYPES.has(el.type));
   const before = new Map();
   form.addEventListener('beforeinput', event => { if (typed(event.target) && !before.has(event.target)) before.set(event.target, event.target.value); });
   form.addEventListener('input', event => {
-    if (!onSubmit || onDismiss || !typed(event.target)) return;
+    if (!onSubmit || onDismiss || keep || !typed(event.target)) return;
     if (!before.has(event.target)) before.set(event.target, event.target.defaultValue);
     dirty = [...before].some(([el, value]) => el.isConnected && el.value !== value);
     root.dismissible = !dirty;
@@ -249,6 +373,7 @@ export function makeDialog(title, body, onSubmit, {
     root.remove();
     // A dismissed draft is kept at once, so the dialog reopened straight away (Enter on its opener) still has it.
     if (!saved) onDismiss?.(form);
+    kept?.finish(saved);
     // After the SDK has put focus back (it runs after this event), so a caller's "close" listener has the last word.
     // A dialog opened in that frame (Enter on the opener again, at once) keeps its focus: the opener is behind it. (A
     // dialog this one was opened from contains the opener, so focus still goes back there.)
@@ -297,18 +422,19 @@ export function confirmDialog({title, description = '', confirmLabel = 'Confirm'
   dialogHost().append(root);
   return root.api.open().then(result => result.returnValue === 'confirm');
 }
-// Keep the draft on this page if creation is dismissed before it succeeds.
+// A retried creation reuses its operation ID while the name stays the same.
 const boardDrafts = new WeakMap();
-export function newBoardDialog(client, {parentBoardId, opener, refresh}) {
-  const draft = boardDrafts.get(client) || {title:""};
+export function newBoardDialog(client, {parentBoardId, opener, refresh, snapshot}) {
+  const source = structuredClone(snapshot || {revision:client.revision});
+  const draft = boardDrafts.get(client) || {};
   boardDrafts.set(client, draft);
   return makeDialog("New board",
-    `<label>Board name<input name="title" required maxlength="1000" autocomplete="off" autofocus value="${escape(draft.title)}"></label><button type="submit" class="workspace-primary">Create board</button>`,
+    `<label>Board name<input name="title" required maxlength="1000" autocomplete="off" autofocus></label><button type="submit" class="workspace-primary">Create board</button>`,
     async data => {
       const title = data.get("title").trim();
       if (!title) throw new Error("Enter a name for this board.");
       if (draft.attempt?.title !== title) draft.attempt = {title, id:crypto.randomUUID()};
-      await client.write("createBoard", {title, ...(parentBoardId ? {parentBoardId} : {})}, {operationId:draft.attempt.id});
+      await client.structural("createBoard", {title, ...(parentBoardId ? {parentBoardId} : {})}, source, {operationId:draft.attempt.id});
       boardDrafts.delete(client);
       try {
         await refresh();
@@ -318,7 +444,7 @@ export function newBoardDialog(client, {parentBoardId, opener, refresh}) {
       }
     }, {
       opener, compact:true, shortcutHint:"Enter to create",
-      onDismiss: form => { draft.title = form.elements.title.value; },
+      keep:{workspaceId:client.config.workspaceId, id:`new-board:${parentBoardId || "home"}`},
     });
 }
 export async function enableOrganization(config) {
@@ -350,7 +476,13 @@ export async function destinationDialog(
   client,
   { sourceBoardId, placementIds, itemIds, kind = "move", refresh },
 ) {
-  const ws = await client.get("/api/workspace?view=graph&covers=0");
+  const [ws,displayedSource]=await Promise.all([
+    client.get("/api/workspace?view=graph&covers=0"),
+    sourceBoardId ? client.get(`/api/boards/${encodeURIComponent(sourceBoardId)}`) : null,
+  ]);
+  const guardSource=structuredClone({...ws,
+    boards:ws.boards.map(board=>board.id===displayedSource?.id?displayedSource:board),
+    items:{...Object.fromEntries(ws.items.map(item=>[item.id,item])),...displayedSource?.items}});
   const source = ws.boards.find((b) => b.id === sourceBoardId),
     selectedItems =
       itemIds ||
@@ -384,7 +516,7 @@ export async function destinationDialog(
       const target = f.get("target");
       if (target === newBoard && !f.get("title").trim())
         throw new Error("Name the new board.");
-      await client.write(kind, {
+      await client.structural(kind, {
         ...(sourceBoardId ? { sourceBoardId } : {}),
         ...(placementIds ? { placementIds } : { itemIds }),
         ...(target === newBoard
@@ -392,7 +524,7 @@ export async function destinationDialog(
           : target === home
             ? {}
             : { targetBoardId: target }),
-      });
+      }, guardSource);
       await refresh();
       toast(
         isMove
@@ -422,6 +554,13 @@ export async function featureOnParentDialog(client, {sourceBoardId, placementIds
   }
   const from = new URLSearchParams(location.search).get('from');
   const current = parents.find(board => board.id === from)?.id || parents[0].id;
+  const displayedSource=await client.get(`/api/boards/${encodeURIComponent(sourceBoardId)}`);
+  const parentReads=new Map();
+  const readParent=id=>{
+    if(!parentReads.has(id))parentReads.set(id,client.get(`/api/boards/${encodeURIComponent(id)}`));
+    return parentReads.get(id);
+  };
+  readParent(current).catch(()=>{});
   let attempt = null;
   const dialog = makeDialog('Show on parent board',
     `<p>Place the same items beside this board on a parent.</p>${boardChoices(parents, current)}<button class="workspace-primary" type="submit">Show on parent</button>`,
@@ -430,7 +569,9 @@ export async function featureOnParentDialog(client, {sourceBoardId, placementIds
       const targetBoardId = choices.querySelector('[name=target]:checked').value;
       if (!attempt || attempt.targetBoardId !== targetBoardId) attempt = {targetBoardId,operationId:crypto.randomUUID()};
       try {
-        await client.write('reference',{sourceBoardId,placementIds,targetBoardId,featureOnParent:true},{operationId:attempt.operationId});
+        const parent=await readParent(targetBoardId);
+        const source={...ws,boards:[...ws.boards.filter(b=>b.id!==sourceBoardId&&b.id!==targetBoardId),displayedSource,parent],items:{...Object.fromEntries(ws.items.map(i=>[i.id,i])),...displayedSource.items,...parent.items}};
+        await client.structural('reference',{sourceBoardId,placementIds,targetBoardId,featureOnParent:true},source,{operationId:attempt.operationId});
       } catch (error) {
         if (!error.rejected) {
           choices.disabled = true;
@@ -447,6 +588,7 @@ export async function featureOnParentDialog(client, {sourceBoardId, placementIds
         toast('Work was added to the parent. Reload this board to see the latest state.');
       }
     });
+  dialog.querySelector('.workspace-board-choices').addEventListener('change',event=>{readParent(event.target.value).catch(()=>{});});
   return dialog;
 }
 const itemStatuses = [
@@ -467,7 +609,9 @@ function itemChoices(name, label, choices, selected) {
     `<label><input type="radio" name="${name}" value="${value}"${selected === value ? " checked" : ""}><span>${title}</span></label>`).join("")}</fieldset>`;
 }
 
-export function itemForm(client, { item, boardId, refresh, opener }) {
+export function itemForm(client, { item, boardId, refresh, opener, snapshot }) {
+  const creationSource = structuredClone(snapshot || {revision:client.revision});
+  item = item ? structuredClone(Object.fromEntries(['id','title','description','content','preview','revisions','build'].filter(field=>Object.hasOwn(item,field)).map(field=>[field,item[field]]))) : item;
   const c = item?.content || {}, p = item?.preview || {};
   const sectionChoices = [["details", "Details"], ["content", "Content"], ["preview", "Preview"]];
   // Details, Content and Preview: one choice of which fields show, a segmented control (arrows choose as they move).
@@ -528,10 +672,22 @@ export function itemForm(client, { item, boardId, refresh, opener }) {
         else delete preview.resource;
       }
       if (Object.keys(preview).length || item?.preview) patch.preview = preview;
-      await client.write(item ? "updateItem" : "createItem", item ? {itemId:item.id, patch} : {boardId, item:patch});
+      if (item) {
+        // Compare the displayed defaults as well as exact canonical fields. An
+        // untouched status or absent description must not become a replacement.
+        if (title === item.title) delete patch.title;
+        if (data.get('description') === (item.description ?? '')) delete patch.description;
+        if (data.get('status') === (item.build?.state || 'ready')) delete patch.build;
+        if (JSON.stringify(patch.content) === JSON.stringify(item.content) || (!item.content && !patch.content)) delete patch.content;
+        if (JSON.stringify(patch.preview) === JSON.stringify(item.preview) || (!item.preview && !Object.keys(patch.preview || {}).length)) delete patch.preview;
+        const fields = Object.keys(patch);
+        const guardedFields = fields.some(field => ['content','preview','revisions','build'].includes(field))
+          ? [...new Set([...fields,'content','preview','revisions','build'])] : fields;
+        if (fields.length) await client.guarded('updateItem',{itemId:item.id,patch},guardedFields.map(field => fieldFact('itemField',{itemId:item.id},item,field)));
+      } else await client.structural('createItem',{boardId,item:patch},creationSource);
       await refresh();
       toast(item ? "Item updated." : "Idea added.");
-    }, {opener});
+    }, {opener, keep:{workspaceId:client.config.workspaceId, id:item ? `edit-item:${item.id}` : `add-item:${boardId}`}});
   const showSection = id => {
     setSegmented(dialog.querySelector(".workspace-item-sections"), id);
     for (const fields of dialog.querySelectorAll("[data-item-fields]")) fields.hidden = fields.dataset.itemFields !== id;

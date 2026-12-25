@@ -6,10 +6,14 @@
 
 import "./vendor/ui-sdk/web/dialog.js";
 
+import { whileTyping } from "./typed-words.js";
+
 const STYLE_ID = "quick-jot-style";
 const GAP = 16, MAX_COLS = 4, JOT_W = 180, JOT_H = 140, MARGIN = 24;
 const STICKY = { type: "region", shape: "rectangle", color: "palette:gold" };
 let open = null;
+// Notes still on their way to the board outlive the bar: it can close and open again meanwhile.
+let waiting = [], queue = Promise.resolve();
 
 function injectStyle() {
   if (document.getElementById(STYLE_ID)) return;
@@ -99,19 +103,39 @@ function reveal(board, id, form) {
   if (dx || dy) board.hooks.shiftViewport(dx, dy);
 }
 
-export function openQuickJot(board) {
-  if (open) { open.input.focus(); return open; }
+/** `focus:false`: words came back by themselves; the bar shows them and leaves the keyboard alone. */
+export function openQuickJot(board, { focus = true } = {}) {
+  if (open) { if (focus) open.input.focus(); return open; }
   injectStyle();
   const root = document.createElement("ui-dialog");
   root.setAttribute("modal", "false");
-  root.innerHTML = `<ui-dialog-content class="quick-jot" aria-label="Quick jot" hidden><form><input type="text" aria-label="Quick jot" placeholder="Jot a note… Enter adds, Esc closes" autocomplete="off" autofocus></form></ui-dialog-content>`;
+  root.innerHTML = `<ui-dialog-content class="quick-jot" aria-label="Quick jot"${focus ? "" : ' initial-focus="none"'} hidden><form><input type="text" aria-label="Quick jot" placeholder="Jot a note… Enter adds, Esc closes" autocomplete="off"${focus ? " autofocus" : ""}></form></ui-dialog-content>`;
   const panel = root.querySelector("ui-dialog-content"), form = root.querySelector("form");
   const input = form.querySelector("input");
-  let layout = null, queue = Promise.resolve();
+  let layout = null;
 
   const onResize = () => place(panel);
+  // Everything typed here is kept until it is on the board: the words in the field and the notes
+  // still on their way. Escape closes the bar and keeps the words for next time.
+  // Of several kept ones the newest comes now, the next when the bar opens after that one is done.
+  board.typed?.claimLeft(id => id === "jot");
+  const kept = board.typed?.get("jot");
+  for (const note of kept?.waiting || []) if (!waiting.some(other => other.id === note.id)) waiting.push(note);
+  const keep = () => {
+    typing.stop();
+    const text = open ? open.input.value : input.value;
+    if (text || waiting.length) board.typed?.put("jot", {text, waiting, open:!!open}); else board.typed?.drop("jot");
+  };
+  const typing = whileTyping(keep);
+  input.value = kept?.text || "";
+  input.addEventListener("input", () => typing.soon());
+  window.addEventListener("pagehide", keep);
   const close = () => root.api.close();
-  root.addEventListener("openchange", e => { if (!e.detail.value) { removeEventListener("resize", onResize); if (open?.root === root) open = null; } });
+  root.addEventListener("openchange", e => {
+    if (e.detail.value || open?.root !== root) return;
+    removeEventListener("resize", onResize); window.removeEventListener("pagehide", keep);
+    open = null; keep();
+  });
   root.addEventListener("openchangecomplete", e => { if (!e.detail.value) root.remove(); });
   form.addEventListener("keydown", e => {
     if (e.key !== "Escape") e.stopPropagation(); // keep board hotkeys (T, S, D, N…) out of the input; Escape reaches the dialog
@@ -121,16 +145,24 @@ export function openQuickJot(board) {
     const text = input.value.trim();
     if (!text) return;
     input.value = ""; // keep typing; jots save in order
-    queue = queue.then(() => add(text));
+    const note = {id:crypto.randomUUID(), text};
+    waiting.push(note); keep();
+    send();
   });
-  const add = async text => {
+  const done = note => { waiting = waiting.filter(other => other.id !== note.id); keep(); };
+  // Notes that did not get through go again with the next one.
+  const send = () => { queue = queue.then(async () => { for (const note of [...waiting]) if (waiting.includes(note)) if (await add(note) === false) break; }); };
+  const add = async note => {
+    const {id, text} = note;
     try {
+      if (board.snapshot.decorations?.some(d => d.id === id)) { done(note); return true; }
       if (board.mode !== "canvas") board.setMode("canvas");
       board.whiteboard?.commitEdit?.({ focus: false });
       if (!layout) layout = { anchor: findAnchor(board, panel), index: 0 };
       const cell = nextCell(board, layout);
-      const d = { id: crypto.randomUUID(), ...STICKY, x: cell.x, y: cell.y, width: JOT_W, height: JOT_H, text };
-      await board.client.write("createDecoration", { boardId: board.snapshot.id, decoration: d });
+      const d = { id, ...STICKY, x: cell.x, y: cell.y, width: JOT_W, height: JOT_H, text };
+      await board.writeStructural("createDecoration", { boardId: board.snapshot.id, decoration: d });
+      done(note);
       // No lingering selection or handles: nothing is active after a jot.
       board.whiteboard?.clearSelection?.({ finishEdit: false });
       board.activeDecoration = null; board.selection?.clear?.();
@@ -138,14 +170,23 @@ export function openQuickJot(board) {
       if (open) reveal(board, d.id, panel);
     } catch (error) {
       console.error("Quick Jot could not add a sticky", error);
-      if (open && !input.value) input.value = text; // keep the words to retry
+      try { await board.refresh({ saveReview: false }); } catch {}
+      if (board.snapshot.decorations?.some(d => d.id === id)) { done(note); return true; } // It arrived; only the answer was lost.
+      if (open && !open.input.value) { open.input.value = text; done(note); } // keep the words to retry
+      return false;
     } finally {
-      if (open && document.activeElement !== input) input.focus({ preventScroll: true });
+      if (focus && open && document.activeElement !== open.input) open.input.focus({ preventScroll: true });
     }
   };
   document.body.append(root);
   place(panel); addEventListener("resize", onResize);
+  input.addEventListener("focus", () => {
+    focus = true;
+    // The dialog selects a filled field; words kept from last time are gone on after, not typed over.
+    requestAnimationFrame(() => { if (input.selectionStart === 0 && input.selectionEnd === input.value.length) input.setSelectionRange(input.value.length, input.value.length); });
+  }, { once: true });
   root.api.open();
   open = { form: panel, root, input, close };
+  if (waiting.length) send();
   return open;
 }

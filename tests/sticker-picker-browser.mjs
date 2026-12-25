@@ -29,7 +29,9 @@ try {
   const until=async(read,expected,what)=>{const deadline=Date.now()+8000;let value;while(Date.now()<deadline){value=await read();if(value===expected)return;await settle(80);}assert.equal(value,expected,what);};
   const stickers=async()=>(await getBoardSnapshot(config,'s')).decorations.filter(d=>d.sticker).map(d=>d.text);
   const open=async()=>{await page.goto(`${base}/boards/s/`);await page.locator('#world .workspace-card').first().waitFor();await settle(500);
-    if(await page.locator('[data-mode="canvas"]').getAttribute('aria-pressed')!=='true'){await page.locator('#board-info-toggle').click();await page.locator('[data-mode="canvas"]').click();await page.keyboard.press('Escape');await settle();}};
+    if(await page.locator('[data-mode="canvas"]').getAttribute('aria-checked')!=='true'){await page.locator('#board-info-toggle').click();await page.locator('[data-mode="canvas"]').click();await page.keyboard.press('Escape');await settle();}
+    // The rail rests behind the Tools handle.
+    if(await page.locator('#edit-tools').isHidden()){await page.locator('#viewport').focus();await page.keyboard.press('a');await page.locator('#edit-tools').waitFor({state:'visible'});}};
   const rail=page.locator('[data-edit-tool="sticker"]');
   const dialog=page.getByRole('dialog',{name:'Emoji stickers'});
   const field=page.getByRole('combobox',{name:'Search emoji'});

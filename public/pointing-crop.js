@@ -33,10 +33,10 @@ export function loadPicture(url) {
 }
 
 // Where a card's picture is on screen: `toFile(clientX, clientY)` gives that point in the file's own pixels (`nw` x `nh`,
-// the file's natural size, which may be larger than the card's preview), `visible` the part of the file the card shows
+// the file's natural size, which may be larger than the card's preview or its small copy, drawn-cards.js), `visible` the part of the file the card shows
 // (object-fit cover clips it). Null when the card has no decoded picture.
 export function cardPictureFrame(card, file) {
-  const img = card?.querySelector?.('.workspace-card-preview img');
+  const img = card?.querySelector?.('.workspace-card-preview img:not(.workspace-page-picture)');
   if (!img || !(img.naturalWidth > 0) || !file?.naturalWidth) return null;
   const shown = img.getBoundingClientRect(), iw = img.naturalWidth, ih = img.naturalHeight;
   // Only the same picture: a preview with another shape is not this file.

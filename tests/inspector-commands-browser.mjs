@@ -70,22 +70,24 @@ try{
  assert.equal(await selected(),1,'Select-all ignored while focus is in the Inspector');
  assert.equal(writes.length,before,'No removal or duplicate from Inspector focus');assert.equal(await active(),count);
  // 4. Inspector Undo is also an explicit command: undo a keyboard removal from the Inspector.
+ // Structural writes may arrive wrapped as {type:'guarded',operation}.
+ const opType=body=>body?.type==='guarded'?body.operation?.type:body?.type;
  await page.locator('#board-info-toggle').click();await page.locator('#board-info').waitFor({state:'hidden'});
  await page.locator('#viewport').focus();
- const removed=page.waitForResponse(r=>r.url().endsWith('/api/operations')&&r.request().postDataJSON()?.type==='remove'&&r.status()===200);
+ const removed=page.waitForResponse(r=>r.url().endsWith('/api/operations')&&opType(r.request().postDataJSON())==='remove'&&r.status()===200);
  await page.keyboard.press('Delete');await removed;assert.equal(await active(),count-1);
  await openInspector();await page.locator('#workspace-undo:not([disabled])').waitFor();
- const restored=page.waitForResponse(r=>r.url().endsWith('/api/operations')&&r.request().postDataJSON()?.type==='restoreMovement'&&r.status()===200);
+ const restored=page.waitForResponse(r=>r.url().endsWith('/api/operations')&&opType(r.request().postDataJSON())==='restoreMovement'&&r.status()===200);
  await page.locator('#workspace-undo').click();await restored;
  await page.waitForFunction(()=>document.querySelectorAll('.workspace-card[data-placement]').length===2);assert.equal(await active(),count);
  const focused=()=>page.evaluate(()=>{const a=document.activeElement;return a?.id||a?.dataset?.contextSelect!==undefined&&'select'||a?.className||a?.tagName;});
  const label=()=>page.evaluate(()=>document.activeElement?.textContent.trim());
- // 5. Favorites / Last 6 weeks / Archive are one toolbar (as Home's row): one Tab stop, arrows along it.
+ // 5. Favorites / Archive are one toolbar (as Home's row): one Tab stop, arrows along it.
  const filters=page.locator('#board-info .inspector-toggles');
  assert.equal(await filters.getAttribute('role'),'toolbar');
  await page.locator('#workspace-favorites').focus();
  assert.equal(await filters.locator('button[tabindex="0"]').count(),1,'one Tab stop');
- await page.keyboard.press('ArrowRight');assert.equal(await focused(),'workspace-recent');
+ await page.keyboard.press('ArrowRight');assert.equal(await focused(),'workspace-archive');await page.keyboard.press('Home');
  await page.keyboard.press('End');assert.equal(await focused(),'workspace-archive');
  await page.keyboard.press('Home');assert.equal(await focused(),'workspace-favorites');
  await page.keyboard.press('Enter');assert.equal(await page.locator('#workspace-favorites').getAttribute('aria-pressed'),'true');
@@ -110,7 +112,7 @@ try{
  assert.equal(await label(),'2First idea','focus stays on the moved row');
  await page.keyboard.press('Alt+ArrowUp');assert.deepEqual(await order(),['First idea','Second idea'],'⌥↑ moves at once');
  await page.keyboard.press('Shift+Alt+ArrowDown');assert.deepEqual(await order(),['Second idea','First idea'],'⇧⌥↓ moves to the end');
- const savedOrder=page.waitForResponse(r=>r.url().endsWith('/api/operations')&&r.request().postDataJSON()?.type==='updateBoard'&&r.status()===200);
+ const savedOrder=page.waitForResponse(r=>r.url().endsWith('/api/operations')&&opType(r.request().postDataJSON())==='updateBoard'&&r.status()===200);
  await page.getByRole('button',{name:'Save order'}).click();await savedOrder;
  const snapshot=await getBoardSnapshot(config,board.boardId),ids=snapshot.reviewOrder.filter(id=>snapshot.placements.some(p=>p.id===id&&!p.removedAt));
  assert.equal(snapshot.placements.find(p=>p.id===ids[0]).itemId!==first.itemId,true,'saved order puts Second idea first');

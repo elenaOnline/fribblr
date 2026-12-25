@@ -1,3 +1,4 @@
+import {operationOf} from './helpers/operations.mjs';
 // Native pointer and keyboard input on a disposable mixed Canvas.
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,readFile,rm,writeFile} from 'node:fs/promises';
@@ -39,7 +40,7 @@ try {
   const page=await browser.newPage({viewport:{width:1440,height:960},reducedMotion:'reduce'});
   const pageErrors=[],writes=[];
   page.on('pageerror',error=>pageErrors.push(error.message));
-  page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/api/operations')writes.push(r.postDataJSON());});
+  page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/api/operations')writes.push(operationOf(r));});
   await page.goto(`${base}/boards/${boardId}/`);
   const card=placement=>page.locator(`.workspace-card[data-placement="${placement}"]`);
   const block=deco=>page.locator(`#world [data-decoration="${deco}"]`);
@@ -58,7 +59,7 @@ try {
     await page.mouse.move(start.x+dx,start.y+dy,{steps:5});
   };
   const action=async(type,run)=>{
-    const pending=page.waitForResponse(r=>r.url()===base+'/api/operations'&&r.request().postDataJSON()?.type===type);
+    const pending=page.waitForResponse(r=>r.url()===base+'/api/operations'&&operationOf(r.request())?.type===type);
     await run();const response=await pending, body=await response.json();
     assert.equal(response.status(),200,JSON.stringify(body));assert.ok(body.history);return body;
   };
@@ -97,7 +98,9 @@ try {
   assert.deepEqual(placed.placements.find(p=>p.id===id),original.placements[0]);
   assert.deepEqual({x:ref.x,y:ref.y,presentation:ref.presentation},{x:100+copyOp.dx,y:130+copyOp.dy,presentation:original.placements[0].presentation});
   const caption=placed.decorations.find(d=>d.id===newCaption),link=placed.decorations.find(d=>d.id===newLink);
-  assert.deepEqual(caption,{...original.decorations[0],id:newCaption,x:420+copyOp.dx,y:145+copyOp.dy});
+  // Copies land on top, as pasted ones do.
+  assert.ok(caption.z>original.decorations[0].z);
+  assert.deepEqual(caption,{...original.decorations[0],z:caption.z,id:newCaption,x:420+copyOp.dx,y:145+copyOp.dy});
   assert.equal(link.from.placementId,newPlacement);assert.equal(link.to.decorationId,newCaption);
 
   await action('restoreMovement',()=>page.keyboard.press(`${key}+z`));

@@ -39,7 +39,7 @@ try{
  const context=await browser.newContext({viewport:{width:1440,height:900},colorScheme:'light',reducedMotion:'reduce'});
  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
  const open=async(board='tail')=>{await page.goto(`${base}/boards/${board}/`,{waitUntil:'load'});await page.locator('.workspace-card').first().waitFor();await page.waitForTimeout(400);await page.locator('#fit').click();await page.waitForTimeout(300);};
- const focused=()=>page.evaluate(()=>{const a=document.activeElement;return a?.dataset?.placement?`card:${a.getAttribute('aria-label')}`:a?.dataset?.decoration?`drawn:${a.dataset.decoration}`:a?.dataset?.port?`port:${a.getAttribute('aria-label')}`:a===document.body?'BODY':a?.id||a?.getAttribute?.('aria-label')||a?.tagName;});
+ const focused=()=>page.evaluate(()=>{const a=document.activeElement;return a?.dataset?.placement?`card:${a.getAttribute('aria-label').replace(/, (newest, )?changed .*$/,'')}`:a?.dataset?.decoration?`drawn:${a.dataset.decoration}`:a?.dataset?.port?`port:${a.getAttribute('aria-label')}`:a===document.body?'BODY':a?.id||a?.getAttribute?.('aria-label')||a?.tagName;});
  const until=async(fn,ms=3000)=>{const end=Date.now()+ms;while(Date.now()<end){const v=await fn();if(v)return v;await new Promise(r=>setTimeout(r,40));}return fn();};
  const select=async id=>{await page.keyboard.press('Escape');await page.keyboard.press('Escape');await page.locator(`#world [data-decoration="${id}"]`).focus();await page.keyboard.press('Space');await page.waitForTimeout(300);};
  await open();
@@ -98,7 +98,7 @@ try{
   const seen=[];for(const key of ['ArrowRight','ArrowRight','End','Home','ArrowLeft']){await page.keyboard.press(key);seen.push(await label());}
   eq(seen,['Background image…','Board color','Background image…','Board color','Background image…'],'←/→ wrap along it; Home and End reach its ends');
   await page.keyboard.press('Tab');
-  eq(await page.evaluate(()=>document.activeElement?.id),'workspace-search','Tab leaves the row for the next section');
+  eq(await page.evaluate(()=>document.activeElement?.id),'workspace-favorites','Tab leaves the row for the next section');
   await page.keyboard.press('Shift+Tab');eq(await label(),'Background image…','Shift+Tab comes back to the button focused last');
   await page.keyboard.press('Home');await page.keyboard.press('Enter');
   ok(await until(()=>page.evaluate(()=>!!document.activeElement?.closest('#board-info [data-inspector-palette]'))),'Enter on Board color opens its palette with focus inside');

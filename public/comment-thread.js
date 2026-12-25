@@ -3,13 +3,17 @@
 // different; an agent's "Changed …" line), Looks good · Resolve / Not yet for addressed threads,
 // resolve/reopen, edit and delete your own messages, and a reply composer with @ references
 // (⌘↵ posts). Escape closes and keeps the draft; board keys never fire while typing here.
-// On a narrow screen the card is a bottom sheet. API: lib/feedback.mjs (addComment,
-// replyComment, setCommentStatus, editComment, deleteComment; GET /api/feedback).
+// On a narrow screen the card is a bottom sheet. An open card stays live: what changes elsewhere
+// (status, replies, its target) is put into it in place, around whatever is being typed.
+// API: lib/feedback.mjs (addComment, replyComment, setCommentStatus, editComment, deleteComment;
+// GET /api/feedback).
 import "./vendor/ui-sdk/web/popover.js";
 import {defined} from "./ui-sdk.js";
 import "./tips.js"; // the comment card is a tooltip zone: its hints use the delegate
-import {esc, attachPicker, bindChips, chipElement, chipLabel, composerEmpty, composerValue, renderBody, setComposerValue, decorationLabel, itemLabel, refState} from "./comment-refs.js";
+import {esc, attachPicker, bindChips, chipElement, chipLabel, composerEmpty, composerValue, dropSent, startsWithSent, renderBody, setComposerValue, decorationLabel, itemLabel, refState} from "./comment-refs.js";
 import {pointingBody, showPointing, hidePointing} from "./pointing-thread.js";
+import {commentFacts} from "./workspace.js";
+import {reconcileChildren} from "./reconcile.js";
 
 const STATUS = {open:"Open", sent:"Sent to agent", working:"Agent working", addressed:"Addressed · check it", question:"Agent asks you", resolved:"Resolved"};
 const ICON = {
@@ -20,6 +24,7 @@ const ICON = {
 };
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘" : "Ctrl+";
 let current = null; // the one open card
+const inFlight = new Set(); // IDs of messages being sent, also by a card that has closed
 
 function ensureStyle() {
   if (document.querySelector("link[data-comment-thread-css]")) return;
@@ -39,14 +44,39 @@ const avatar = author => author?.kind === "agent"
   : `<span class="ct-avatar" data-tip="${esc(author?.label || "")}">${esc((author?.label || "?").trim()[0] || "?").toUpperCase()}</span>`;
 const sameActor = (a, b) => !!a && !!b && a.id === b.id && (a.kind || "human") === (b.kind || "human");
 
-// Drafts survive Escape, closing and reloading the tab (session only).
+// Drafts survive Escape, closing and reloading the tab (session only). From the moment a message is sent
+// until it is known to be on the server, its draft also carries `sending`: the ID the message has there and
+// each text sent under that ID that still starts the box unchanged. Trying again uses the same ID, which the
+// server accepts once, so a message whose answer was lost never gets a second copy.
 function draftStore(board) { return `tinka/${board.config?.workspaceId || "local"}/comment-card-drafts`; }
-function readDrafts(board) { try { return JSON.parse(sessionStorage.getItem(draftStore(board)) || "{}") || {}; } catch { return {}; } }
+export function readDrafts(board) { try { return JSON.parse(sessionStorage.getItem(draftStore(board)) || "{}") || {}; } catch { return {}; } }
 function saveDraft(board, key, value) {
   const all = readDrafts(board);
   if (value && (value.text || value.refs?.length)) all[key] = {...value, at:Date.now()}; else delete all[key];
   const keep = Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, 30);
   try { sessionStorage.setItem(draftStore(board), JSON.stringify(Object.fromEntries(keep))); } catch {}
+  // The tab's copy goes with the tab; this one is there for the next (typed-return.js).
+  if (all[key]) board.typed?.put(`comment:${key}`, value); else board.typed?.drop(`comment:${key}`);
+}
+export function adoptDraft(board, key, value) { saveDraft(board, key, value); }
+
+const sentTexts = sending => sending.texts || (sending.text ? [sending.text] : []); // `text`: drafts from Tinka 1.21
+/** Which of `texts` a message was posted with, whatever was done to it since; undefined when none of them. */
+function postedText(message, texts) { const body = message.editHistory?.[0]?.body ?? message.body; return texts.find(text => text === body); }
+/** What is left of {text, refs} without the posted text at its start. */
+function without(board, {text, refs}, posted) {
+  const box = document.createElement("div"); setComposerValue(box, board, text, refs);
+  if (posted) dropSent(box, posted);
+  return composerValue(box);
+}
+/** Drafts whose sent words are on the server keep only what was typed after them, as a reply. */
+function settleDrafts(board, threadId, find) {
+  const reply = `thread:${threadId}`;
+  for (const [key, draft] of Object.entries(readDrafts(board))) {
+    const message = draft.sending && find(draft.sending.id); if (!message) continue;
+    const rest = without(board, draft, postedText(message, sentTexts(draft.sending)));
+    saveDraft(board, key, null); saveDraft(board, readDrafts(board)[reply] ? key : reply, rest);
+  }
 }
 
 // What the comment is on, as a ref (for "On …" and revealing it) and a label.
@@ -142,8 +172,10 @@ function showCard(board, {threadId = null, anchor = null, anchorRect = null, ite
   card.classList.toggle("ct-sheet", isSheet());
   pop.append(card); document.body.append(pop);
   let thread = null, closed = false, settle, created = null, editing = null, confirmDelete = null, picker = null, rect = anchorRect, busy = false;
+  let seen = 0, editBase = null, editPicker = null, pressed = false, stale = false, retry = 0;
+  let sending = null, reached = null, composing = false, editBox = null;
   const done = new Promise(resolve => { settle = resolve; });
-  const draftKey = () => thread ? `thread:${thread.id}` : `new:${board.snapshot?.id}:${JSON.stringify(anchor || {})}:${itemId || ""}`;
+  const draftKey = () => threadId ? `thread:${threadId}` : `new:${board.snapshot?.id}:${JSON.stringify(anchor || {})}:${itemId || ""}`;
   let composer = null;
   // The pin's rect as given, or (when none, or not laid out) the live pin or target on the board.
   const currentRect = () => { const t = thread || (threadId ? {id:threadId} : null); return withMarks(board, t, livePin(t) || pinBox(rect) || liveRect(board, t, anchor)); };
@@ -162,31 +194,39 @@ function showCard(board, {threadId = null, anchor = null, anchorRect = null, ite
     };
     requestAnimationFrame(step);
   }
-  const persist = () => { if (composer) saveDraft(board, draftKey(), composerValue(composer)); };
+  // Only an open card saves: once closed, its box is older than the draft a later card may have saved.
+  const persist = () => { if (composer && !closed) saveDraft(board, draftKey(), {...composerValue(composer), ...(sending ? {sending} : {})}); };
 
-  async function load() {
-    const params = new URLSearchParams({threadId, includeBodies:"true"});
+  async function read() {
+    // A new comment whose answer was lost is looked for under the ID it was sent with. While a message is not
+    // known to have arrived, its first words count, even if it was edited or deleted since. A card that is
+    // opening reads the thread before its draft, so any draft still being sent asks for them.
+    const unsure = sending || Object.values(readDrafts(board)).some(draft => draft.sending);
+    const params = new URLSearchParams({threadId:threadId || sending.id, includeBodies:"true", ...(unsure ? {includeHistory:"true", includeDeleted:"true"} : {})});
     const data = await board.client.get(`/api/feedback?${params}`);
     if (Number.isSafeInteger(data.revision)) board.client.revision = Math.max(board.client.revision || 0, data.revision);
-    thread = data.threads?.[0] || null;
-    if (!thread) throw new Error("This comment is no longer available.");
+    if (!data.threads?.[0]) throw new Error("This comment is no longer available.");
+    return data;
   }
-  async function write(type, data) {
+  // Reads can overlap (a post and a live update); an older one never replaces a newer one.
+  function accept(data) { if (!thread || data.revision >= seen) { thread = data.threads[0]; seen = data.revision; } if (sending && composer && find(sending.id)) clearSent(find(sending.id)); }
+  const find = id => thread && [thread, ...(thread.replies || [])].find(m => m.id === id);
+  function arrive(data) { become(data.threads[0].id); accept(data); }
+  async function load() { accept(await read()); }
+  async function write(type, data, lost = null) {
     if (busy) return null; busy = true; card.setAttribute("aria-busy", "true");
     try {
-      // Thread writes touch only this thread: a revision that moved on elsewhere (an agent
-      // working on the board) is not a conflict, so retry once at the latest revision.
-      const operationId = crypto.randomUUID();
-      let result;
-      try { result = await board.client.write(type, data, {operationId}); }
-      catch (error) {
-        if (error.code !== "WORKSPACE_REVISION_CHANGED" || !Number.isSafeInteger(error.revision)) throw error;
-        board.client.revision = Math.max(board.client.revision || 0, error.revision);
-        result = await board.client.write(type, data, {operationId});
-      }
+      const guarded = ['setCommentStatus','editComment','deleteComment'].includes(type);
+      // An edit is checked against the words it started from, not a newer version that arrived meanwhile.
+      const message = type === 'editComment' && editBase || (data.messageId ? thread.replies?.find(m=>m.id===data.messageId) : thread);
+      const facts = guarded ? commentFacts(thread,message,type === 'setCommentStatus' ? ['status','to'] : ['body','refs','deletedAt']) : null;
+      const result = guarded ? await board.client.guarded(type,data,facts) : await board.client.write(type,data);
       board.onCommentsChanged?.(); board.feedback?.reload?.().catch?.(() => {});
       return result || {};
-    } catch (error) { status(error.message, true); return null; }
+    } catch (error) {
+      if (lost) return await lost(error);
+      status(error.message, true); return null;
+    }
     finally { busy = false; card.removeAttribute("aria-busy"); }
   }
   // Focus the control a message's action opened from (its Edit or Delete), else the composer.
@@ -201,82 +241,176 @@ function showCard(board, {threadId = null, anchor = null, anchorRect = null, ite
       <div class="ct-msg-head"><span class="ct-who">${esc(m.author?.label || "Someone")}</span>${m.author?.kind === "agent" ? '<span class="ct-agent-tag">Agent</span>' : ""}<time datetime="${esc(m.createdAt)}">${esc(when(m.createdAt))}</time>${m.editedAt && !m.deletedAt ? '<span class="ct-edited">edited</span>' : ""}${tools}</div>
       <div class="ct-body" data-body="${esc(m.id)}"></div>${m.changes?.length ? `<div class="ct-changes" data-changes="${esc(m.id)}"><span>Changed</span></div>` : ""}${confirm}</div></article>`;
   }
-  function render() {
-    if (closed) return;
-    picker?.close(); persist();
-    // The render replaces every control: remember which one had focus so it can go to its new copy (never to <body>).
-    const had = card.contains(document.activeElement) ? document.activeElement : null;
-    const hadAct = had?.closest?.("[data-act]"), hadKey = hadAct && {act:hadAct.dataset.act, id:hadAct.dataset.id};
+  // The header and the messages as they are now, as detached elements.
+  function content() {
     const isNew = !thread, st = thread?.status || (thread?.resolved ? "resolved" : "open");
     const target = thread ? targetOf(board, thread) : targetOf(board, {anchor, itemId, targetLabel, boardId:board.snapshot?.id});
     const on = target.gone ? `Was on <b>${esc(target.label)}</b> · deleted` : target.ref ? `On <button type="button" class="ct-on-target" data-act="target">${esc(target.label)}</button>` : "On the board";
     const last = thread?.statusHistory?.at(-1);
     const VERB = {open:"reopened it", sent:"sent it to the agent", working:"is working on it", addressed:"addressed it", question:"asked you", resolved:"resolved it"};
     const activity = last && last.actor && (thread.statusHistory.length > 1 || last.status !== "open") ? `<p class="ct-activity">${esc(last.actor.label)} ${esc(VERB[last.status] || last.status)} · ${esc(when(last.at))}${last.note ? ` — ${esc(last.note)}` : ""}</p>` : "";
-    const messages = thread ? [{...thread, id:thread.id, root:true}, ...(thread.replies || [])].filter(m => !m.deletedAt || m.root) : [];
-    const addressedMine = st === "addressed" || st === "question";
+    const messages = thread ? [{...thread, id:thread.id, root:true}, ...(thread.replies || [])].filter(m => !m.deletedAt || m.root || editing === m.id) : [];
     const decide = st === "addressed" ? `<div class="ct-decide"><button type="button" class="tk-btn tk-sm tk-primary" data-act="looks-good">${ICON.check}<span>Looks good · Resolve</span></button><button type="button" class="tk-btn tk-sm" data-act="not-yet">Not yet</button></div>` : "";
-    const forAgent = isNew ? `<label class="ct-for-agent"><input type="checkbox" data-for-agent ${anchor?.forAgent === false ? "" : "checked"}> For the agent</label>` : "";
-    card.dataset.status = isNew ? "draft" : st;
-    card.innerHTML = `<header class="ct-head">${isNew ? '<b class="ct-title">New comment</b>' : `<span class="ct-state" data-state="${esc(st)}">${esc(STATUS[st] || st)}</span>`}
+    const head = document.createElement("header"), scroll = document.createElement("div"); head.className = "ct-head"; scroll.className = "ct-scroll";
+    head.innerHTML = `${isNew ? '<b class="ct-title">New comment</b>' : `<span class="ct-state" data-state="${esc(st)}">${esc(STATUS[st] || st)}</span>`}
         ${!isNew ? `<button type="button" class="tk-btn tk-icon ct-icon" data-act="toggle" aria-label="${st === "resolved" ? "Reopen" : "Resolve"}" data-tip="${st === "resolved" ? "Reopen" : "Resolve"}">${st === "resolved" ? ICON.reopen : ICON.check}</button>` : ""}
         <button type="button" class="tk-btn tk-icon ct-icon" data-act="close" aria-label="Close" aria-keyshortcuts="Escape" data-tip="Close">${ICON.close}</button>
-        <span class="ct-on">${on}</span></header>
-      <div class="ct-scroll">${target.gone ? '<p class="ct-detached">The thing this was pinned to is gone. The pin stays where it was.</p>' : ""}${activity}${messages.map(m => messageHTML(m, !!m.root)).join("")}${decide}</div>
-      <footer class="ct-foot"><div class="ct-composer" contenteditable="true" role="textbox" aria-multiline="true" aria-label="${isNew ? "Comment" : "Reply"}" data-placeholder="${isNew ? "Comment… type @ to reference" : addressedMine ? "Reply… goes back to the agent" : "Reply… @ to reference"}"></div>
-        <div class="ct-row"><span class="ct-hint ct-keys"><kbd class="tk-kbd" aria-hidden="true">${MOD}↩</kbd> to post</span><span class="ct-status" role="status"></span>${forAgent}<button type="button" class="tk-btn tk-sm tk-primary" data-act="post">${isNew ? "Comment" : "Reply"}</button></div></footer>`;
+        <span class="ct-on">${on}</span>`;
+    scroll.innerHTML = `${target.gone ? '<p class="ct-detached">The thing this was pinned to is gone. The pin stays where it was.</p>' : ""}${activity}${messages.map(m => messageHTML(m, !!m.root)).join("")}${decide}`;
     // bodies and chips (DOM, never HTML from the server)
     for (const m of messages) {
-      const body = card.querySelector(`[data-body="${CSS.escape(m.id)}"]`);
+      const body = scroll.querySelector(`[data-body="${CSS.escape(m.id)}"]`);
       if (editing === m.id) {
         const box = document.createElement("div"); box.className = "ct-composer ct-edit"; box.contentEditable = "true"; box.setAttribute("role", "textbox"); box.setAttribute("aria-label", "Edit message");
         setComposerValue(box, board, m.body, m.refs || []); body.replaceWith(box);
-        const row = document.createElement("div"); row.className = "ct-row"; row.innerHTML = `<span class="ct-hint ct-keys">${MOD}↵ saves · Esc cancels</span><button type="button" class="tk-btn tk-sm" data-act="edit-cancel">Cancel</button><button type="button" class="tk-btn tk-sm tk-primary" data-act="edit-save" data-id="${esc(m.id)}">Save</button>`;
-        box.after(row); attachPicker(box, board); continue;
+        const row = document.createElement("div"); row.className = "ct-row"; row.innerHTML = `<span class="ct-hint ct-keys"><kbd class="tk-kbd" aria-hidden="true">${MOD}↩</kbd> saves · Esc cancels</span><button type="button" class="tk-btn tk-sm" data-act="edit-cancel">Cancel</button><button type="button" class="tk-btn tk-sm tk-primary" data-act="edit-save" data-id="${esc(m.id)}">Save</button>`;
+        box.after(row); continue;
       }
       if (m.deletedAt) { body.innerHTML = '<span class="ct-gone">Comment deleted</span>'; continue; }
       // A pointing message (pointing-mode.js) shows its sentence with numbered mark chips, and its marks on the board.
       body.append(m.root && thread.pointing ? pointingBody(board, thread) : renderBody(board, m.body, m.refs || []));
-      if (m.root && thread.pointing) showPointing(board, thread);
-      const ch = card.querySelector(`[data-changes="${CSS.escape(m.id)}"]`);
+      const ch = scroll.querySelector(`[data-changes="${CSS.escape(m.id)}"]`);
       if (ch) for (const c of m.changes) ch.append(chipElement({...c, label:chipLabel(board, c)}, {state:refState(board, c)}));
     }
-    composer = card.querySelector(".ct-composer:not(.ct-edit)");
+    return {head, scroll, status:isNew ? "draft" : st, placeholder:isNew ? "Comment… type @ to reference" : st === "addressed" || st === "question" ? "Reply… goes back to the agent" : "Reply… @ to reference"};
+  }
+  // Built once. From then on the reply box is never replaced: update() changes what is around it.
+  function render() {
+    if (closed) return;
+    const next = content();
+    const forAgent = !thread ? `<label class="ct-for-agent"><input type="checkbox" data-for-agent ${anchor?.forAgent === false ? "" : "checked"}> For the agent</label>` : "";
+    card.innerHTML = `<footer class="ct-foot"><div class="ct-composer" contenteditable="true" role="textbox" aria-multiline="true"></div>
+        <div class="ct-row"><span class="ct-hint ct-keys"><kbd class="tk-kbd" aria-hidden="true">${MOD}↩</kbd> to post</span><span class="ct-status" role="status"></span>${forAgent}<button type="button" class="tk-btn tk-sm tk-primary" data-act="post"></button></div></footer>`;
+    composer = card.querySelector(".ct-composer");
+    card.prepend(next.head, next.scroll); dress(next);
+    if (thread?.pointing) showPointing(board, thread);
+    const box = draftKey();
+    board.typed?.claimLeft((id, {at, ...value}) => id === `comment:${box}` && !readDrafts(board)[box] && (saveDraft(board, box, value), true));
+    if (thread) settleDrafts(board, threadId, find);
     const saved = readDrafts(board)[draftKey()];
-    if (saved) setComposerValue(composer, board, saved.text, saved.refs);
+    if (saved) { setComposerValue(composer, board, saved.text, saved.refs); sending = saved.sending ? {id:saved.sending.id, texts:sentTexts(saved.sending)} : null; }
     picker = attachPicker(composer, board, {onChange:persist});
-    composer.addEventListener("input", persist);
-    if (had && !card.contains(document.activeElement)) {
-      const same = hadKey && [...card.querySelectorAll("[data-act]")].find(el => el.dataset.act === hadKey.act && el.dataset.id === hadKey.id && !el.disabled);
-      (same || composer)?.focus({preventScroll:true});
-    }
+    composer.addEventListener("beforeinput", () => changing());
+    composer.addEventListener("input", () => { changing({}); persist(); });
+    composer.addEventListener("compositionstart", () => { composing = true; });
+    composer.addEventListener("compositionend", () => { composing = false; setTimeout(() => { if (reached && !composing && !closed) clearSent(reached); }, 0); });
     settlePlace();
   }
-  async function post() {
-    if (busy || composerEmpty(composer)) return;
-    const {text, refs} = composerValue(composer);
-    if (!thread) {
-      const forAgent = card.querySelector("[data-for-agent]")?.checked;
-      const target = targetOf(board, {anchor, itemId, targetLabel, boardId:board.snapshot?.id});
-      const result = await write("addComment", {boardId:board.snapshot.id, ...(itemId ? {itemId} : {}), ...(anchor ? {anchor:cleanAnchor(anchor)} : {}),
-        author:actor, body:text, refs, ...(forAgent ? {to:{kind:"agent"}} : {}), ...(targetLabel ? {targetLabel:String(targetLabel).slice(0, 120)} : target.ref && anchor?.decorationId ? {targetLabel:target.label.slice(0, 120)} : {})});
-      if (!result) return;
-      saveDraft(board, draftKey(), null);
-      threadId = created = result.threadId || result.result?.threadId;
-      card.dataset.commentCard = threadId; card.setAttribute("aria-label", "Comment thread");
-      onCreated?.(threadId);
-    } else {
-      const result = await write("replyComment", {threadId:thread.id, author:actor, body:text, refs});
-      if (!result) return;
-      saveDraft(board, draftKey(), null);
-    }
-    composer.replaceChildren();
-    await reload(); composer?.focus();
+  // What the state and the open message edit mean for the rest of the card.
+  function dress(next) {
+    const label = thread ? "Reply" : "Comment", button = card.querySelector('[data-act="post"]');
+    card.dataset.status = next.status; composer.dataset.placeholder = next.placeholder; composer.setAttribute("aria-label", label);
+    if (button.textContent !== label) button.textContent = label;
+    if (thread) card.querySelector(".ct-for-agent")?.remove();
+    const box = card.querySelector(".ct-edit");
+    // The edit box keeps its place among the messages (update() goes around it), so its @ menu lives beside them.
+    if (box !== editBox) { editPicker?.remove(); editBox = box; editPicker = box && attachPicker(box, board, {host:card}); }
   }
-  async function reload() { try { await load(); render(); } catch (error) { status(error.message, true); } }
+  // What changed elsewhere goes into the open card in place: the reply box, an edit in progress, the
+  // focus and the reading position are left alone, and only what differs is touched.
+  function update() {
+    const scroll = card.querySelector(".ct-scroll"); if (closed || !scroll) return;
+    const focused = card.contains(document.activeElement) ? document.activeElement : null, next = content();
+    const messages = () => [...scroll.querySelectorAll(".ct-msg")], known = new Set(messages().map(el => el.dataset.msg));
+    const top = scroll.scrollTop, atEnd = top + scroll.clientHeight >= scroll.scrollHeight - 4;
+    const reading = top > 0 && messages().find(el => el.offsetTop + el.offsetHeight > scroll.offsetTop + top), offset = reading && reading.offsetTop - top;
+    reconcileChildren(card.querySelector(".ct-head"), next.head); reconcileChildren(scroll, next.scroll);
+    dress(next);
+    // At the end of the thread, a new message comes into view from its first line; further up, or with a
+    // message being edited, nothing moves.
+    const added = messages().find(el => !known.has(el.dataset.msg));
+    if (atEnd && added && !editing) scroll.scrollTop = added.offsetTop - scroll.offsetTop; else if (reading?.isConnected) scroll.scrollTop = reading.offsetTop - offset;
+    if (thread?.pointing) showPointing(board, thread);
+    // The card grows where it is; it is placed again only when its pin has come under it.
+    const box = card.getBoundingClientRect(), pin = !card.classList.contains("ct-sheet") && livePin(thread);
+    if (pin && overlaps(box, pin)) settlePlace();
+    if (focused && !focused.isConnected) { card.tabIndex = -1; card.focus({preventScroll:true}); }
+  }
+  // After something the person did: the last message's outcome goes, and the card shows the new state.
+  function redraw() { status(""); update(); }
+  // The caret goes to a box, where it was or at the end of the text, unless the person is typing somewhere.
+  function focusBox(box) {
+    if (closed || !box || document.activeElement?.closest?.('input,textarea,select,[contenteditable="true"]')) return;
+    const s = getSelection(), inside = s.rangeCount && box.contains(s.anchorNode);
+    box.focus({preventScroll:true}); if (!inside) caretToEnd(box);
+  }
+  // A card that opens with saved words goes on after them.
+  function openBox() { composer.focus({preventScroll:true}); if (!composerEmpty(composer)) { caretToEnd(composer); composer.scrollTop = composer.scrollHeight; } }
+  // Something changed on the board. A press on the card finishes first, so its click lands. A failed
+  // read is tried once more; after that the next change brings the card up to date.
+  async function refresh(again = true) {
+    clearTimeout(retry); if (closed) return;
+    let data = null;
+    if (threadId || sending) try { data = await read(); } catch (error) { if (threadId) console.warn("Comment unavailable:", error.message); if (again && !closed) retry = setTimeout(() => refresh(false), 1500); return; }
+    if (pressed) { stale = true; return; }
+    if (data && !closed) arrive(data);
+    update();
+  }
+  const release = () => { if (!pressed) return; pressed = false; setTimeout(() => { if (stale && !pressed) { stale = false; refresh(); } }, 0); };
+  // An edit about to touch the words being sent: they are no longer what was sent.
+  function changing(options = {before:true}) { if (sending) sending.texts = sending.texts.filter(text => startsWithSent(composer, text, options)); }
+  // The message being sent is on the server: only what was typed after it stays in the box and the draft.
+  // Text being composed (an input method, dictation) is left alone until it is finished.
+  function clearSent(message) {
+    if (!sending) { reached = null; return; }
+    reached = message; if (composing) return;
+    const posted = postedText(message, sending.texts); if (posted) dropSent(composer, posted);
+    sending = reached = null;
+    status(""); picker?.find(); persist();
+  }
+  async function post() {
+    if (reached) clearSent(reached);
+    if (reached || busy || composerEmpty(composer)) return; // reached: sent words wait for the input method
+    if (inFlight.has(sending?.id)) return status("Still sending…");
+    let part = composerValue(composer);
+    while (part?.text) part = await deliver(part);
+  }
+  // Sends one message. When an earlier attempt turns out to have arrived, nothing was added: returns the
+  // part of this one that is not posted yet.
+  async function deliver({text, refs}) {
+    const before = sending?.texts || [], again = !!sending, id = sending?.id || `${threadId ? "reply" : "comment"}-${crypto.randomUUID()}`;
+    sending = {id, texts:[...before.filter(sent => sent !== text), ...(startsWithSent(composer, text) ? [text] : [])]}; persist(); inFlight.add(id);
+    let result; try { result = await send(id, text, refs, again); } finally { inFlight.delete(id); }
+    if (!result) return null;
+    const message = result.earlier || {body:text};
+    // Closed meanwhile: a card opened since then, or the saved draft, holds the words.
+    if (closed) { current?.posted(id, message); settleDrafts(board, threadId, posted => posted === id && message); return null; }
+    if (sending?.id === id) clearSent(message);
+    // Edited since, with its first words not at hand: taken as posted rather than sent twice.
+    const rest = result.earlier && !reached && (message.editHistory || !message.editedAt) ? without(board, {text, refs}, postedText(message, [...before, text])) : null;
+    if (rest?.text) return rest;
+    focusBox(composer);
+    await reload();
+    return null;
+  }
+  async function send(id, text, refs, again) {
+    // An answer that failed says little about the message: it may be there, from this attempt or an earlier one.
+    const lost = async error => {
+      if (!find(id) && again && error.conflict && !closed) try { arrive(await read()); } catch {}
+      const earlier = find(id); if (earlier) return {earlier};
+      (closed ? current : self)?.failed(id, error, again); return null;
+    };
+    if (threadId) return write("replyComment", {threadId, id, author:actor, body:text, refs}, lost);
+    const forAgent = card.querySelector("[data-for-agent]")?.checked;
+    const target = targetOf(board, {anchor, itemId, targetLabel, boardId:board.snapshot?.id});
+    const result = await write("addComment", {boardId:board.snapshot.id, ...(itemId ? {itemId} : {}), ...(anchor ? {anchor:cleanAnchor(anchor)} : {}),
+      id, author:actor, body:text, refs, ...(forAgent ? {to:{kind:"agent"}} : {}), ...(targetLabel ? {targetLabel:String(targetLabel).slice(0, 120)} : target.ref && anchor?.decorationId ? {targetLabel:target.label.slice(0, 120)} : {})}, lost);
+    if (result) become(id);
+    return result;
+  }
+  // The new comment is on the server: this is its thread's card from now on.
+  function become(id) {
+    if (threadId) return;
+    if (!closed) saveDraft(board, draftKey(), null);
+    threadId = created = id; persist();
+    card.dataset.commentCard = threadId; card.setAttribute("aria-label", "Comment thread");
+    onCreated?.(threadId);
+  }
+  async function reload() { if (closed) return; try { await load(); redraw(); } catch (error) { status(error.message, true); } }
   async function setStatus(statusValue) {
     const result = await write("setCommentStatus", {threadId:thread.id, actor, status:statusValue});
     if (result) await reload();
+    if (editing) focusBox(editBox);
     return result;
   }
 
@@ -288,12 +422,12 @@ function showCard(board, {threadId = null, anchor = null, anchorRect = null, ite
     if (act === "target") { const t = targetOf(board, thread || {anchor, itemId, boardId:board.snapshot?.id}); if (t.ref) board.revealRef?.(t.ref); return; }
     if (act === "toggle") { await setStatus(card.dataset.status === "resolved" ? "open" : "resolved"); return; }
     if (act === "looks-good") { await setStatus("resolved"); return; }
-    if (act === "not-yet") { await setStatus("open"); composer?.focus(); return; }
-    if (act === "edit") { editing = id; confirmDelete = null; render(); const box = card.querySelector(".ct-edit"); box?.focus(); caretToEnd(box); return; }
-    if (act === "edit-cancel") { const was = editing; editing = null; render(); focusAct("edit", was); return; }
+    if (act === "not-yet") { await setStatus("open"); focusBox(composer); return; }
+    if (act === "edit") { editing = id; editBase = [thread, ...(thread.replies || [])].find(m => m.id === id); confirmDelete = null; redraw(); editBox?.focus(); caretToEnd(editBox); return; }
+    if (act === "edit-cancel") { const was = editing; editing = null; redraw(); focusAct("edit", was); return; }
     if (act === "edit-save") return saveEdit(id);
-    if (act === "delete") { confirmDelete = id; editing = null; render(); card.querySelector('[data-act="delete-yes"]')?.focus(); return; }
-    if (act === "delete-no") { const was = confirmDelete; confirmDelete = null; render(); focusAct("delete", was); return; }
+    if (act === "delete") { confirmDelete = id; editing = null; redraw(); card.querySelector('[data-act="delete-yes"]')?.focus(); return; }
+    if (act === "delete-no") { const was = confirmDelete; confirmDelete = null; redraw(); focusAct("delete", was); return; }
     if (act === "delete-yes") {
       const result = await write("deleteComment", {threadId:thread.id, ...(id !== thread.id ? {messageId:id} : {}), actor});
       if (!result) return;
@@ -303,11 +437,15 @@ function showCard(board, {threadId = null, anchor = null, anchorRect = null, ite
     }
   });
   async function saveEdit(id) {
-    const box = card.querySelector(".ct-edit"); if (!box || composerEmpty(box)) return;
-    const {text, refs} = composerValue(box);
+    const box = editBox; if (!box || composerEmpty(box)) return;
+    const {text, refs} = composerValue(box), saved = JSON.stringify({text, refs});
     const result = await write("editComment", {threadId:thread.id, ...(id !== thread.id ? {messageId:id} : {}), actor, body:text, refs});
     if (!result) return;
-    editing = null; await reload();
+    // Words typed while it was saving stay in the open edit, which now starts from the saved version.
+    const more = box === editBox && JSON.stringify(composerValue(box)) !== saved;
+    if (more) editBase = {...editBase, body:text, refs}; else if (box === editBox) editing = null;
+    await reload();
+    if (more) status("Saved. What you typed since then is not saved yet.");
   }
   // Keys: ⌘↵ posts or saves. Nothing typed here reaches the board's shortcuts (the board's own handlers also step
   // aside for role=dialog); Escape is left to the popover, which peels one layer at a time (see openchange below).
@@ -321,10 +459,13 @@ function showCard(board, {threadId = null, anchor = null, anchorRect = null, ite
   card.addEventListener("paste", event => {
     const target = event.target.closest?.(".ct-composer"); if (!target) return;
     event.preventDefault(); event.stopPropagation();
+    if (target === composer) changing();
     document.execCommand("insertText", false, event.clipboardData?.getData("text/plain") || "");
   });
   for (const type of ["copy", "cut"]) card.addEventListener(type, event => event.stopPropagation());
   bindChips(card, board);
+  card.addEventListener("pointerdown", event => { if (event.button === 0) pressed = true; }, true);
+  for (const type of ["pointerup", "pointercancel", "contextmenu"]) addEventListener(type, release, true);
   const onResize = () => { card.classList.toggle("ct-sheet", isSheet()); settlePlace(); };
   addEventListener("resize", onResize);
   // Focus goes back to the pin the card came from when it closes (the popover's rule: the trigger, else whatever had
@@ -349,28 +490,39 @@ function showCard(board, {threadId = null, anchor = null, anchorRect = null, ite
   pop.addEventListener("openchange", event => {
     if (event.detail.value) return;
     if (event.detail.reason === "escape-key") {
-      if (picker?.open || (pickerEscape && event.detail.event === pickerEscape)) { event.preventDefault(); return; }
-      if (editing) { event.preventDefault(); const was = editing; editing = null; render(); focusAct("edit", was); return; }
-      if (confirmDelete) { event.preventDefault(); const id = confirmDelete; confirmDelete = null; render(); focusAct("delete", id); return; }
+      if (picker?.open || editPicker?.open || (pickerEscape && event.detail.event === pickerEscape)) { event.preventDefault(); return; }
+      if (editing) { event.preventDefault(); const was = editing; editing = null; redraw(); focusAct("edit", was); return; }
+      if (confirmDelete) { event.preventDefault(); const id = confirmDelete; confirmDelete = null; redraw(); focusAct("delete", id); return; }
     }
     finish();
   });
-  card.addEventListener("keydown", event => { if (event.key === "Escape" && picker?.open) pickerEscape = event; }, true);
+  card.addEventListener("keydown", event => { if (event.key === "Escape" && (picker?.open || editPicker?.open)) pickerEscape = event; }, true);
 
   function finish() {
-    if (closed) return; closed = true;
-    persist(); picker?.close();
+    if (closed) return;
+    persist(); closed = true;
+    if (reached && sending) settleDrafts(board, threadId, id => id === sending.id && reached);
+    picker?.close(); editPicker?.close(); clearTimeout(retry);
     removeEventListener("resize", onResize);
+    for (const type of ["pointerup", "pointercancel", "contextmenu"]) removeEventListener(type, release, true);
     if (current?.card === card) current = null;
     if (threadId) hidePointing(board, threadId);
     returnFocus(); setTimeout(() => pop.remove(), 600);
     settle({created, threadId});
   }
   function close() { if (closed) return; pop.api?.close?.({reason:"imperative"}); finish(); }
-  current = {card, close, get threadId() { return threadId; }};
+  // How a message ended that this card shows as being sent, perhaps from an earlier card. A first attempt
+  // that was refused is certain; otherwise the words may have arrived, or still arrive, and a read will tell.
+  function failed(id, error, again) {
+    if (sending?.id !== id) return;
+    status(again && error.conflict && !error.code ? "Couldn't check whether this was already posted. Try again." : error.message, true);
+    if (error.rejected && !again) { sending = reached = null; persist(); } else refresh();
+  }
+  function posted(id, message) { if (sending?.id !== id) return; if (threadId) clearSent(message); else refresh(); }
+  const self = current = {card, close, refresh:() => refresh(), failed, posted, get threadId() { return threadId; }};
 
   // The popover shows a frame after open(); focus the composer as soon as it can take it.
-  const focusFirst = (tries = 0) => { if (closed) return; composer?.focus({preventScroll:true}); if (document.activeElement !== composer && tries < 30) requestAnimationFrame(() => focusFirst(tries + 1)); };
+  const focusFirst = (tries = 0) => { if (closed) return; if (composer) openBox(); if (document.activeElement !== composer && tries < 30) requestAnimationFrame(() => focusFirst(tries + 1)); };
   (async () => {
     await defined("ui-popover");
     if (closed) return;
@@ -378,11 +530,14 @@ function showCard(board, {threadId = null, anchor = null, anchorRect = null, ite
     if (threadId) {
       card.innerHTML = '<p class="ct-loading">Loading comment…</p>';
       load().then(() => { render(); focusFirst(); }).catch(error => { card.innerHTML = `<p class="ct-loading" role="alert">${esc(error.message)}</p>`; });
-    } else { render(); focusFirst(); }
+    } else { render(); focusFirst(); if (sending) refresh(); }
   })();
   return done;
 }
+/** Bring the open card up to date after a change elsewhere. */
+export function refreshThreadCard() { return current?.refresh(); }
 export function openThreadId() { return current?.threadId || null; }
 
+const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 function cleanAnchor(anchor) { const {forAgent, ...rest} = anchor || {}; return rest; }
 function caretToEnd(el) { if (!el) return; const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }

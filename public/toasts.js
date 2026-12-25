@@ -1,4 +1,4 @@
-// Toasts: one UI SDK toast region per page, where the old status node sat (bottom centre).
+// Toasts: one UI SDK toast region per page, just under the top bar (workspace.css).
 // toast(message, options) is the whole API; it is synchronous to callers and returns the toast's id.
 // Stacking (three visible), timers that pause while the pointer or focus is in the stack or the window is inactive,
 // F6 to reach the newest toast, Escape to dismiss it, swipe, a close button and announcements come from the SDK.
@@ -24,7 +24,7 @@ function ensure() {
     if (!region) {
       region = document.createElement('ui-toast-region');
       region.className = 'workspace-toasts';
-      region.setAttribute('side', 'bottom');
+      region.setAttribute('side', 'top');
       region.setAttribute('align', 'center');
       region.setAttribute('aria-label', 'Notifications');
       const template = document.createElement('template');
@@ -38,9 +38,13 @@ function ensure() {
   return ready;
 }
 
-/** Show a toast. Options are UI SDK's: type, action {label, onAction}, duration, id, priority, onDismiss. */
-export function toast(message, options = {}) {
+/** Show a toast. Options are UI SDK's: type, action {label, onAction}, duration, id, priority, onDismiss.
+ *  Upstream's callers name the button and what it does apart (`action: 'Undo', run`), with `seconds` for how long. */
+export function toast(message, {run, seconds, ...options} = {}) {
   if (!message) return null;
+  if (typeof options.action === 'string') {
+    options = {...options, duration: options.duration ?? (seconds || 12) * 1000, action: {label: options.action, onAction: () => run?.()}};
+  } else if (seconds) options = {...options, duration: options.duration ?? seconds * 1000};
   const id = options.id || `toast-${++sequence}`;
   ensure().then(t => t(String(message), { duration: DURATION, ...options, id })).catch(error => console.error('toast', error));
   return id;

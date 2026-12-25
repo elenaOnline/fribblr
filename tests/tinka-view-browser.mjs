@@ -79,7 +79,7 @@ try{
  ok(await page.locator('#reader-view-back').isHidden(),'Back is hidden before any fit');
  eq(await page.evaluate(()=>document.activeElement?.id),'reader-stage','Opening leaves focus on fribblr, not inside the content');
  const fitted=await plane();
- eq(fitted.zoom,1,'A Fit-size window opens at 100%');
+ eq([fitted,await page.locator('#reader-window').getAttribute('data-size')],[{zoom:1,x:0,y:0},'fill'],'An HTML item opens filling its window at 100%');
  const winBox=await page.locator('#reader-window').boundingBox(),pillBox=await page.locator('#reader-dialog .zoom-pill').boundingBox();
  ok(winBox.x>=0&&pillBox.y+pillBox.height<=900,'The resource fits the canvas and its floating pill remains reachable');
  eq(await page.locator('#reader-window').evaluate(e=>getComputedStyle(e).resize),'none','The resource surface has no outer resize corner in Fit');
@@ -110,17 +110,19 @@ try{
  eq([header1.height,header1.width],[header0.height,header0.width],'The header keeps its size: the page itself never zooms');
  eq(await page.evaluate(()=>visualViewport.scale),1,'No page zoom');
  eq(await page.locator('#reader-zoom-toggle').textContent(),`${Math.round(z2.zoom*100)}%`,'The % readout follows the canvas');
- // Fit returns to the fitted view; Back returns to the zoom before it, then goes away.
+ // Fit returns to the fitted view (uncapped Fit width); Back returns to the zoom before it, then goes away.
  await page.locator('#reader-fit').click();
- eq(await plane(),fitted,'Fit returns to the fitted view');
+ const savedFit={zoom:stage.width/1000,x:0,y:0};
+ const fitNow=await plane();ok(Math.abs(fitNow.zoom-savedFit.zoom)<1e-4&&fitNow.x===0&&fitNow.y===0,`Fit returns to the fitted saved-size view: ${JSON.stringify(fitNow)}`);
  ok(await page.locator('#reader-view-back').isVisible(),'Back appears after a fit');
  await page.locator('#reader-view-back').click();await page.waitForTimeout(40);
  const back=await plane();ok(Math.abs(back.zoom-z2.zoom)<1e-6&&Math.abs(back.x-z2.x)<1,'Back restores the view before the fit (instantly with reduced motion)');
  ok(await page.locator('#reader-view-back').isHidden(),'Back goes away once used');
+ eq(await page.locator('#reader-window').getAttribute('data-size'),'fill','Zooming kept the page filled (⌘+), and Back returns to it');
  await page.locator('#reader-stage').focus();await page.keyboard.press('f');
- eq((await plane()).zoom,1,'F fits too');
+ ok(Math.abs((await plane()).zoom-stage.width/1000)<1e-4,'F fits too');
  await page.keyboard.press('Shift+Digit0');eq((await plane()).zoom,1,'Shift-0 is 100%');
- await page.keyboard.press('=');ok((await plane()).zoom>1.2,'+ zooms in');await page.keyboard.press('Shift+Digit1');eq((await plane()).zoom,1,'Shift-1 fits');
+ await page.keyboard.press('=');ok((await plane()).zoom>1.15,'+ zooms in to Fit page stop');await page.keyboard.press('=');ok((await plane()).zoom>1.2,'+ continues past it');await page.keyboard.press('Shift+Digit1');ok(Math.abs((await plane()).zoom-stage.width/1000)<1e-4,'Shift-1 fits');
 
  // (3) The path (a UI SDK menu): a press shows where you are and the neighbours; Escape closes it; it stays open while the pointer leaves.
  await page.locator('#reader-path').click();
@@ -196,6 +198,7 @@ try{
  await page.screenshot({path:path.join(evidence,'tinka-view-1440-light-inspector.png')});
  eq(await info.getByRole('button',{name:'More…',exact:true}).count(),0,'Inspector does not nest its actions');
  const action=label=>info.getByRole('button',{name:label});
+ await action('Copy for an agent').waitFor(); // appears once the file is found
  for(const label of ['Add board…','Edit details…','Move to another board…','Also show on another board…','Feature on Product…','Vote…','Copy for an agent','Reload content','Keyboard shortcuts'])ok(await action(label).isVisible(),`Inspector offers ${label}`);
  await action('Move to another board…').click();
  await page.locator('.workspace-dialog:is([open],[data-open])').waitFor();ok(true,'Move to board… opens its dialog');
@@ -221,11 +224,11 @@ try{
  await page.locator('#reader-stage').focus();
  await page.keyboard.press(`${chord}+ArrowUp`);await page.locator('#reader-dialog').waitFor({state:'hidden'});checks++;
  ok(/^(#round-|$)/.test(new URL(page.url()).hash),'Up returns to the board');
- eq(await historyLength(),h0+1,'Up adds one entry, so browser Back reopens the last item');
+ eq(await historyLength(),h0+2,'Choosing a version (6) and going up each add one entry, so browser Back reopens the last item');
  await page.goBack();await page.locator('#reader-dialog[open]').waitFor();await waitName('Starter kit');checks++;
  await page.locator('#reader-stage').focus();
  await page.keyboard.press(`${chord}+ArrowDown`);await page.waitForURL(/\/boards\/kit-parts\/\?from=lab/);checks++;
- eq(boardHistory+3,await historyLength(),'Opening, up and down are the only history entries');
+ eq(boardHistory+3,await historyLength(),'Opening, choosing a version and going down are the only history entries (Back dropped the way up)');
 
  // (8) The path goes up a level and to an ancestor.
  await openLab();await openItem(bold.placementIds[0]);
@@ -276,7 +279,8 @@ try{
  const stepperX=()=>page.evaluate(()=>['reader-previous','reader-count','reader-next'].map(id=>Math.round(document.getElementById(id).getBoundingClientRect().x)));
  const x0=await stepperX();
  // A ring is an outline or the canvas's inset shadow.
- const ring=selector=>page.evaluate(sel=>{const e=document.querySelector(sel),c=getComputedStyle(e);return (c.outlineStyle!=='none'&&parseFloat(c.outlineWidth)>0)||c.boxShadow!=='none';},selector);
+ // A ring is an outline, or an inner line in the focus blue; a key's own edges are shadows too.
+ const ring=selector=>page.evaluate(sel=>{const e=document.querySelector(sel),c=getComputedStyle(e),probe=document.createElement('i');probe.style.color='var(--mark-blue)';e.append(probe);const blue=getComputedStyle(probe).color;probe.remove();return (c.outlineStyle!=='none'&&parseFloat(c.outlineWidth)>0)||c.boxShadow.includes(blue);},selector);
  eq(await page.evaluate(()=>getComputedStyle(document.getElementById('reader-stage')).backgroundImage),'none','The opened item\'s canvas is Plain, like a board nobody chose a background for');
  const titleOf=i=>grabby[i]&&(i%2?`Step ${i+1}`:`Step ${i+1}: a much longer title that keeps going and going so the header has to truncate it somewhere`);
  ok(!(await contentFocused()),'Opening keeps focus with fribblr although the content focuses itself');
@@ -307,7 +311,8 @@ try{
  const popOpen=()=>page.locator('#reader-path-pop').isVisible();
  await page.locator('#reader-path').click();ok(await popOpen(),'The title opens the path');
  const wb=await page.locator('#reader-window').boundingBox();
- const outside={x:wb.x+wb.width-24,y:wb.y+wb.height-24};
+ // A filled page reaches under the pill at the lower right, so click its lower left.
+ const outside={x:wb.x+24,y:wb.y+wb.height-24};
  eq(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.id,outside),'active-reader','The click-away point hits content rather than a path row');
  await page.mouse.click(outside.x,outside.y);await page.waitForTimeout(250);
  ok(!(await popOpen()),'A click on the content closes the path');
@@ -326,7 +331,7 @@ try{
  {const count=await page.locator('#reader-count').textContent();await page.locator('#reader-path').click();await page.keyboard.press(`${chord}+ArrowLeft`);await page.waitForTimeout(200);
  ok(await popOpen()&&await page.locator('#reader-count').textContent()===count,'While the path (a menu) is open its keys stay with it: the step chord does not step');}
  await page.keyboard.press('Escape');
- ok(!(await ring('#reader-stage'))&&!(await ring('#reader-path')),'No ring on the canvas or title after the path closes');
+ ok(!(await ring('#reader-stage'))&&await ring('#reader-path'),'After an arrow key the title it returned to shows the ring, and the canvas none');
  // A board given Dots shows the same quiet dots in its opened Tinka.
  await page.locator('#reader-stage').focus();await page.keyboard.press('Escape');await page.locator('#reader-dialog').waitFor({state:'hidden'});
  await page.locator('#zoom-menu-toggle').click();await page.locator('#zoom-menu [data-canvas-pattern="dots"]').click();await page.keyboard.press('Escape');

@@ -16,7 +16,7 @@ node /absolute/app/cli.mjs workspace show --config /absolute/config.json
 
 Dry-run is the default; only `--apply` writes. `workspace init` is an alias that also initializes a project with zero legacy boards. Back up the external boards, complete workspace metadata and resource folders before applying. Conversion retains original manifests, files, review notes and build history, including orphan feedback and revision lineage. It preserves legacy board IDs and records original round/concept keys on migrated items. Repeated conversion is safe and does not create duplicate migrated identities. Inspect the migration report before accepting it. After conversion, the canonical store owns organization, revisions, build state and feedback. Original board manifests, notes and AGENTS guides are preserved historical sources; editing them does not update migrated metadata. Detect the enabled workspace with GET `/api/workspace` or `workspace show`, then follow this schema 2 contract even when an older board guide says to edit rounds or notes directly. Prototype HTML/assets remain live editable resources.
 
-CLI and HTTP share a locked transaction store, journal recovery and revision checks. Reopening the store rolls an interrupted journal forward after lock ownership is established. A lock is reclaimed automatically only when its recorded owner is provably dead. A crash before owner metadata is written, unverifiable ownership, or an orphan recovery guard fails closed with 409 instead of breaking a lock after a timeout. Stop and verify all server/CLI writers for this workspace before manual recovery; inspect and archive or rename only the orphan lock/guard metadata, preserving the complete workspace and `pending.json`, then reopen to apply the journal. This is redo recovery, not a guarantee against every crash or power-loss scenario. Back up and restore the complete metadata directory, rather than selected JSON files. For rollback to the unchanged legacy folders, stop only this instance, move the metadata directory to a recoverable archive outside its configured workspaceRoot, and restart. Graph-only items and later canonical feedback reappear when that metadata archive is restored. App replacement and data conversion are separate actions.
+CLI and HTTP share a locked transaction store, journal recovery and revision checks. Reopening the store rolls an interrupted journal forward after lock ownership is established. A lock is reclaimed automatically only when its recorded owner is provably dead; a crash while the owner metadata was being written still records the owner, in the name of the unfinished file. A lock folder with nothing in it, unverifiable ownership, or an orphan recovery guard fails closed with 409 instead of breaking a lock after a timeout. Stop and verify all server/CLI writers for this workspace before manual recovery; inspect and archive or rename only the orphan lock/guard metadata, preserving the complete workspace and `pending.json`, then reopen to apply the journal. This is redo recovery, not a guarantee against every crash or power-loss scenario. Back up and restore the complete metadata directory, rather than selected JSON files. For rollback to the unchanged legacy folders, stop only this instance, move the metadata directory to a recoverable archive outside its configured workspaceRoot, and restart. Graph-only items and later canonical feedback reappear when that metadata archive is restored. App replacement and data conversion are separate actions.
 
 ### Items, resources and children
 
@@ -478,7 +478,7 @@ For detailed visual comparisons, supply the actual viewport and readable placeme
 size rather than squeezing a design into a 320-wide card. Leave 40–60 board units
 between adjacent previews and check the saved layout at natural zoom.
 
-`updatePlacement` patches `x,y,width,height,z,presentation`. Presentation is local to a placement: omit it or use `{"mode":"card"}` for the original card; use `{"mode":"icon"}` for a compact icon, or `{"mode":"panel","viewport":{"width":360,"height":650}}` to show a full HTML/image design viewport, fitted without cropping. Viewport dimensions are integers from 40 to 10000; the default is 1000×720. Placement width/height include the compact caption. For a 360×650 design at natural size, use width 388 and height 704 (14-unit host insets plus the 40-unit title row). Existing saved geometry is never enlarged; its complete viewport continues to fit without cropping. Canvas starts at 100% and scrolls naturally; Grid retains panel dimensions for comparison. The tile's ⋯ menu groups Open experiment, Handoff when available, Notes and Remove from board; Details…, right-click Details… or Cmd/Ctrl-I opens the nonmodal right-side Inspector with canonical notes, feedback, Full preview / Compact card / Icon appearance choices, paper swatches and readable created/edited dates. Appearance is placement-local. The optional `presentation.paper` is a hexadecimal color (`#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`); omission retains the default paper. When changing appearance, preserve existing `viewport` and `paper` values as appropriate: `updatePlacement` replaces the supplied presentation object. Canvas tiles resize at their selected edges and corners. Arrow keys resize a tile when its resize grip is focused. Exact geometry remains available through 'updatePlacement'. Full preview uses a supplied preview image when available, with the same uncropped sizing as an HTML fallback; the primary content and canonical identity stay unchanged. The same canonical item may have a card reference elsewhere; notes, stars, revisions and reader behavior stay shared. `createItem.placement` accepts the same presentation field. `updateBoard` patches `title,description,reviewOrder,decorations,background`; `background.resource` is a named-root reference. Decorations are board-local presentation metadata. Text, region and line decorations retain `id,type,x,y,width,height,color,text`. A line may additionally set boolean `endArrow`, `flipX` and `flipY`: `endArrow:true` adds the arrowhead at its end, while the flips reverse the horizontal and vertical start/end orientation within its positive-size bounding box. A line may also set boolean `startArrow` (arrowhead at its start) and `dashed`, `route` (`straight`, `elbow` or `curved`) and `thickness` (`thin`, `medium` or `thick`); absence keeps a straight, medium, solid line. Text and region decorations may set `textSize` (`small`, `medium` or `large`) and `textAlign` (`left`, `center` or `right`); absence keeps their default size and alignment. Absent flags preserve ordinary lines. The Add menu offers Text, Colored region and Arrow, with direct on-board editing controls. Ordinary lines remain supported decoration metadata. `updateItem` changes title, description, content, preview, revisions or build metadata. An item may carry an optional short display `number` (for example `"07"`, at most 8 characters shown); migrated items keep their legacy concept number. When present it appears on the tile and continues inside: the reader title, the browser title and, for a board-owning item, the child board's top bar ("07 · Columns give way"). fribblr never invents numbers. Review is `{"type":"review","itemId":"opening-idea","patch":{"note":"Try a shorter introduction.","star":true}}`. `status --board BOARD ITEM_ID reserved|building|review|ready [MESSAGE]` also updates canonical build state; migrated `ROUND/CONCEPT` keys remain accepted.
+`updatePlacement` patches `x,y,width,height,z,presentation`. Presentation is local to a placement: omit it or use `{"mode":"card"}` for the original card; use `{"mode":"icon"}` for a compact icon, or `{"mode":"panel","viewport":{"width":360,"height":650}}` to show a full HTML/image design viewport, fitted without cropping. Viewport dimensions are integers from 40 to 10000; the default is 1000×720. Placement width/height include the compact caption. For a 360×650 design at natural size, use width 388 and height 704 (14-unit host insets plus the 40-unit title row). Existing saved geometry is never enlarged; its complete viewport continues to fit without cropping. Canvas starts at 100% and scrolls naturally; Grid retains panel dimensions for comparison. The tile's ⋯ menu groups Open item, Handoff when available, Notes and Remove from board; Details…, right-click Details… or Cmd/Ctrl-I opens the nonmodal right-side Inspector with canonical notes, feedback, Full preview / Compact card / Icon appearance choices, paper swatches and readable created/edited dates. Appearance is placement-local. The optional `presentation.paper` is a hexadecimal color (`#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`); omission retains the default paper. When changing appearance, preserve existing `viewport` and `paper` values as appropriate: `updatePlacement` replaces the supplied presentation object. Canvas tiles resize at their selected edges and corners. Arrow keys resize a tile when its resize grip is focused. Exact geometry remains available through 'updatePlacement'. Full preview uses a supplied preview image when available, with the same uncropped sizing as an HTML fallback; the primary content and canonical identity stay unchanged. The same canonical item may have a card reference elsewhere; notes, stars, revisions and reader behavior stay shared. `createItem.placement` accepts the same presentation field. `updateBoard` patches `title,description,reviewOrder,decorations,background`; `reviewOrder` is the list of placement IDs Next and Previous follow. New placements are added at its end; while it still runs in the order of adding, nobody has set it and Next follows the board as seen (area by area, row by row); in Grid it follows this list as it is, like the Grid itself. To set one, send every placement ID; unknown IDs are dropped, and placements left out follow after it. Sending them in the order of adding (the order of `placements`) returns to following the board. `background.resource` is a named-root reference. Decorations are board-local presentation metadata. Text, region and line decorations retain `id,type,x,y,width,height,color,text`. A line may additionally set boolean `endArrow`, `flipX` and `flipY`: `endArrow:true` adds the arrowhead at its end, while the flips reverse the horizontal and vertical start/end orientation within its positive-size bounding box. A line may also set boolean `startArrow` (arrowhead at its start) and `dashed`, `route` (`straight`, `elbow` or `curved`) and `thickness` (`thin`, `medium` or `thick`); absence keeps a straight, medium, solid line. Text and region decorations may set `textSize` (`small`, `medium` or `large`) and `textAlign` (`left`, `center` or `right`); absence keeps their default size and alignment. Absent flags preserve ordinary lines. The Add menu offers Text, Colored region and Arrow, with direct on-board editing controls. Ordinary lines remain supported decoration metadata. `updateItem` changes title, description, content, preview, revisions or build metadata. An item may carry an optional short display `number` (for example `"07"`, at most 8 characters shown); migrated items keep their legacy concept number. When present it appears on the tile and continues inside: the reader title, the browser title and, for a board-owning item, the child board's top bar ("07 · Columns give way"). fribblr never invents numbers. Review is `{"type":"review","itemId":"opening-idea","patch":{"note":"Try a shorter introduction.","star":true}}`. `status --board BOARD ITEM_ID reserved|building|review|ready [MESSAGE]` also updates canonical build state; migrated `ROUND/CONCEPT` keys remain accepted.
 
 A board-only item’s primary cover/title action opens its child board directly. An item with both content and children keeps the content action and an explicit Open board choice. Comparison-reader stepping remains available.
 
@@ -503,19 +503,59 @@ Collection covers are derived at read time from up to four visible placements in
 
 Local HTML cover thumbnails load from `/frames/items/ID/cover.html?v=REVISION`; the earlier `/api/items/ID/cover-thumbnail` path remains an alias. They use an inert sandbox with an opaque origin. The response adds a fixed script that posts `{tinkaCoverReady:ITEM_ID}` to the parent after load; the client keeps each cover frame invisible above its typed placeholder until that signal arrives, so blocked, failed or slow frames never show as blank cells. Local render scripts and styles can draw the design; parent access, storage, forms, nested frames, network APIs and remote assets are unavailable. Applications requiring those capabilities should supply a saved preview image. Relative local static assets are fingerprinted within their declared resource root with a bounded dependency walk (64 files, eight levels); content changes update the affected thumbnail while ordinary placement and review edits retain existing media documents.
 
-Grid and Canvas use the same placements. Review order is separate from freeform geometry and remains suitable for comparison. Graph boards retain the comparison reader's previous/next stepping, revisions, notes/star, sizing, standalone opening and browser Back/Forward behavior. The compact header shows Home, an explicit parent return when applicable, one current title and the Navigator toggle on the left, with Find, Undo/Redo, the Inspector and + Add on the right. The board Inspector contains Grid/Canvas, the browser-local Dots/Grid/Plain background (Plain until chosen), canvas filtering, recent, starred and archive views, board details, export and help. The background preference is not board metadata; no schema field was added for it. A valid `?from=BOARD_ID` retains the entry parent; ambiguous parents without entry context open a chooser. An opened item keeps the board's header pattern and zoom pill: Home, ‹ its board, one current item title with a where-you-are path (closing on a press outside it or Escape), a ↓ Board chip when the item has a board, and a ‹ n / N › stepper fixed at the right end of the title row, and its own canvas zoom; the % menu holds window size, version, light, type size and standalone opening, and its Inspector holds item actions. Stepping replaces the browser history entry; opening, going up and going down add one. Search, recent, starred and archive views operate on canonical items; a shared reference does not create another source of truth.
+Grid and Canvas use the same placements. Review order is separate from freeform geometry and remains suitable for comparison. Graph boards retain the comparison reader's previous/next stepping, revisions, notes/star, sizing, standalone opening and browser Back/Forward behavior. The compact header shows Home, an explicit parent return when applicable, one current title and the Navigator toggle on the left, with Find, Undo/Redo, the Inspector and + Add on the right. The board Inspector contains Grid/Canvas, the browser-local Dots/Grid/Plain background (Plain until chosen), starred and archive views, board details, export and help. The background preference is not board metadata; no schema field was added for it. A valid `?from=BOARD_ID` retains the entry parent; ambiguous parents without entry context open a chooser. An opened item keeps the board's header pattern and zoom pill: Home, ‹ its board, one current item title with a where-you-are path (closing on a press outside it or Escape), a ↓ Board chip when the item has a board, and a ‹ n / N › stepper fixed at the right end of the title row, and its own canvas zoom; the % menu holds window size, version, light, type size and standalone opening, and its Inspector holds item actions. Stepping replaces the browser history entry; opening, going up and going down add one. Search, starred and archive views operate on canonical items; a shared reference does not create another source of truth.
 
 ### Opened resource surface
 
-HTML opens at the placement's authored `presentation.viewport` (1000×720 when
-omitted). An image uses its decoded natural dimensions, bounded to 16384 per side
-while keeping its aspect ratio. Fit frames the whole surface at no more than
-100%; pan clamps to its bounds, with smaller content centered. There is no outer
+HTML (graph and legacy items alike) opens in Fill: the frame takes the whole stage
+below the header and file-version strip at 100%, less an open Notes or comment panel
+and, above 720 px wide, the Inspector floating over its right edge, so the page lays
+out at the real available size and scrolls natively, as its standalone link shows it.
+It follows window and panel changes, and each item or file version opens in Fill
+again; a reload keeps the current view. Zoom on a filled page is the browser's ⌘+ / ⌘−,
+from 25% to 500%: the page lays out at the window divided by the zoom and reflows, still
+covering the window from its top left and scrolling natively to every edge; Actual size
+returns it to 100%. Fit switches to the saved-size surface below, and Back returns to the
+filled zoom; Fill (pill and % menu) returns at 100%. A local page with a zoom of its own
+keeps ⌘/Ctrl-scroll and pinch by calling `preventDefault()` on them, as it would in a
+browser tab; otherwise they zoom the opened page. The % menu's Window
+**Saved size** shows that surface without zooming. A chosen Window size
+(Compact, Standard, Wide, Custom) carries over while stepping, as before. Fill is a
+browser view only: nothing is stored and no metadata changes.
+
+On the saved-size surface HTML uses the placement's authored `presentation.viewport`
+(1000×720 when omitted). An image uses its decoded natural dimensions, bounded to
+16384 per side while keeping its aspect ratio; images, PDFs, documents and other
+kinds have no Fill. Initial opening never magnifies past 100% and opens by kind and
+shape, while explicit Fit width (⇧1) and Fit page (⇧2) scale to fill the stage width
+or page (bounded only by the canvas zoom range, including past 100%; when initial
+opening caps at 100% below an uncapped fit, neither fit is marked active, and ⇧0 zooms
+to 100%). HTML,
+Markdown, notes, text and links open at **Fit width**: the surface's width fills the
+stage, and a surface taller than the stage starts at its top, with the rest a pan or
+native scroll away. Images and other media open width first: at Fit width, unless
+**Fit page** (the whole surface, centered) would show it at 75% or more of Fit width's
+scale. A surface no wider than the stage opens at Fit page unless it is page-like and
+tall (at least 2.5 times as tall as wide, and Fit page under half Fit width's scale).
+So a document rendered to one long image, or a portrait photo, opens at its width;
+landscape photos, slides, wide diagrams, phone screenshots and icons show whole; PDFs
+and video take the stage's size, so both fits match. The pill's Fit button names the
+fit in use and switches to the other one (F does the same; zoomed off a fit, it goes
+back to it). The % menu offers Fit width (⇧1) and Fit page (⇧2) for every kind with
+their zoom, marking the one in use. − and + stop on either fit as they pass it. A
+chosen fit lasts until the next item or version. A wheel or trackpad scroll that pans
+the surface keeps to its main direction until it pauses; Shift-scroll and dragging
+pan sideways, and a surface much wider than the stage scrolls freely. No item field
+selects the fit; an HTML chart opens at its width like any page, and zooming out (−)
+or Fit page shows all of it. Pan
+clamps to the surface's bounds, with smaller content centered. There is no outer
 card border or padding. The native header, conditional file-version strip,
 Inspector, notes and floating view controls remain available.
 
 Window Compact/Standard/Wide and custom corner resizing still reflow HTML.
-Canvas zoom magnifies the existing document without reloading it. Documents and
+Canvas zoom on the saved-size surface or another fixed Window size magnifies the
+existing document without reloading it. A magnified window scrolls its page, then pans
+the canvas once the page can go no further, so its top, bottom and sides stay in reach. Documents and
 nonvisual representations retain native scrolling and responsive stage sizing.
 An item/version switch refits; late image readiness preserves a view already
 adjusted by the person. fribblr reads dimensions only from its own media wrapper,
@@ -524,7 +564,7 @@ SDK is required. Standalone links and resource bytes are unchanged.
 
 ### Discoverable tools, discovery cache and annotations
 
-`lib/tools.json` is the shipped catalog. CLI `tools list [--summary]`,
+`lib/tools.json` is the shipped catalog. CLI `tools list [--summary] [--json]`,
 `tools describe NAME` and `tools call NAME --config PATH [--json JSON|--file PATH]`
 expose the same named tools as GET `/api/tools` and POST `/api/tools/call`
 `{name,arguments}`. The HTTP call uses ordinary JSON limits and runtime identity/
@@ -532,9 +572,17 @@ origin guards. files.import takes local paths through CLI only, opens regular
 files with byte limits before reading, and uses the existing import transaction.
 Browser file imports retain the multipart route. Existing operations remain.
 A changing tool call's response adds `link`, the direct fribblr link to what it
-added or changed (`/boards/BOARD/#items/PLACEMENT` for one item, the board for
+added or changed (`/boards/BOARD/#items/PLACEMENT` for one item, its own board's
+link for an item that is only a board, the board for
 board-level changes), plus `links` when it changed several; `revision` and
 `result` are unchanged. `workspace op` adds the same; POST `/api/operations` does not.
+Absolute tool links require a bounded matching health-identity check. When stopped
+or a foreign listener occupies the remembered port, the committed result carries
+`linkPath`/`linkPaths`, `startCommand` and `linkWarning` instead. Run startCommand
+and append the relative path to its actual URL; do not repeat the mutation. Inbox
+reads use the same check and return relative thread paths while unverified. So do
+`workspace.search`, `workspace.recent`, `item.get` and `board.get`, whose results
+carry `link` (or `linkPath`).
 
 workspace.search accepts query, fields title/description, kind items/boards/all,
 withinBoardId, recursive, createdAfter/Before, updatedAfter/Before, sort
@@ -545,6 +593,64 @@ at eight with a total count. Recursive traversal is iterative and deduplicated;
 stable IDs break sort ties. Cursors bind query/workspace/revision and return 409
 after change. body:true scans inline text/review notes only. GET `/api/search`
 uses the same fields, comma-separated fields and true/false boolean parameters.
+
+#### What changed last: `view:"list"`
+
+`workspace.search {view:"list"}` and GET `/api/search?view=list` return one row per
+board or fribblr (a board and its card are one row), newest change first. Options:
+query, kind all/items/boards/here, boardId (the board being viewed; required for
+`here`), group board, sort changedAt/title, direction, changedAfter, limit 1–100 and
+cursor. Any other option is a 400. Things archived, deleted or on no board are left out.
+
+Every word of the query must appear, in any order, in a name, description, place or
+text drawn on a board, ignoring case and accents. Signs inside a word count (`0.6.1`,
+`C++`) and a sign between short words joins them (`A / B`); one or two characters
+must begin a word. A place narrows a search but never matches alone. Rows whose name
+matches come first (`match.name`), then the rest; each part is newest first. `counts`
+gives the total for each kind. When nothing matches, `words` says how many rows each
+word of three or more characters would find alone.
+
+A row has type, id, title, cardTitle (a board card with another name), description,
+kind, createdAt, changed, star, itemCount and drawnCount (boards; every drawn element), place `{boardId,placementId}` or
+null on Home, trail `[{id,title}]`, placeCount, here, preview, match and url. Preview
+is `{kind:"image"|"html"|"pdf",resource,revision}`, `{kind:"image",url}`,
+`{kind:"text",text}` or, for a board, `{kind:"board",tiles}` with up to four of
+these, each with its placementId and itemId.
+
+`group:"board"` returns `entries` instead: one per board, for its newest run of
+changes with gaps of 30 minutes or less. Each has board `{id,title,cardTitle?,trail,drawnCount}`,
+changed, from (when the run began), boardAdded, counts `{added,edited}`, total,
+placementIds (up to 200) and rows, the newest eight changed items with their
+placementId, changed and preview. A run names changes on that board itself; a new
+nested board is its own entry and not also its parent's.
+
+#### Changed dates
+
+`changed:{at,what,basis,via?}` says when the content last changed. Adding, renaming,
+describing and editing count, as do drawn text and elements on a board and what is on
+it. Moving, resizing, grouping, restyling, starring, voting, commenting, build state,
+archiving and viewing do not. An item is also as new as its files: its resource,
+preview, `-vN.html` family and the local scripts, styles and images its page loads,
+except files loaded by items that have no board in common. A board is as new as
+anything inside it, and `via` names what moved its date.
+
+- basis `recorded`: fribblr recorded the change or its creation.
+- basis `file`: a file's time on disk. File times from the moment of a clone, copy or
+  pull are ignored; fribblr recognises one by metadata files it did not write itself.
+- basis `atMost`: no later than this. The stamp predates recorded changes, or was
+  written by an older fribblr or a migration, and may be a move, star or archive.
+
+Items and boards store an optional `changed {at,what,sum,atMost?,wrote?,copied?}`,
+written only by fribblr and refused in patches. `sum` fingerprints the ID and content;
+when it no longer matches, an older app or a hand edit wrote the content and the
+record is not used. Read the derived dates from responses, not this field.
+`updatedAt` keeps its meaning, the last ordinary write of any kind, and
+`workspace.recent`, default searches and conflict checks do not use `changed`.
+Graph board responses add response-only `changes:{items:{ID:changed},boards:{ID:changed}}`
+for the board and what is on it. The map is optional: `?changes=0` omits it, and so does
+damaged metadata elsewhere in the workspace, which must not close this board; each board in the `home` and
+`graph` workspace views has the derived `changed`, and `home` boards a `drawnCount`. Dates are worked out on every read,
+and reading writes no board data.
 
 The optional external `.discovery` cache contains 32 shards per collection and a
 small manifest binding format, durable workspace, revision, source fingerprints
@@ -574,6 +680,39 @@ view=home returns home summaries/owners/covers, view=graph returns containment a
 placement geometry without document bodies/reviews/revisions/resources. Targeted
 board responses include immediate childBoards layouts for correct shallow board
 copying. The unqualified endpoint deliberately remains the complete export.
+
+Seven first-class fribblr tools wrap `createDecoration` with focused schemas and
+type defaults (`lib/tools.mjs`), returning `{revision,result:{boardId,decorationId,...},link}`:
+
+- `text.create`: creates a `type:"text"` block (`width: 360`, `color: "palette:neutral"`,
+  `textSizing: "auto"` by default even when `height` is passed unless `"fixed"` is
+  given, and server-estimated `height` when omitted).
+- `sticky.create`: creates `type:"region"`, `shape:"rectangle"` (`color: "palette:gold"`,
+  `width: 220`, `height: 200`).
+- `arrow.create`: creates `type:"line"` from paired `from`/`to` endpoints (`route: "curved"`,
+  `endArrow: true`, `startArrow: false`, `color: "palette:sage"`, `text: ""`, with
+  `x`/`y`/`width`/`height` computed automatically from resolved endpoints).
+- `sticker.create`: creates `type:"text"`, `sticker:true` from `emoji` (preferred)
+  or trimmed `text` fallback (`size: 112` for 112×112, `color: "palette:neutral"`).
+- `shape.create`: creates `type:"region"` (`shape: "rounded"` default, `color: "palette:sage"`,
+  defaults: `rounded` 240×130, `diamond` 240×180, `ellipse` 240×130, `rectangle` 220×200).
+- `region.create`: creates a plain `type:"region"` without `shape` or `container`
+  (`width: 420`, `height: 280`, `color: "palette:sage"`, `text: ""`).
+- `container.create`: creates an auto-layout `type:"region"` with `container`
+  (`layout: "vertical"`, `children: []`, `color: "#dbe5d3"`, `width: 144`, `height: 64`
+  before child reflow, `padding: 16`, `gap: 12`, `columns: 2`, and optional
+  `initialText: true` when `children` is empty, returning `result.initialTextId`).
+
+`decoration.create` (and raw `createDecoration`) also supplies defaults when
+`text`, `color`, `width`, or `height` are omitted: `text` defaults to `""`, `color`
+defaults by type/role (`"palette:neutral"` for text/stickers, `"#dbe5d3"` for
+containers, `"palette:gold"` for `shape:"rectangle"`, `"palette:sage"` for other
+regions/shapes and lines), lines compute bounding boxes from `from`/`to` when
+coordinates/dimensions are omitted (else `200×90`), and non-sticker `text`
+defaults to `width: 360`. Omitting both `height` and `textSizing` on non-sticker
+`text` in `decoration.create` sets `textSizing: "auto"` and estimates `height`;
+passing an explicit `height` without `textSizing` to `decoration.create` retains
+legacy fixed-height behavior (`textSizing` omitted).
 
 Existing decoration types text/region/line gain region shape
 rectangle/rounded/diamond/ellipse and paired line from/to. Each endpoint is exact
@@ -646,18 +785,33 @@ The following optional fields apply to Text blocks:
   automatic border, pass a named palette or hexadecimal color, or use `null`
   for no border.
 - `textPadding` sets inner padding from 0 to 64 logical pixels, as an integer.
-- `textSizing` selects `auto` or `fixed`. Omission keeps the saved height.
+- `textSizing` selects `auto` or `fixed`. `text.create` defaults `textSizing` to
+  `auto` unless `"fixed"` is passed; `decoration.create` sets `auto` when both
+  `height` and `textSizing` are omitted (on non-sticker text) and keeps fixed
+  legacy behavior when an explicit `height` is passed without `textSizing`. When
+  `height` is omitted on an auto-height Text block, `estimateTextHeight`
+  (`lib/text-height.mjs`) computes initial logical height from Markdown blocks
+  (headings, lists, `[ ]` checkboxes, wrapped lines), `width`, `textSize`,
+  `textPadding`, `textFace`, and `textBorder` with a safety margin (minimum 48 at
+  default styling or 24 with custom `textSize`/`textPadding`, clamped at 100000).
 
-Omitted style fields use the existing defaults on saved blocks. Use
-`decoration.create` or patch these individual fields with `decoration.update`.
+Omitted style fields use the existing defaults on saved blocks. Use `text.create`,
+`decoration.create`, or patch individual fields with `decoration.update`.
 Copies retain styling and sizing mode. New Text created on Canvas starts in
-**Auto height**. The editor previews fitted height at the wrapping width, then
-saves the rendered height together with the text. Changing type size in Auto
-height fits the block in the same write. Outline resize switches to **Fixed
-height**. Change modes in **Text box**. **Fit height once** in that panel
-fits the block once while keeping its sizing mode. Attached connectors follow
-the new bounds. Agents can supply explicit logical dimensions and a sizing mode
-in one geometry patch. Store geometry is authoritative for API writes.
+**Auto height**. On Canvas load, live SSE updates, stylesheet/font readiness, and
+`?overview` rendering, `Whiteboard.refreshAutoFit` measures `textSizing: "auto"`
+blocks at their saved `width` and renders their exact fitted height in-memory
+(reflowing parent containers and attached connector endpoints in the view) with
+zero metadata writes or revision churn. Interactive editing previews fitted
+height at the wrapping width and saves rendered height with the text; changing
+type size in Auto height fits the block in the same write. Dragging an East or
+West outline edge updates `width` and refits `height` in the same save while
+preserving `textSizing: "auto"`; dragging a North/South edge or corner handle
+switches to **Fixed height** (`textSizing: "fixed"`). Change modes in **Text
+box**. **Fit height once** in that panel fits the block once while keeping its
+sizing mode. Attached connectors follow the new bounds. Agents can supply
+explicit logical dimensions and a sizing mode in one geometry patch. Store
+geometry is authoritative for API writes.
 Drag an edge or corner of a selected object's dotted outline to resize it.
 Hold Shift on a corner to keep the object's proportions. Selected shapes,
 stickies and Text expose the connection points directly. Those points stay
@@ -672,10 +826,9 @@ Named-root Markdown documents use their separate file-backed route.
 
 A board sticker stores one Unicode emoji in a board-local Text decoration.
 Supply `sticker:true`, the emoji in `text`, ordinary geometry and color, and an
-optional integer `rotation` from −180 to 180 degrees clockwise. Omitted rotation
-is zero. For example, use `decoration.create` with a Text decoration with
-`text:"🚀"`, `sticker:true`, `color:"palette:neutral"`, `width:112` and `height:112`.
-`decoration.update` can rotate or change a sticker and keeps its ID. Undo,
+optional integer `rotation` from −180 to 180 degrees clockwise. Omitted rotation is zero. For example, use `sticker.create` with `emoji:"🚀"`,
+or `decoration.create` with a Text decoration (`text:"🚀"`, `sticker:true`,
+`color:"palette:neutral"`, `width:112`, `height:112`). `decoration.update` can rotate or change a sticker and keeps its ID. Undo,
 duplication, paste, grouping, and containers use the normal board operations.
 Sticker search and category browsing use an offline catalog based on Unicode
 Emoji 18.0 and English CLDR 49 annotations, with the [Unicode data notice and
@@ -708,13 +861,12 @@ in each track, with leading-edge alignment. Membership order sets reading order.
 The store derives the container width and height and the children's positions
 in the same operation. Move the container by changing its `x,y`. Edit a child's
 `width` or `height` to reflow the container. The browser fits Text set to Auto
-height at its saved width and includes that height in the same write.
-`decoration.update` can
-replace the complete `container` object to rearrange its members or change the
-layout. `decoration.create` accepts an optional top-level `containerId` to create
-and append a drawn child atomically. For a new container with an empty child
-list, instead supply `initialText:true` to create its blank Text block in the
-same write. The result includes `initialTextId`.
+height at its saved width (both in-memory at render time and with the text save).
+`decoration.update` can replace the complete `container` object to rearrange its
+members or change the layout. `container.create` (with `initialText:true` for a
+blank auto-height Text block, returning `initialTextId`) and
+`text.create`/`sticky.create`/`shape.create`/`decoration.create` (with optional
+top-level `containerId`) create and append children atomically in one write.
 
 `moveContainerMember` (`container.moveMember`) takes `boardId`, one
 `member:{decorationId}` or `member:{placementId}`, and the destination `containerId`.
@@ -785,7 +937,8 @@ removed (on start and at most every ten minutes after an upload; at most 600 wai
 (headless Chrome-family browser, `CHROMIUM_EXECUTABLE`; one render at a time): a board render makes a clean picture of
 exactly the area named (`crop`, nothing drawn) and the view with the gesture drawn (`context`), JPEG when a PNG would
 be over 2 MB. Files go to `<workspaceRoot>/pointing/<threadId>/<n>.png|jpg` and `<n>-context.png|jpg`, and only then
-is the thread written, removing the files if that fails; once it is written the draft copies are removed. A named draft
+is the thread written, removing the files if that fails; once it is written the draft copies are removed. A message
+sent again with the same `operationId` (its answer was lost) gets the saved answer: one thread, no new render. A named draft
 picture that is gone refuses the message with 409, `code:"POINTING_PICTURE_MISSING"` and `missing` (the mark numbers),
 before any render. Stored marks keep `crop:{path (relative to the workspace root),width,height,from,box?,pixels?}` or
 `crop:null` with `cropNote`, optionally `context` of the same shape, and each placement or drawing target keeps
@@ -810,7 +963,7 @@ as committed, and the feedback index is written only by commits and rebuilds.
 `feedback.inbox` shape, holding the request until something arrives or the wait ends;
 `GET /api/agents` returns `{watching:[{actor:{id,label?},since}]}` and `/api/events`
 sends `event: presence` with it. `inbox --watch [--timeout S]` waits through that
-long-poll (or a file watch without a server). Arrow anchors are
+long-poll (or a file watch without a server) and reconnects automatically across in-place backend update swaps. Arrow anchors are
 `{kind:"decoration",decorationId,along,offset?,x,y}` on line decorations;
 `repinComment {threadId,actor,anchor,targetLabel?}` (feedback.repin) moves a point
 or arrow pin with `anchorHistory`; agents may re-pin only their own threads. Scoped feedback/vote writes share the same lock/journal/revision/
@@ -880,9 +1033,14 @@ public shell and their relevant parents; external CLI writes and atomic file or
 directory replacement invalidate views. Legacy board metadata participates in
 fingerprints and keyed reconciliation; app-shell changes offer an explicit Refresh.
 Watchers are primary; healthy streams
-perform no periodic document scan. Events coalesce for 850 ms, snapshots build
-once per subscribed board per flush, and changes arriving during a build retain
-a dirty follow-up. Metadata events refresh all subscribed board channels; resource events may also
+perform no periodic document scan. Events coalesce for 850 ms; a new subscriber
+is served without waiting for that delay. Snapshots build once per subscribed
+board per flush, every board at once, each sent as soon as it is ready, and
+changes arriving during a build retain a dirty follow-up. Live resource stamps
+read no file contents: a resource is stamped by its file's size, mtime, ctime
+and inode, while an HTML or Markdown page, by item kind or file extension, can load
+relative siblings and is stamped by its directory. A permission, tag or link change
+moves ctime and counts as a change; one flush stamps each file or folder once. Metadata events refresh all subscribed board channels; resource events may also
 reconcile more than the directly changed board. Filesystem watching is best effort.
 The hub permits at most 128 streams, checks for more than 256 KiB queued output
 before each frame/heartbeat and closes slow clients, and emits 15-second comment
@@ -891,11 +1049,23 @@ before the next check. The hub tears down watchers/timers when the last client l
 watchers or snapshot reads report reconnecting and retry with 1.5–30 second
 backoff; healthy roots do not get a periodic reconciliation loop.
 
+A hidden tab closes its stream, because browsers allow about six connections per
+host, and reconnects when shown. A page that opens hidden first synchronizes once,
+so it can tell later that its files changed.
+
 Initial connection, reconnection, visibility return and online return synchronize
 current state rather than replaying an event history. Generation IDs are process
-local and may restart. Remote reconciliation preserves review drafts, defers
+local and may restart. Before an in-place update stops the server, the hub emits
+`event: updating` so all open browser tabs and same-origin Markdown editor iframes
+hold and idempotently retry writes across the swap without showing transient
+`"Reconnecting…"` flicker. Remote reconciliation preserves review drafts, defers
 through active pointers/editing/writes and retains keyed media; changed active
-content offers reload. Source change notifications do not authorize replacing an
+content offers reload. The open comment card is the exception among editors: it is outside
+the board, so typing in it holds nothing. The board refreshes, then the card takes the
+thread's new state in place, keeping its composer or message edit, caret, focus and reading
+position; a press on the card finishes first. A message edit is still guarded by the
+version it started from. A Grid sorted by Last changed keeps its order, new cards last,
+until the card closes. Source change notifications do not authorize replacing an
 active reader or saving its draft. Independent project instances retain separate
 hubs and config namespaces. No account service, registry or scheduler is added.
 
@@ -912,8 +1082,11 @@ graph or resource writes. Invalid HTTP(S) URLs, credentials or malformed input
 return 400; blocked or unavailable targets return 200 with a readable original-URL
 or domain fallback. Fetching is limited to the explicitly supplied URL: public DNS
 is validated and the connection is pinned for every hop, with at most three
-redirects per document, six seconds total including DNS, 512 KiB HTML and 128 KiB
-oEmbed bounds. No cookies, authentication or HTML execution is used. An optional
+redirects per document, six seconds total including DNS, and a 128 KiB oEmbed
+bound. A page is read until its head has given a title and image, at most 512 KiB;
+a longer page is cut there, not refused. X posts and YouTube videos, shorts and
+playlists also ask that site's own public oEmbed address, sending only the pasted
+URL. No cookies, authentication or HTML execution is used. An optional
 image is a validated public HTTP(S) URL; images are not downloaded or proxied.
 Ordinary board and resource reads never fetch URLs.
 
@@ -967,40 +1140,87 @@ The sections below describe schema 1 folders. They remain readable without migra
 
 ## Start and update this instance
 
-Run `node /absolute/app/cli.mjs start --config /absolute/config.json` whenever
-returning to boards. It verifies/reuses a healthy owned instance and checks latest
-release information at most once daily per installed instance. Default notify
-reminds once per new release. `update later` snoozes 24h; `update policy
-auto|notify|off` controls local consent and `update now` explicitly installs/retries.
-Use the same `--config` for every command. `update check` refreshes metadata only.
-Auto replacement requires explicit version-bound runtime/schema compatibility,
-no migration and unchanged app file baselines; it occurs only before a stopped
-start. Source checkouts skip automatic checks. The [README](../README.md#updates-for-one-project)
-describes local state, old-receipt bootstrap, checksums, health and recovery.
-Setup without version arguments remains a pinned restore.
+fribblr is never version-pinned. Run `node /absolute/app/cli.mjs start --config /absolute/config.json`
+whenever returning to boards. It verifies/reuses a healthy owned instance and runs
+automatic update discovery at most once per rolling 24 hours (`CHECK_INTERVAL = 24h`,
+`86,400,000ms`), reserving `lastAttemptAt` atomically *before* network I/O under a
+dedicated non-blocking `.update-check.lock` (separate from `.app.operation-lock` so
+checks never block CLI commands). Offline or failed checks consume the 24-hour
+automatic window instead of retrying every few minutes, preserve any already-known
+newer version offer and `lastSuccessfulCheckAt`, and never show `"Check failed"` on
+the main canvas status bar. Visible Home and board pages trigger unforced refresh on
+open, foreground return and when due; hidden tabs, `off`, and source checkouts do not
+poll for releases.
 
-The browser's notice uses three routes. GET `/api/update` is read-only:
-`{installed,version,display,project,pin,agentCommand,policy,checkedAt,checkFailed,latest,notice,install}`,
+An app installed from a checkout (`source.kind: "checkout"` in `fribblr/app/INSTALLATION.json`)
+never checks for releases: every `update` action prints the checkout and the install
+command to run again, and `GET /api/update` says so (`checkout`). The rest is for an
+app installed from a release.
+
+Release discovery reads the `HEAD https://github.com/elenaOnline/fribblr/releases/latest`
+redirect and direct release asset URLs with `User-Agent: fribblr-updater` (or
+`FRIBBLR_UPDATE_FEED=/absolute/folder`, also `TINKA_UPDATE_FEED`, for local feeds). Default policy is `notify` (surfaces `"↑ fribblr X.Y available"` in the
+UI and `current → latest` on `start`). `update` (bare `update` or `update now`) checks
+online and updates straight to the **latest** release; `update status` is read-only;
+`update check` forces an immediate online metadata check without installing;
+`update later` snoozes notices for 24h; `update policy notify|auto|off` sets local
+policy (`auto` installs compatible minor updates automatically, pausing for confirmation
+only when a major or migration boundary is crossed; `off` disables automatic checks
+and in-browser update prompts while still allowing manual CLI updates). `node fribblr/setup.mjs` and
+`node /absolute/fribblr-install.mjs --project /absolute/project` likewise install or
+update fribblr to the **latest** online release (`--zip PATH --checksum PATH` tests local
+candidate packages; `setup.mjs` falls back silently to `fribblr/packages/` only if
+`fribblr/app` is missing and offline). Use the same `--config` for every command.
+
+New automatic configs start at port 45080. Normal `start` reuses a verified matching
+instance; otherwise it binds the saved port first and then the ports 100 apart above
+it (20 candidates in all), leaving foreign listeners alone and saving/reporting any
+fallback port. During an in-place update swap, the restarted
+server retries binding the **exact saved port** for up to 2 seconds across `TIME_WAIT`
+so `auto` configs never hop ports mid-swap. Fixed and legacy ports stay fixed. Always
+use the actual URL printed by `start` rather than an old bookmark.
+
+The browser and updater use four routes. `GET /api/update` is read-only:
+`{installed,version,display,project,agentCommand,policy,lastAttemptAt,checkedAt,lastSuccessfulCheckAt,nextCheckAt,checkFailed,refreshEnabled,latest,notice,install,checkout?}`,
 where `latest` is `{version,display,major,notes}`, `notice` is
 `{kind:compatible|major|review|failed|deferred,version,display,major,reason,snoozed}`
 and `install` is `{state:running|updated|failed,from,to,display,major,startedAt,reason?}`.
-It carries no local paths except the agent command (relative in a portable project)
-and is empty for a source checkout. POST `/api/update/install` takes
-`{version, consent?}`: `version` must be the update on offer, and a major update
-needs `consent:"major"` (a compatible one takes none). It refuses with 409 when
-updates are off, an install is running, the copy is modified or compatibility needs
-review, then starts `update now [--major] --to VERSION` detached and answers 202;
-the record beside the update state (`updates.install.json`, log `updates.install.log`)
-lets the restarted server report the outcome. POST `/api/update/preference` takes
-`{action:"later"}`, `{action:"check"}` or `{action:"policy",policy}` and returns the
-new state. Both writes use the ordinary JSON, Host/Origin and `x-tinka-workspace`
-guards.
+It carries no local paths except `agentCommand` (relative in a portable project) and is
+empty for a source checkout. `checkout` is set for an app installed from a checkout. `POST /api/update/install` accepts `{version?,consent?:"major"}`
+and starts a detached update to the **latest** release (`202 {install:{state:"running",from,to,display,major,startedAt}}`),
+broadcasting `event: updating` over `/api/events` SSE and recording `updates.install.json`
+and `updates.install.log` beside update state so the restarted server can report outcome.
+There is no `NOT_PRISTINE` browser block (`.app.backup-*` is always saved), no `--to`
+stale-offer rejection, and no extra `--major` flag gate when the user explicitly clicked
+**Update now** (`400` on malformed input; `409` when running from a source checkout, when
+`policy` is `"off"`, when an install is already running, when no newer update is available,
+or when `review` / incompatible `migration`/`schemas`/`runtime` block installation). Once
+pending browser saves flush and the swapped server answers `/api/health`, the **initiating
+tab reloads automatically** preserving canvas zoom, pan, round, and open item, while *other*
+open tabs or background CLI updates show the passive `"fribblr X.Y updated · Refresh"` prompt.
+`POST /api/update/preference` takes `{action:"later"}`, `{action:"check"}`,
+`{action:"refresh"}` or `{action:"policy",policy:"notify"|"auto"|"off"}` and returns
+the updated view (`refresh` is unforced and shares the 24h `.update-check.lock`
+window; `check` forces an immediate metadata-only check). `POST /api/update/updating`
+accepts `{from?,to?,display?}` (strings up to 64 characters) and returns `200 {ok:true}`,
+letting CLI/installer updates notify a running loopback server to broadcast `event: updating`
+over `/api/events` SSE before stopping it. All three `POST` routes enforce the ordinary
+JSON, loopback `Host`/`Origin` (`Sec-Fetch-Site`), and live `x-tinka-workspace` write guards.
+
+Seamless swap sequence: stage verified archive into `.app.stage-*`, run a pre-flight
+boot check *before* touching the live server, broadcast `event: updating` over
+`/api/events` SSE so open tabs and Markdown iframes hold and retry writes cleanly,
+drain and stop the verified owned server (cleaning up stale dead `.pid.json` and
+foreground `serve` records within an 11s drain window), atomically swap `fribblr/app`
+(keeping `.app.backup-*`), rebind the exact saved port (2s retry), verify `/api/health`
+(rolling back to `.app.backup-*` on failure), reconnect `inbox --watch`, and refresh
+`fribblr/setup.mjs`, `AGENTS.md` markers, `FRIBBLR.md` markers, and pinless `fribblr/project.json`.
 
 ## Start a board
 
 Create a board with `node cli.mjs board create SLUG --config /absolute/config.json --title "Title"`. Its immediate folder under `boardsRoot` contains `AGENTS.md`, `board.json`, `rounds.json`, `build-state.json`, and `.state/notes.json`. Before the workspace is initialized, this is a legacy folder board: the workspace tools (`item.create`, `board.get`) cannot use it until `workspace migrate --dry-run`, then `--apply`, which keeps its ID. To fill a board with the workspace tools, create it with `tools call board.create` instead. The portable guide stays with the board. Use `board guide SLUG --config PATH` to add it to an older board without overwriting an existing guide. No installed skill is required. The app never executes a manifest or an experiment start command. Keep source and evidence in that external board folder; keep the application installation replaceable.
 
-Keep durable boards in project version control, including assets, experiment handoffs and `.state/notes.json`. A portable project records its relative boards path and version pin in `fribblr/project.json`; the checked-in `fribblr/setup.mjs` restores the app and rebuilds machine-local config after checkout. See the [root README](../README.md) and [agent guide](AGENT.md). Existing external boards remain supported and need their own explicit backup or transfer; they are not automatically included by checking out a product repository.
+Keep durable boards in project version control, including assets, experiment handoffs and `.state/notes.json`. A portable project records its project label, relative boards path and release repository in `fribblr/project.json` (`{ "schemaVersion": 1, "projectLabel": "...", "boards": "...", "repo": "elenaOnline/fribblr" }`, never version-pinned); after a clone, a fribblr checkout's installer (or, for a release install, the checked-in `fribblr/setup.mjs`) installs the app again and rebuilds machine-local config. See the [root README](../README.md) and [agent guide](AGENT.md). Existing external boards remain supported and need their own explicit backup or transfer; they are not automatically included by checking out a product repository.
 
 New workspaces have no boards, and new boards have no experiments. Create only what the owner requests. Do not add a reference board, workspace guide, sample or starter experiment unless requested. Reference material is ordinary optional content and can be removed like any other item.
 
@@ -1072,8 +1292,8 @@ Each experiment and board has a **Remove…** action that prepares a copyable ag
 
 When the owner supplies a removal prompt, remove exactly that target. For an experiment, save a recoverable manifest copy in the board's `.state` folder, then remove its concept and revision entries from `rounds.json`. Keep its files, shared dependencies, notes and build history; leave other IDs, numbering and rounds intact. For a board, move its complete folder to a recoverable archive outside `boardsRoot`, preserving all contents. Report the archive or snapshot location and verify that the target has disappeared from the review surface. Do not recreate removed reference material. An already absent target is a completed removal, not permission to choose a substitute.
 
-Boards on Home appear newest-created first, including graph and legacy boards
-together. Nested board cards in Grid use the child board’s creation date within
+Boards on Home appear last-changed first by default, including graph and legacy
+boards together. In a board's Grid, Board order (the default) places nested board cards by the child board’s creation date within
 each retained round, sorting only among board-card slots. Other items, Canvas
 geometry, saved review order and reader comparison order stay intact. Renames,
 notes and edits do not change this display order. Equal dates retain source order;
@@ -1183,25 +1403,78 @@ rejected and reported, with a visible rollback where the action had moved anythi
 
 ## Project Navigator
 
-Home and every board expose a read-only Navigator panel. It uses the existing
-compact graph view and paginated `/api/search` names/descriptions search; no
-metadata, schema, resource or cross-project discovery API is added. Scopes are
-Whole project, This board and This board and descendants. Canonical board owners
-and matching board results coalesce in the displayed list. The tree shows current
-ancestry, current board and shared references, with finite traversal even for
-manually malformed cycles. Legacy boards are listed/searchable by board name;
-legacy experiments are outside graph discovery.
+Home and every board share one read-only panel at the left, labelled "Recent and
+find" (`public/navigator.js`; markup `navigator-rows.js`, pictures
+`navigator-pictures.js`). It reads `/api/search?view=list` and the compact graph
+view and writes no metadata.
 
-Result location links use `/boards/ID/?reveal=PLACEMENT_ID`. The target board
-clears only its current in-memory filters, selects the active placement, centers
-it at up to natural size, focuses its Open control and announces the result.
-Responsive viewport changes keep that found target visible until the user resumes
-canvas navigation. Saved placement geometry and Grid/Canvas preferences stay
-unchanged. Navigation saves the origin tab viewport for browser Back. Missing or
-archived targets report their unavailability without substituting another item.
-Navigator handles focus, ArrowDown/ArrowUp between rows, native Tab and Escape (clear the search, then close) in a
-non-modal left side panel that closes on click-away unless Keep open docks it; canvas filtering remains explicitly separate in the Inspector.
-Recently visited boards and the dock choice are browser-local per workspace; no metadata is written.
+- **Opening.** The pointer resting 160 ms on the toggle shows it (a *peek*) without
+  moving focus; never with a button held, during a drag, or for touch. A peek closes
+  320 ms after the pointer leaves, 700 ms on the way from the toggle to the panel;
+  the strip by the window's edge and outside the window count as staying. Clicking the
+  toggle or the search field, typing, or the pin *holds* it: Escape, a pick, a press
+  elsewhere or the toggle closes it. Opening a run or changing view does not hold it.
+  While a peek shows and no text field, editor or menu has focus, typing goes to its search
+  from the first character and holds it; arrows, Delete, Backspace, Enter and a first Space
+  do nothing, and Command/Control/Option chords keep their meaning. A sandboxed page that
+  has focus inside an opened item keeps its own keys.
+  Cmd/Ctrl-K, `/` and Find open it held, in search. Escape clears the search, then
+  closes and returns focus. ArrowDown/ArrowUp move between rows.
+- **Docking.** The pin docks it at 400 px (windows 720 px and wider), browser-local per
+  workspace. Its view and search survive a reload in that tab.
+- **Views.** *Recent*: `group=board` entries, about 14 open, older ones folded to one
+  line per month; a run lists up to eight items and says how many more. *This board*:
+  `kind=here`, newest first (not on Home). *All boards*: the graph tree by name, open to
+  the current board, with finite traversal even for manually malformed cycles. The list
+  is read again on opening, on this board's live changes, and each minute while docked.
+- **Search.** All, Boards, items and This board replace the views while there is a
+  query. This board dims cards that do not match (`#world.is-dimming`) and neither hides
+  nor moves any. When nothing matches, only single words that would match are offered.
+- **Pictures.** Images and text are drawn directly. An HTML item uses the sandboxed
+  `/frames/items/ID/cover.html` frame, loaded only once its row scrolls into view, two at
+  a time and at most 12 alive, inert, behind its kind icon until ready, and kept between
+  openings.
+
+Result links use `/boards/ID/?reveal=PLACEMENT_ID`. The target board clears only its
+current in-memory filters, brings the placement into view at up to natural size,
+rings it for about three seconds, focuses its Open control and announces the result.
+A Recent row carries its run in `sessionStorage` (`reveal-run`), so the board frames
+and rings every changed placement, focuses the newest and selects nothing. Responsive
+viewport changes keep a found target visible until the user resumes canvas navigation.
+Saved placement geometry and Grid/Canvas preferences stay unchanged. Navigation saves
+the origin tab viewport for browser Back. Missing or archived targets report their
+unavailability without substituting another item.
+
+### Dates on cards and sorting
+
+`public/age-tags.js` owns the wording, the newest group and the layout for boards
+(Canvas and Grid) and Home. Dates come only from `changes` (boards) and
+`boards[].changed` (Home); without them a card shows no date.
+
+- Wording follows `relative-dates.js`. Two cards that would read the same day also get
+  the time. Short of room the time goes, then the date; a date other than today or
+  yesterday never appears without its day.
+- The newest group is everything within ten minutes of the newest; over a third of the
+  board it narrows to the same minute; still over half, nothing is marked.
+- A tag keeps its screen size, sits on the card's top edge and covers no name, control,
+  drawn text or other card. Without room the newest keeps a dot. When none of the newest
+  can show its date, no older card shows one either.
+- Cards that would all read the same show no tags; the status line and the board
+  Inspector say it once, and only what is true of the whole board. When its own date
+  agrees, to the minute or else the day: "All changed Oct 21" ("by" when a part is only
+  known to be no later, or drawings have no date). When it changed on a later day: "Cards
+  all Oct 21 · board changed Nov 6". When neither is true, or the status line is hidden or
+  too narrow, the cards keep their tags.
+- When no card shows a date, the line says "Last changed Nov 21", the board's own date.
+- A saved file brings new dates without a redraw: tags, the line and button names change in
+  place after one read of the board. A Grid sorted by Last changed reorders once no menu,
+  editor or drag is open.
+- `basis: "atMost"` reads "No later than …" on hover and in the accessible name. Every
+  card's Open control includes its changed date.
+
+A board's Grid sorts by Board order (the default: saved order, nested boards newest
+created first in their own slots), Last changed or Name, browser-local per board. Home
+sorts by Last changed (the default), Newest created or Name. Sorting is only a view.
 
 Tile surfaces use opaque tonal stone in Light and green-stone in Dark, with
 14-unit host insets and no decorative resting outline. Authored preview content
@@ -1213,3 +1486,163 @@ placement removal. Tile Notes opens a draft editor: Save note or Cmd/Ctrl-Enter
 commits, Cancel discards that draft, and Escape/click-away retains it for return.
 Failed saves keep the draft available for retry. Reader and Inspector notes keep
 their existing autosave behavior; notes and favorites remain shared by references.
+
+Unsaved words live in localStorage through `public/typed-words.js`, one key per entry
+and page: `tinka/WORKSPACE/typed/SCOPE/ID/PAGE`. A page holds the Web Lock
+`tinka-typed/PAGE` while it lives and writes `tinka/typed-left/PAGE` when it closes;
+another page takes an entry only once it finds that mark or the lock free, on load or
+when the person opens that place. An entry is removed only when its words were saved
+or thrown away: a page takes one entry per place, the newest, and leaves the others
+until its own is gone. Nothing is sent per keystroke: `public/typed-return.js` saves board text as one
+guarded `updateDecoration` and a document through its usual PUT with the revision it
+was typed on, only while the text it was typed over is unchanged.
+
+### Guarded common saves
+
+New callers can POST an additive envelope to `/api/operations`, use the same JSON
+with `workspace op` / `workspace.apply`, or call `workspace.guarded` with its three
+arguments `operationId`, `operation`, and `baseline`:
+
+```json
+{"type":"guarded","operationId":"save-unique-id","operation":{"type":"review","itemId":"opening-idea","patch":{"note":"Try a shorter introduction."}},"baseline":{"version":1,"facts":[{"kind":"itemField","itemId":"opening-idea","field":"review.note","present":true,"value":""}]}}
+```
+
+The inner operation carries neither `operationId` nor `expectedRevision`. Keep the
+whole envelope, including its baseline and outer ID, immutable after dispatch.
+An identical acknowledged retry replays before checking current facts; conflicting
+ID reuse rejects. The existing bounded 64-operation retry window still applies.
+An older app rejects the unknown `guarded` operation or `workspace.guarded` tool;
+callers must preserve the draft and must never downgrade to an unguarded save.
+Existing operation shapes retain their revision checks and omission behavior.
+
+Facts come from the ordinary targeted board/item/feedback response already read
+by the editor; a separate baseline-fetch request is unnecessary. A fact is one of:
+
+- `{kind:"boardField",boardId,field,present,value?}` for `updateBoard` fields
+  `title`, `description`, `reviewOrder`, or `background`.
+- `{kind:"itemField",itemId,field,present,value?}` for `updateItem` fields `title`,
+  `description`, `number`, `content`, `preview`, `revisions`, or `build`, and `review`
+  fields `review.note` and `review.star`. Changing any content/preview/revisions/build
+  field requires facts for all four, because these form one logical edit group.
+- `{kind:"commentField",threadId,messageId?,field,present,value?}` for a root or
+  reply message's `body`, `refs`, and `deletedAt`; all three are required by
+  `editComment` and `deleteComment`. `setCommentStatus` and `resolveComment` require
+  root-thread `status` and `to` facts. Omit messageId for the root (its own ID is
+  equivalent). Other replies can change independently.
+
+The server derives required facts from the concrete patch, rejects missing,
+duplicate, unknown or differently scoped facts, then compares them under the same
+workspace lock as the commit. Use `present:false` and omit value for a missing
+field. A present null is `{present:true,value:null}` and differs from absence.
+Only the read model's established defaults normalize: `review.note` to `""`,
+`review.star` to false, a missing thread status to resolved/open from its boolean
+alias, missing `to` to null and missing message `refs` to `[]`. These normalized
+facts are always present. Response-only reference properties `exists`, `state`
+and `currentLabel` do not participate. Object key order is immaterial; arrays and
+all saved values remain exact. No workspace timestamp substitutes for facts.
+
+Unrelated revisions can succeed immediately. A changed fact or unavailable target
+returns 409 `code:"GUARDED_PRECONDITION_CHANGED"`, current `revision`, and compact
+`conflict:{kind,targetId,messageId?,field}`; retain the draft, refresh that target,
+and reconcile before a new save. Malformed or incomplete baselines return 400
+`code:"GUARDED_BASELINE_INVALID"`. Lock contention returns 409
+`code:"WORKSPACE_BUSY"`; retry the same frozen request when the writer finishes.
+Other target/author/source/validation errors keep their existing meanings and do
+not authorize replay with altered facts. Guarded status no-ops also check replay and guards under the lock before returning
+unchanged. Legacy status no-ops retain their existing early unchanged response.
+Version 2 adds the structural operations below. Version 1 keeps its exact common-save contract.
+
+
+### Guarded structural edits (baseline version 2)
+
+The same `guarded` envelope and `workspace.guarded` tool accept
+`baseline:{version:2,facts:[...]}`. Version 1 is unchanged. A modern targeted board
+read carries `structural:{version:2,scope:"board",items:{...}}`; the item map adds
+compact lifecycle facts for its immediate child-board placements, using documents
+already loaded for covers. Full workspace exports mark `scope:"workspace"`.
+Graph-view boards mark `scope:"identity"`: these support an additive destination,
+not source layout edits. These are response projections, never persisted metadata.
+An omitted decorations/review-order collection in an old or compact response is
+not evidence that it is empty.
+
+`public/structural-guard.js` exports the pure `structuralBaseline(operation,context)`
+helper used by browser and server. Context has `boards` (array or ID map), `items`
+(array or ID map), and `resourceRoots` when resources are referenced; retain each
+board's structural marker. Its result is null when the operation is unsupported
+or the actual read snapshot lacks required facts. Capture this result before
+optimistic changes, queuing or asynchronous clipboard/file work, and freeze the
+whole envelope for retry. The server derives and checks the same projection from
+its locked current graph before executing any mutation or writing import bytes.
+There is no preliminary revision rejection or replacement watermark.
+
+Version 2 currently covers:
+
+- Placement position, resize and presentation (`updatePlacement`), translation,
+  arrangement, restacking, occurrence duplication, grouping and ungrouping.
+- Drawing create/update/remove, container membership, and `updateBoard` with a
+  decorations-only replacement patch. Whole-array replacement deliberately guards
+  every existing decoration and its connected dependencies.
+- Placement `remove` (including mixed drawings) and `archive`, `createItem` onto an
+  existing board, and `pastePlacements` from its immutable copy-time clipboard.
+- `move` and `reference` with source placement IDs and an existing destination;
+  parent featuring requires the actual parent layout snapshot.
+- File and document creation through the separate guarded import transport below.
+
+Facts have exactly these forms:
+
+- `{kind:"boardStructure",boardId,value}`. For additive destinations value is
+  `{id,ownerItemId}`. A source layout projection adds `placements` and `decorations`
+  as sorted `[id,completeSavedValueOrNull]` pairs, `groups`, filtered `reviewOrder`,
+  `placementOrder`, and `decorationOrder`. It includes selected targets, incoming
+  and outgoing attached arrows, their endpoint targets, and complete connected
+  containers/groups. The relation walk uses an adjacency list and queue; chains
+  do not repeatedly rescan the board. Explicit restacking and drag-drop restacking
+  have board-wide dependencies because their side effects can change peers.
+- `{kind:"itemStructure",itemId,value:{id,childBoardId,archived,deleted}}` for board
+  owners and canonical items represented by the affected placements. Child-board
+  absence normalizes to null; archive/delete normalize to booleans. Shared aliases
+  therefore cannot hide canonical lifecycle/topology changes. Titles, note/star,
+  build and content edits stay independent of occurrence geometry.
+- `{kind:"resourceStructure",value:[[rootId,registrationOrNull],...]}` binds the
+  named roots referenced by a new item or pasted clipboard. Copies retain the
+  clipboard's content/review; they do not replace the current originals.
+
+Missing, added or changed dependency facts reject the whole operation with the
+same `GUARDED_PRECONDITION_CHANGED` conflict code. Missing required board facts,
+unknown kinds, duplicate facts, unknown operations and malformed envelopes fail
+closed with `GUARDED_BASELINE_INVALID`. Facts are capped at 20,000 and the store
+limits a guarded envelope to 4 MB; ordinary HTTP still has its 1 MB JSON limit.
+Normal live resource, attachment, containment-cycle, active-target and signed
+movement-history checks all still run. Exact acknowledged retries replay before
+fact checks, using the unchanged bounded operation receipt window.
+
+`POST /api/imports` metadata and `POST /api/documents` JSON may add
+`type:"guardedImport"` and `baseline` version 2, omit `expectedRevision`, and retain
+their required `operationId`, workspace/target and geometry fields. Build the
+baseline for `{type:"importFiles",targetBoardId}` from the destination read.
+The `files.import` CLI tool accepts the same addition. File descriptors and hashes,
+all metadata and target facts are validated before the batch writes any new
+resource bytes; one failed member rejects the entire batch. Existing legacy
+metadata with `expectedRevision` remains supported. Older servers reject the new
+`type`/`baseline` fields; never strip them and resend after rejection. Multipart
+metadata retains its 16 KiB limit. Existing I/O interruption recovery remains:
+originals already written before an I/O failure are retained for manual recovery.
+
+Exceptional modern paths retain an explicit revision captured with the actual
+source snapshot: canonical `duplicate`, `archiveItem` and `deleteItem`; board
+creation/child attachment; move/reference with `itemIds`, new-board or Home
+destinations; `updateWorkspace`; mixed board metadata/decorations patches; and
+any path whose snapshot is incomplete or whose guarded envelope exceeds the
+client's transport budget. Choose that strict revision path before dispatch,
+never after a rejected guarded request. Browser clients reserve 900,000 UTF-8
+bytes for operation JSON and 16 KiB for import metadata. A stale strict revision
+requires reconciliation, not a retry with a newer workspace watermark.
+`restoreMovement` continues to rely on its existing server-signed arrangement
+receipt. Canonical destructive operations remain outside movement Undo/Redo.
+The original raw operation shapes and their omission behavior remain compatible.
+
+### Home card arrangement
+
+Workspace metadata may contain optional `homeLayout:{BOARD_ID:{x,y,width,height}}`. It records Home card geometry independently of `homeBoardIds`; positions are nonnegative finite board units up to 10000000, width 160–10000 and height 120–10000. `updateWorkspace.patch.homeLayout` replaces this map and the compact Home response exposes it. Home layout saves use the strict displayed `expectedRevision`, captured before dispatch. A stale save rejects without a newer-watermark retry. Unknown board IDs may retain geometry for an unavailable legacy or removed Home card; the field creates no board, placement or membership. Omission preserves current geometry. Older readers ignore this optional field and existing `updateWorkspace` patches to other properties retain it. No migration is performed.
+
+The default Home remains Grid when no layout or browser preference is saved. Arrange is available on two or more selected active graph board cards in Grid or Canvas and enters Canvas; sorting remains a Grid view action. Home reuses the board's Arrange calculation/menu, while layout Undo/Redo saves only Home geometry, checks the expected layout before replay, and never rolls back membership, board content, notes or resources. Home cannot apply canonical-placement grouping, clipboard copying, drawn elements or resizing through this geometry map. Legacy boards remain links with their explicit conversion route.

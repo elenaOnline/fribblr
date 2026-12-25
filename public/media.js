@@ -7,7 +7,7 @@ const boardId = query.get('board') || '';
 const path = query.get('path') || '';
 const remote = query.get('url') || '';
 const resourceRoot = query.get('root') || '';
-const name = query.get('name') || 'Experiment';
+const name = query.get('name') || 'Item';
 const content = $('media-content');
 const openOriginal = $('open-original');
 
@@ -20,6 +20,7 @@ function showError(message) {
   text.textContent = message;
   section.append(heading, text);
   content.replaceChildren(section);
+  return section;
 }
 
 function sourceUrl() {
@@ -119,7 +120,7 @@ if (documentTile) {
   window.addEventListener('message', event => { if (event.origin === location.origin && event.source === parent && ['tinka-annotations-refresh', 'tinka-feedback-refresh'].includes(event.data?.type)) loadMarks(); });
   try { if (parent !== window) parent.addEventListener('focus', () => loadMarks()); } catch {}
 }
-// Inside Tinka's experiment view the surrounding header already names the item and links to it.
+// Inside fribblr's opened item the surrounding header already names the item and links to it.
 if (query.get('chrome') === 'none' && parent !== window) $('media-header').hidden = true;
 window.addEventListener('message', event => {
   if (event.origin !== location.origin || event.source !== parent) return;
@@ -150,8 +151,8 @@ else {
     const audio = document.createElement('audio'); audio.src = asset; audio.controls = true; audio.preload = 'metadata'; audio.setAttribute('aria-label', name); content.append(audio);
   } else if (kind === 'pdf' || kind === 'html') {
     if (kind === 'pdf' && navigator.pdfViewerEnabled === false) {
-      showError('This browser cannot display embedded PDFs. Open the original to read or download the complete document.');
-      const link = document.createElement('a'); link.href = asset; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'Open original PDF ↗'; content.append(link);
+      const message = showError('This browser cannot display embedded PDFs. Open the original to read or download the complete document.');
+      const link = document.createElement('a'); link.href = asset; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'Open original PDF ↗'; message.append(link);
     } else {
       const frame = document.createElement('iframe'); frame.className = kind === 'pdf' ? 'pdf-frame' : 'app-frame'; frame.src = asset; frame.title = name;
       content.append(frame);

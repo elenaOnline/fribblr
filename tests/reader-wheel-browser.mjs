@@ -1,7 +1,8 @@
 // Headless check: in an opened Tinka, plain scrolling that the content has no use for (an
 // image, zoomed in until it fills the canvas) pans Tinka's canvas, as it does over the
 // background and the window's edge; Control-scroll still zooms; a long Markdown document and
-// a long HTML page still scroll themselves without moving the canvas. External fixtures only.
+// a long HTML page still scroll themselves without moving the canvas; a magnified saved-size page
+// scrolls itself, then the canvas carries on so its top and bottom stay in reach. External fixtures only.
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import os from 'node:os';
@@ -61,12 +62,20 @@ try{
  await wheel(0,-240);ok((await plane()).y>side.y+200,'Wheel back up pans back');
  // (2) Control-scroll over the image still zooms.
  const before=await plane();await wheel(0,60,'Control');ok((await plane()).zoom<before.zoom*.9,'Control-scroll still zooms out over the image');
- // (3) Fit now frames the resource without card padding; wheel cannot pan it beyond bounds.
- await page.locator('#reader-fit').click();await page.waitForTimeout(60);
+ // (3) Fit page frames the resource without card padding; wheel cannot pan it beyond bounds.
+ await page.locator('#reader-zoom-toggle').click();await page.locator('#reader-zoom-menu [data-reader-fit=page]').click();await page.waitForTimeout(60);
  const fitted=await plane();await page.mouse.move(cx,cy);await wheel(0,120);
  assert.deepEqual(await plane(),fitted,'A fitted image remains centered at its bounds');checks++;
  ok(await page.locator('#reader-window').evaluate(e=>getComputedStyle(e).paddingBottom)==='0px','The resource surface has no nested card padding');
- // (3b) Keyboard pan, as in Preview and Photos: at fit, ← / → step to another Tinka; zoomed in past fit, the arrows pan
+ // (3b) A diagonal scroll over a window a little wider than the stage keeps to its main direction;
+ // after a pause a sideways gesture moves sideways, and Shift-scroll still does.
+ await page.locator('#reader-zoom-toggle').click();await page.locator('#reader-zoom-menu [data-reader-fit=width]').click();await page.waitForTimeout(60);
+ await page.locator('#reader-zoom-plus').click();await page.waitForTimeout(60);
+ const wider=await plane();ok(wider.zoom*1600>stage.width&&wider.zoom*1600<1.5*stage.width,`The window is a little wider than the stage: ${wider.zoom}`);
+ await page.mouse.move(cx,cy);await wheel(60,240);const down=await plane();ok(down.y<wider.y-100&&down.x===wider.x,`A mostly-down scroll moves only down: ${JSON.stringify([wider,down])}`);
+ await page.waitForTimeout(260);await wheel(-240,20);const across=await plane();ok(across.x>down.x+50&&across.y===down.y,`A new sideways gesture moves only sideways: ${JSON.stringify([down,across])}`);
+ await page.waitForTimeout(260);await wheel(0,200,'Shift');ok((await plane()).x<across.x-50,'Shift-scroll pans sideways');
+ // (3c) Keyboard pan, as in Preview and Photos: at a fit, ← / → step to another item; at another zoom, the arrows pan
  // (Shift a screenful) and never step, even at the edge; [ ] still step; F gives ←/→ back their step.
  const count=()=>page.locator('#reader-count').textContent().then(t=>t.trim());
  await page.locator('#reader-stage').focus();
@@ -86,6 +95,14 @@ try{
  await page.keyboard.press('ArrowRight');await page.waitForFunction(c=>document.querySelector('#reader-count').textContent.trim()!==c,startCount);checks++;
  await page.keyboard.press('ArrowLeft');await page.waitForFunction(c=>document.querySelector('#reader-count').textContent.trim()===c,startCount);checks++;
 
+ // Between the fits nothing is out of view sideways, but part of it is below: ← / → still never step, and ↓ pans.
+ await page.locator('#reader-zoom-toggle').click();await page.locator('#reader-zoom-menu [data-reader-fit=width]').click();await page.waitForTimeout(60);
+ const wide=await plane();await page.mouse.move(cx,cy);await wheel(0,20,'Control');await page.waitForTimeout(60);const between=await plane();
+ ok(between.zoom<wide.zoom*.99&&between.zoom>fitted.zoom*1.01,`Between Fit width and Fit page: ${fitted.zoom} < ${between.zoom} < ${wide.zoom}`);
+ await page.locator('#reader-stage').focus();await page.keyboard.press('ArrowRight');await page.waitForTimeout(200);
+ ok(await count()===startCount&&(await plane()).x===between.x,'Between the fits, → neither steps nor moves the view');
+ for(let i=0;i<8;i++)await page.keyboard.press('ArrowUp');ok((await plane()).y===0,'…↑ pans to its top');await page.keyboard.press('ArrowDown');ok((await plane()).y===-80,'…and ↓ pans down');
+
  // (4) A long Markdown document scrolls itself; the canvas stays still.
  await open(doc.placementIds[0],new Function(`return ${inner}?.querySelector('.markdown p')`));
  const scrolled=selector=>page.evaluate(new Function(`const d=${inner};return d.querySelector('${selector}')?.scrollTop??d.scrollingElement.scrollTop;`));
@@ -103,6 +120,17 @@ try{
  ok(await scrolled('#no-such-element')>=250,'Wheel scrolls the long page');
  assert.deepEqual(await plane(),htmlPlane,'The page scrolling leaves the canvas still');checks++;
 
+ // (6) Its saved size magnified past the window: the page scrolls itself, then the canvas carries on to the window's top and bottom.
+ await page.locator('#reader-fit').click();await page.waitForTimeout(60);
+ for(let i=0;i<3;i++)await page.locator('#reader-zoom-plus').click();
+ await page.mouse.move(pageBox.x+pageBox.width/2,pageBox.y+pageBox.height/2);
+ const magnified=await plane();ok(magnified.zoom>1.9&&magnified.y<-100,`The magnified window's top is out of view: ${JSON.stringify(magnified)}`);
+ for(let i=0;i<12;i++)await wheel(0,-400);
+ ok(await scrolled('#no-such-element')===0&&(await plane()).y===0,`Scrolling up reaches the page's top, then the window's: ${JSON.stringify(await plane())}`);
+ for(let i=0;i<30;i++)await wheel(0,600);
+ const stageBox=await page.locator('#reader-stage').boundingBox(),bottom=await page.locator('#reader-window').boundingBox();
+ // The slab's side stands in a strip of its own under the window.
+ const under=stageBox.y+stageBox.height-bottom.y-bottom.height;ok(under>=-1&&under<=16,`Scrolling down reaches the window's bottom edge: ${bottom.y+bottom.height} vs ${stageBox.y+stageBox.height}`);
  assert.deepEqual(errors,[],'No page errors');checks++;
  console.log(`Reader wheel browser checks passed: ${checks}`);
 }finally{await browser?.close();if(server)await closeAppServer(server);await rm(root,{recursive:true,force:true});}

@@ -42,20 +42,6 @@
 /* the chosen segment is a raised cell on the sunken track (depth.css), not a blue key */
 .workspace-segments :is(button, ui-segmented-control-item):is([aria-pressed="true"], [data-checked]) { color: var(--ink); }
 .workspace-toolbar button[aria-pressed="true"] { border-color: transparent; }
-.workspace-search {
-  flex: 1;
-  min-width: 155px;
-  max-width: 360px;
-}
-.workspace-search input {
-  width: 100%;
-  min-height: 44px;
-  border: 0;
-  border-radius: var(--shape-key);
-  color: var(--ink);
-  font-family: var(--type-sans);
-  padding: 10px 12px;
-  font-size: 12px;
 }
 .workspace-selection {
   display: flex;
@@ -412,13 +398,21 @@
   color: var(--ink-2);
   padding: 35px;
 }
-/* Toasts: a UI SDK toast region sits where the status node used to (bottom centre); each toast is an ink float. */
+/* Words brought back into a dialog (workspace.js `keep`): what came back, and a way to start without it. */
+.workspace-kept p { margin: 0 0 8px; font: var(--type-meta)/1.4 var(--type-sans); color: var(--ink-2); }
+.workspace-kept button { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-decoration: underline; cursor: pointer; }
+/* Toasts: a UI SDK toast region; each toast is an ink float. It stands just under the top bar, in the middle,
+   the one place no control stands in: the foot has the zoom keys, the Tools handle, the selection bar and Quick jot, the
+   sides have the panels, and the bar has the board's name. With a side panel open it stands in the middle of the room
+   beside it, or between the two (--panel-left, --panel-right: what they take, with a gap). */
 .workspace-toasts {
+  --panel-left: 0px;
+  --panel-right: 0px;
   position: fixed;
-  bottom: 25px;
-  left: 50%;
+  top: 60px;
+  left: calc((100vw + var(--panel-left) - var(--panel-right)) / 2);
   translate: -50% 0;
-  width: min(420px, calc(100vw - 24px));
+  width: min(clamp(220px, calc(100vw - 600px), 420px), calc(100vw - var(--panel-left) - var(--panel-right)));
   height: var(--toast-front-height, 0px);
   z-index: 100;
   pointer-events: none;
@@ -427,10 +421,10 @@
   height: calc(var(--toast-stack-height, 0px) + (var(--toast-count, 1) - 1) * 8px);
 }
 .workspace-toast {
-  --y: calc(var(--toast-index) * -10px);
+  --y: calc(var(--toast-index) * 10px);
   position: absolute;
   inset-inline: 0;
-  bottom: 0;
+  top: 0;
   z-index: calc(100 - var(--toast-index));
   box-sizing: border-box;
   display: flex;
@@ -452,12 +446,25 @@
   transition: translate .3s ease, scale .3s ease, opacity .3s ease, height .3s ease;
 }
 .workspace-toast:not([data-front], [data-expanded]) { height: var(--toast-front-height); }
-.workspace-toast[data-expanded] { --y: calc(-1 * (var(--toast-offset) + var(--toast-index) * 8px)); scale: 1; }
+.workspace-toast[data-expanded] { --y: calc(var(--toast-offset) + var(--toast-index) * 8px); scale: 1; }
 .workspace-toast[data-starting-style] { transition: none; }
-.workspace-toast[data-starting-style][data-front] { --y: 100%; }
-.workspace-toast:is([data-starting-style]:not([data-front]), [data-ending-style]) { opacity: 0; }
+.workspace-toast[data-starting-style][data-front] { --y: -8px; }
+.workspace-toast:is([data-starting-style], [data-ending-style]) { opacity: 0; }
 .workspace-toast[data-swiping] { transition: none; }
 @media (prefers-reduced-motion: reduce) { .workspace-toast { transition-property: opacity; } }
+@media (min-width: 721px) {
+  body:has(#workspace-item-controls, :is(#board-info, #reader-info):not([hidden])) .workspace-toasts { --panel-right: 376px; }
+}
+@media (min-width: 900px) {
+  body:is(.navigator-docked, :has(#project-navigator:not([hidden], [data-state="peek"]))) .workspace-toasts { --panel-left: 412px; }
+}
+@media (max-width: 720px) { .workspace-toasts { top: 64px; width: min(420px, calc(100vw - 24px)); } }
+/* An opened item's bar can take a second row (reader.css, 1023px). */
+body:has(#reader-dialog[open]) .workspace-toasts { top: calc(var(--reader-header-h, 52px) + 8px); }
+/* An open dialog may be as tall as the window: the toasts stand in the margin beside it. */
+@media (min-width: 900px) {
+  body:has(.workspace-dialog[data-open]) .workspace-toasts { left: 12px; translate: none; width: min(420px, calc((100vw - 480px) / 2 - 24px)); }
+}
 .workspace-toast ui-toast-title { flex: 1; min-width: 0; display: block; text-align: start; }
 .workspace-toast-action, .workspace-toast-close {
   flex: none;
@@ -911,11 +918,6 @@ html[data-theme="night"] .item-representation p {
     font-size: 11px;
     padding: 7px 9px;
   }
-  .workspace-search {
-    order: 2;
-    flex-basis: 100%;
-    max-width: none;
-  }
   .workspace-selection {
     padding: 6px 10px;
     gap: 4px;
@@ -1273,7 +1275,8 @@ html[data-theme="night"] .item-representation p {
 .workspace-item-controls[hidden] { display: none; }
 .workspace-item-controls > header { display: flex; align-items: center; gap: 10px; margin: -4px -3px 8px 0; }
 .workspace-item-controls > header strong { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 17px/1.3 var(--type-serif); }
-.workspace-item-controls button { min-height: 32px; border-radius: var(--shape-cell); border: 1px solid transparent; padding: 5px 8px; background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
+.workspace-item-controls button:where(:not(.tk-primary)) { background: transparent; color: var(--ink); }
+.workspace-item-controls button { min-height: 32px; border-radius: var(--shape-cell); border: 1px solid transparent; padding: 5px 8px; font: inherit; cursor: pointer; }
 .workspace-item-controls > header button { font-size: 20px; width: 30px; padding: 0; }
 .workspace-context-note { display: block; color: var(--ink-2); font-size: 11px; }
 .workspace-context-note textarea { display: block; width: 100%; min-height: 85px; max-height: 180px; margin: 5px 0 12px; padding: 9px; border: 0; border-radius: var(--shape-key); --sink-focus: var(--mark-red); font: 12px/1.5 var(--type-sans); color: var(--mark-red); resize: vertical; }
@@ -1283,7 +1286,7 @@ html[data-theme="night"] .item-representation p {
 .workspace-appearance-buttons button { width: 43px; height: 35px; padding: 5px 8px; }
 .workspace-appearance-buttons svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.3; }
 .workspace-appearance-buttons button { border: 0; background-color: var(--surface-paper); }
-.workspace-item-controls button:hover { background-color: var(--surface-chosen); }
+.workspace-item-controls button:where(:not(.tk-primary)):hover { background-color: var(--surface-chosen); }
 .workspace-item-controls > footer { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line-hair); }
 .workspace-item-controls > footer span { font-size: 10px; color: var(--ink-2); }
 .workspace-item-controls > footer button { padding-left: 0; font-size: 11px; }
@@ -1296,7 +1299,7 @@ html[data-theme="night"] .item-representation p {
 .workspace-board .workspace-decoration { pointer-events: auto; cursor: move; outline: none; }
 .workspace-decoration .workspace-decoration-label { display: block; min-height: 32px; width: 100%; padding: 10px 12px; overflow-wrap: anywhere; }
 /* a selected drawing takes the one selection mark: the blue line, drawn just clear of it (a drawing has no side to enclose) */
-.workspace-decoration.selected { outline: var(--select-line, 2px) solid var(--select-color, var(--mark-blue)); outline-offset: max(var(--select-gap), var(--px, 1px)); }
+.workspace-decoration.selected { outline: var(--select-line, 2px) solid var(--select-color, var(--mark-blue)); outline-offset: var(--select-near); }
 .workspace-decoration .workspace-decoration-label[contenteditable] { cursor: text; outline: 1px solid var(--mark-blue); background: color-mix(in srgb, var(--surface-paper) 63%, transparent); }
 .workspace-board .decoration-text { color: var(--decoration-color); }
 /* dark: an authored text colour is lifted toward the ink, so dark-on-dark stays readable */
@@ -1314,16 +1317,28 @@ html[data-appearance="dark"] .workspace-board .decoration-text { color: color-mi
    are quiet keys like the object bar's, and the chosen one is a raised key that is on (down, blue rim). */
 .edit-tools { position:fixed; left:50%; bottom:60px; transform:translateX(-50%); z-index:36; display:flex; align-items:center; padding:4px; background:var(--surface-frame); color:var(--ink); border:0; border-radius:var(--shape-bar); --edit-tool-size:38px; }
 .edit-tools[hidden] { display: none; }
+.edit-tools[data-folds] { box-sizing:border-box; width:max-content; flex-wrap:wrap; justify-content:center; }
+.edit-tools[data-folds] .edit-tool-group { display:contents; }
 .edit-tool-group { display:flex; gap:1px; }
 .edit-tool-group + .edit-tool-group { margin-left:4px; padding-left:4px; border-left:1px solid var(--line-seam); }
 .edit-tools .tk-btn { min-width:var(--edit-tool-size); width:var(--edit-tool-size); min-height:38px; height:38px; padding:0; border:0; margin:0; display:grid; place-items:center; }
 .edit-tools .tk-btn[aria-pressed=true] { color:var(--ink); }
 .edit-tools svg, .edit-tools-toggle svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-body.navigator-docked .edit-tools { left:calc((100vw + var(--navigator-dock-width,340px))/2); }
+body.navigator-docked :is(.edit-tools, .edit-tools-handle) { left:calc((100vw + var(--navigator-dock-width,400px))/2); }
+/* Tucked away, the tools are a small handle where the rail sits; hover or tap opens the rail. */
+.edit-tools:not([hidden]):not(.edit-tools-pinned) { animation: edit-tools-rise .16s var(--ease); }
+@keyframes edit-tools-rise { from { opacity:0; transform:translate(-50%,8px); } }
+.edit-tools-handle { position:fixed; left:50%; bottom:60px; transform:translateX(-50%); z-index:36; display:inline-flex; align-items:center; gap:6px; height:32px; min-height:0; padding:0 12px 0 9px; margin:0; border:0; border-radius:var(--shape-bar); background:var(--surface-frame); color:var(--ink-2); font:500 var(--type-meta)/1 var(--type-sans); white-space:nowrap; cursor:pointer; }
+.edit-tools-handle::before { content:""; position:absolute; inset:-6px -4px; }
+.edit-tools-handle:hover, .edit-tools-handle:focus-visible { color:var(--ink); }
+.edit-tools-handle:focus-visible { outline:2px solid var(--mark-blue); outline-offset:2px; }
+.edit-tools-handle svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
+.edit-tools-handle[hidden] { display:none; }
+@media (prefers-reduced-motion: reduce) { .edit-tools:not([hidden]) { animation:none; } }
 #viewport.canvas-pan-tool { cursor:grab; }
 #viewport.canvas-pan-tool.panning { cursor:grabbing; }
 #viewport.canvas-pan-tool #world, #viewport.canvas-pan-tool #world * { pointer-events:none !important; }
-.tinka-overview .edit-tools, .tinka-overview .edit-tools-toggle { display: none !important; }
+.tinka-overview .edit-tools, .tinka-overview .edit-tools-toggle, .tinka-overview .edit-tools-handle { display: none !important; }
 @media (max-width: 600px) {
   .edit-tools { padding:3px; --edit-tool-size:clamp(28px,calc((100vw - 40px)/9),38px); }
   .edit-tools svg { width: 16px; height: 16px; }
@@ -1347,7 +1362,6 @@ body.navigator-docked .edit-tools { left:calc((100vw + var(--navigator-dock-widt
 /* HEADER / NAV: board organization lives in the Tools drawer. */
 .workspace-board .canvas-header{z-index:5}
 .board-info .workspace-toolbar{position:static;border:0;border-bottom:1px solid var(--line-hair);padding:0 0 16px;margin:0 0 16px;gap:8px}
-.board-info .workspace-search{flex-basis:100%;max-width:none;order:2}
 .board-info #workspace-add{min-height:44px;font-size:13px;border:0;margin-right:auto}
 .canvas-header .workspace-parent{flex:none;display:inline-flex;align-items:center;min-height:44px;max-width:none;overflow:visible;font:12px/1.4 var(--type-sans);white-space:nowrap}
 
@@ -1616,16 +1630,9 @@ html[data-appearance="dark"] .board-miniature .workspace-cover-tile.mini-tile[st
 /* Markdown document cards: the page nearly meets the card edge (a 4px inset). */
 #world .workspace-panel:has(> .workspace-card-body > .workspace-document-excerpt-preview) > .workspace-card-body { padding: 0 4px 4px; }
 /* Arrange menu: align (6), distribute (2) and tidy, as compact icon buttons. */
-.arrange-menu { display: grid; gap: 6px; padding: 6px; z-index: 100020; overflow:auto; overscroll-behavior:contain; --arrange-control:36px; }
-.arrange-group { display: grid; grid-template-columns: repeat(6,var(--arrange-control)); gap: 2px; }
-.arrange-group > span { grid-column: 1 / -1; padding: 3px 4px 0; font-size: 12px; color: var(--ink-2); }
-.arrange-menu .arrange-item { display: grid; place-items: center; width: var(--arrange-control); height: var(--arrange-control); min-height: var(--arrange-control); padding: 0; border: 0; border-radius: var(--shape-cell); background: transparent; color: var(--ink); }
-.arrange-menu .arrange-item:hover:not(:disabled), .arrange-menu .arrange-tidy:hover:not(:disabled) { background: var(--surface-chosen); }
-.arrange-menu button:disabled { opacity: .35; }
+.arrange-menu { overscroll-behavior: contain; }
 .arrange-menu svg { width: 16px; height: 16px; }
-.arrange-menu .arrange-tidy { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-height: 32px; margin-top: 4px; padding: 0 8px; border: 0; border-top: 1px solid var(--line-hair); border-radius: 0; background: transparent; color: var(--ink); font-size: 13px; text-align: left; }
 #workspace-selection [data-arrange-open] svg { width: 16px; height: 16px; }
-@media (pointer:coarse) { .arrange-menu { --arrange-control:42px; } }
 
 /* ---------- Comment tool: pins, the comments layer and Send to agent ---------- */
 .comment-pins { position: absolute; inset: 0; pointer-events: none; z-index: 10005; }
@@ -1705,3 +1712,13 @@ body .canvas-footer .zoom-pill .comment-bar button { display: inline-flex; align
 .workspace-submit-hint { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font: 400 var(--type-meta)/1.3 var(--type-sans); }
 .workspace-dialog .workspace-submit-hint { margin-left: 16px; vertical-align: middle; }
 .workspace-add-menu button > .tk-kbd { margin-left: auto; }
+
+/* ---------- What the canvas draws (drawn-cards.js) ----------
+   A card or drawing outside the view keeps its box, its place in Tab order and find-in-page;
+   the browser skips what is inside it. A folded card is not there at all. */
+#world .workspace-card.is-away > :is(.workspace-card-body, .workspace-item-footer) { content-visibility: auto; }
+#world .workspace-decoration.is-away { content-visibility: auto; }
+#world :is(.workspace-card, .workspace-decoration).is-folded { display: none; }
+#world .workspace-live-preview > .workspace-page-picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+#world .workspace-page-picture:not([src]) { visibility: hidden; }
+#world .workspace-live-preview > iframe.is-arriving { opacity: 0; }
