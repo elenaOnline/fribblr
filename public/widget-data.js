@@ -473,9 +473,15 @@ export function chartOf(node, scope) {
   const values = points.map(p => p.value ?? 0), low = Math.min(...values, ...(counts || !line ? [0] : [])), high = Math.max(...values, ...(counts || !line ? [0] : []));
   return {line, points, more, low, high, name: chartName(node), say: v => v === null ? "–" : show(tidy(v), {t: "number", unit: node.type.unit})};
 }
+/** What a chart of some of the rows says about which, in its own title: "Tasks by who: not done". */
+function onlyWhere(where) {
+  if (!where) return "";
+  const no = where.op === "not" || where.op === "!=", column = where.op === "not" ? where.a : where, word = ["=", "!="].includes(where.op) ? where.a?.at?.column && where.b?.lit : column.at?.column && column.at.of.label.toLowerCase();
+  return typeof word === "string" ? `: ${no ? "not " : ""}${word}` : ": some of them";
+}
 function chartName(node) {
   if (node.label !== undefined) return node.label;
-  const {fn, args: [arg]} = node.expr, column = arg?.at?.column && node.def.columns.find(c => c.name === arg.at.column), by = ` by ${columnOf(node, node.by).label.toLowerCase()}`;
+  const {fn, args: [arg]} = node.expr, column = arg?.at?.column && node.def.columns.find(c => c.name === arg.at.column), by = ` by ${columnOf(node, node.by).label.toLowerCase()}${onlyWhere(node.expr.where)}`;
   if (fn === "count") return node.def.label + by;
   const what = column ? column.label : words(fn), lead = {avg: "Average", min: "Lowest", max: "Highest"}[fn];
   return (lead && column ? `${lead} ${what.toLowerCase()}` : what) + by;

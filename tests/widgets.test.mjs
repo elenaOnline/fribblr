@@ -510,3 +510,10 @@ test('rows given whole are checked like any others', async t => {
 });
 
 test('the guide stays within 1,500 tokens', () => assert(guide.length <= 6000, `${guide.length} characters`));
+
+test('a chart of some of the rows says which in its own title', () => {
+  const titled = where => { const spec = compile(`# T\ntasks(task, who Ana|Bo, state todo|done, ok check)\n---\nchart count(tasks where ${where}) by who`); return outline(spec, startingData(spec)); };
+  assert.match(String(titled('state != done')), /"Tasks by who: not done"/);
+  assert.match(String(titled('ok')), /"Tasks by who: ok"/);
+  assert.match(String(titled('ok and state = done')), /"Tasks by who: some of them"/);
+});

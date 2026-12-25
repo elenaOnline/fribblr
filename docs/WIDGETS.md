@@ -85,7 +85,7 @@ fold "By day"
 ```sh
 node cli.mjs widget read weekly-chores --config PATH                 # its rows, with their ids
 node cli.mjs widget read weekly-chores --list chores --where "done = no" --config PATH
-node cli.mjs widget set weekly-chores chores.r1.done=yes chores.r2.who=Ana --config PATH   # or budget=900
+node cli.mjs widget set weekly-chores chores.r1.done=yes chores.r2.who=Ana --config PATH   # rows are r1, r2, … in order; or budget=900
 node cli.mjs widget add weekly-chores chores "Post | Bo | today+2" "Plants | Ana" --config PATH
 node cli.mjs widget remove weekly-chores chores.r2 --config PATH
 node cli.mjs widget press mood-log "Log today" --config PATH         # says what changed
@@ -99,7 +99,7 @@ To change the description: `widget edit ID --old TEXT --new TEXT`, or a whole ne
 
 ```sh
 node cli.mjs widget save weekly-chores chores --config PATH          # ID, then its NAME there; --rows keeps the rows
-node cli.mjs widget library --config PATH                            # what is saved; add a NAME to read one
+node cli.mjs widget library --config PATH                            # add a NAME to read one
 node cli.mjs widget make BOARD --from chores --title "Spring clean" --data '{"chores": ["Windows | Bo"]}' --config PATH
 ```
 
