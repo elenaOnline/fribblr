@@ -100,7 +100,7 @@ try {
   await plan.getByRole("button", {name: "As a list"}).click(); await plan.locator(".w-list").waitFor({state: "visible"}); await page.waitForTimeout(300); assert.equal(await plan.evaluate(el => el.scrollHeight <= el.clientHeight + 1), true, "The card makes room for an opened section");
 
   step("an agent's change shows in the open page, beside what is being typed");
-  await row(page, 0).locator("textarea").click(); await page.keyboard.press("End"); await page.keyboard.type(" tonight");
+  await row(page, 0).locator("textarea").click(); await page.evaluate(() => document.activeElement.setSelectionRange(1e6, 1e6)); await page.keyboard.type(" tonight");
   await tool("widget.data", {itemId: "weekly-chores", set: {"chores.r2.done": true}});
   await page.waitForFunction(() => document.querySelectorAll('[data-widget="weekly-chores"] ui-checkbox[data-checked]').length === 3, null, {timeout: 9000});
   assert.equal(await row(page, 0).locator("textarea").inputValue(), "Dishes tonight", "What is being typed stays"); await page.keyboard.press("Enter");

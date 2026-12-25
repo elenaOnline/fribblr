@@ -564,6 +564,9 @@ export const sayWords = (parts, scope) => (parts || []).map(p => typeof p === "s
 // ---- Data lines ----
 
 const NAME = /^[\p{L}_][\p{L}\p{N}_]*/u;
+// Data is kept under these names in plain objects: "constructor" and "__proto__" are not free.
+const unsafe = name => name in Object.prototype;
+const usable = name => { if (unsafe(name)) fail(`${name} cannot be a name. Choose another.`); return name; };
 function splitTop(text, separator) {
   const out = []; let depth = 0, quote = null, start = 0;
   for (let i = 0; i < text.length; i++) {
@@ -613,6 +616,7 @@ function parseField(text, {lone = false} = {}) {
   if (quoted && !/[=+\-*/<>(,]\s*$/.test(quoted[1]) && !/=\s*$/.test(quoted[1])) { s = quoted[1]; label = quoted[2]; }
   const name = NAME.exec(s)?.[0];
   if (!name) fail(`Expected a name, not ${JSON.stringify(s.slice(0, 24))}. Names are one word: due_date.`);
+  usable(name);
   if (Object.hasOwn(WORD_VALUES, name) || ["and", "or", "not", "where", "today", "id"].includes(name)) fail(`${name} cannot be a name; it already means something.`);
   let rest = s.slice(name.length);
   if (rest && !/^[\s=:]/.test(rest)) fail(`Cannot read ${JSON.stringify(rest.trim().slice(0, 24))} after ${name}.`);
@@ -844,7 +848,7 @@ export function compile(text, {uses = {}, depth = 0} = {}) {
   tail.forEach((line, i) => {
     const m = /^\s*use\s+(?:"([^"]+)"|([\p{L}\p{N}_-]+))(?:\s+as\s+([\p{L}_][\p{L}\p{N}_]*))?/u.exec(line); if (!m) return;
     attempt(split + 1 + i, () => {
-      const saved = m[1] || m[2], name = m[3] || saved.replace(/[^\p{L}\p{N}_]+/gu, "_");
+      const saved = m[1] || m[2], name = usable(m[3] || saved.replace(/[^\p{L}\p{N}_]+/gu, "_"));
       if (depth >= LIMITS.uses) fail("Saved widgets are used too deep inside each other.");
       if (!Object.hasOwn(uses, saved)) fail(`No saved widget is named ${saved}.${oneOf(saved, Object.keys(uses))} widget.library lists them.`);
       if (spec.data.some(d => d.name === name)) fail(`${name} is used twice. Give this one another name: use ${saved} as ${name}2.`);
@@ -889,7 +893,7 @@ export function compile(text, {uses = {}, depth = 0} = {}) {
         }
         return;
       }
-      if (["id"].includes(name) || Object.hasOwn(WORD_VALUES, name)) fail(`${name} cannot be a name.`);
+      if (["id"].includes(name) || Object.hasOwn(WORD_VALUES, usable(name))) fail(`${name} cannot be a name.`);
       const def = {kind: "list", name, label: m[3] ?? words(name), columns: []};
       spec.data.push(def); list = {def, path: name};
       for (const part of splitTop(m[2], ",").filter(Boolean)) {

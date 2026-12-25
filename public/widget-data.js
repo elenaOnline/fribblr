@@ -267,6 +267,13 @@ const columnOf = (node, name) => node.def.columns.find(c => c.name === name);
 
 // ---- Groups, totals, search, row tones and charts: what they hold, for the drawing, the size and the outline alike ----
 
+/** How wide a widget is when opened on its own. */
+export const openedWidth = content => { const {spec, data} = widgetOf(content); return Math.max(560, Math.min(1100, widgetSize(spec, data).width)); };
+/** A card grows with its rows until the next thing below it; from there its rows scroll inside it. The server and the page both use this. */
+export function heightInRoom(others, card, wanted) {
+  const below = others.filter(o => o !== card && o.id !== card.id && Number.isFinite(o.height) && o.x < card.x + card.width && o.x + o.width > card.x && o.y >= card.y + 120).map(o => o.y - 28);
+  return Math.max(Math.min(wanted, 160), Math.min(wanted, ...below));
+}
 /** What a new row needs so that the part it is added in shows it: "status = todo and who = person" gives both. */
 export function wantedBy(where, scope) {
   const out = {}, walk = e => {

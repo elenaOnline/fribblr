@@ -173,7 +173,10 @@ function dateControl({label, commit}) {
   const el = h("button", "w-choice w-date", {type: "button", "data-w": true, "aria-haspopup": "dialog"});
   let value = null;
   el.addEventListener("click", e => openDate(el, e, {value, pick: next => { if (next !== value) commit(next); el.focus({preventScroll: true}); }}));
-  return {el, update(next) { value = next ?? null; put(el, value ? showDay(value) : "–"); flag(el, "data-blank", !value); el.setAttribute("aria-label", `${label}: ${value ? showDay(value) : "none"}`); }};
+  return {el, update(next) {
+    if ((next ?? null) === value && el.firstChild) return;
+    value = next ?? null; put(el, value ? showDay(value) : "–"); flag(el, "data-blank", !value); el.setAttribute("aria-label", `${label}: ${value ? showDay(value) : "none"}`);
+  }};
 }
 function ratingControl({type, label, commit}) {
   const el = h("ui-rating", "w-rating", {"data-w": true, "aria-label": label, max: String(type.max), deselectable: true});

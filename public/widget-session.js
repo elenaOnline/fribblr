@@ -8,8 +8,8 @@ import {applyChanges, widgetOf} from "./widget-data.js";
 const clone = value => structuredClone(value), RETRY = 3000;
 export class WidgetSession {
   // send(itemId, body) → the operation's response. saved({inverse, heights, revision, label}) and failed(message) tell the page.
-  constructor(itemId, {send, saved = () => {}, failed = () => {}}) {
-    Object.assign(this, {itemId, send, saved, failed, revision: -1, base: null, sending: null, queue: [], views: new Set()});
+  constructor(itemId, {send, saved = () => {}, failed = () => {}, changed = () => {}}) {
+    Object.assign(this, {itemId, send, saved, failed, changed, revision: -1, base: null, sending: null, queue: [], views: new Set()});
   }
   /** What the server holds, as of a workspace revision. An older snapshot than one already seen is ignored. */
   receive(content, revision = Infinity) {
@@ -33,7 +33,7 @@ export class WidgetSession {
     let next = 0; const named = changes.map(c => c.add === undefined ? c : {...c, id: done.added[next++].split(".").at(-1)});
     this.data = done.data; this.queue.push({changes: named, label});
     for (const view of this.views) view.update();
-    void this.flush();
+    this.changed(); void this.flush();
     return done.added;
   }
   /** Once the change on its way has been answered, either way. */
@@ -51,7 +51,7 @@ export class WidgetSession {
     catch (error) {
       this.sending = null;
       // A server in trouble (5xx) is asked again a few times; one that says no (4xx) is not.
-      if (error.status && (error.status < 500 || (this.tries = (this.tries || 0) + 1) > 4)) { this.tries = 0; this.failed(error.message); this.refresh(); return this.flush(); }   // refused: what the server holds stands
+      if (error.status && (error.status < 500 || (this.tries = (this.tries || 0) + 1) > 4)) { this.tries = 0; this.failed(error.message); this.refresh(); this.changed(); return this.flush(); }   // refused: what the server holds stands
       this.queue.unshift(batch);                                       // not reached: keep it and try again
       if (!this.offline) { this.offline = true; this.failed("Not saved yet. Trying again."); }
       clearTimeout(this.retry); this.retry = setTimeout(() => void this.flush(), RETRY);

@@ -66,7 +66,7 @@ try {
   await page.locator("#viewport").focus(); await page.keyboard.press("Meta+z"); await until(() => place("weekly-chores"), {...from, height: 504}, "Undo puts the card back and keeps the height its rows need");
 
   step("the description changes while someone types: the field, the words and the place in them stay");
-  const line = trip.locator(".w-tr textarea").first(); await line.click(); await page.keyboard.press("End"); await page.keyboard.type(" to P");
+  const line = trip.locator(".w-tr textarea").first(); await line.click(); await page.evaluate(() => document.activeElement.setSelectionRange(1e6, 1e6)); await page.keyboard.type(" to P");
   await tool("widget.edit", {itemId: "trip", replace: [["table costs", 'note "By rail"\ntable costs']]}); await trip.getByText("By rail").waitFor(); await page.keyboard.type("aris"); await page.keyboard.press("Enter");
   await until(() => names("trip", "costs", "item"), ["Train to Paris", "Flat"], "Nothing typed is lost"); assert.equal(await page.locator("#world .workspace-card").count(), 3, "No letter reached the board");
 
@@ -83,7 +83,7 @@ try {
   const found = await (await fetch(`${base}/api/search?view=list&query=museum`)).json(); assert.deepEqual(found.results.map(r => [r.id, r.match.in]), [["trip", "rows"]]);
 
   step("removed from another window while someone types");
-  await line.click(); await page.keyboard.press("End"); await page.keyboard.type(" by 9"); await op("remove", {boardId: "b", placementIds: [(await getBoardSnapshot(config, "b")).placements.find(p => p.itemId === "trip").id]});
+  await line.click(); await page.evaluate(() => document.activeElement.setSelectionRange(1e6, 1e6)); await page.keyboard.type(" by 9"); await op("remove", {boardId: "b", placementIds: [(await getBoardSnapshot(config, "b")).placements.find(p => p.itemId === "trip").id]});
   await page.getByText("Trip is no longer on this board.").first().waitFor(); await until(async () => (await names("trip", "costs", "item"))[0], "Train to Paris by 9", "What was typed is kept with it");
 
   step("zoomed far out a press takes hold of the card, not of a control");
@@ -93,7 +93,7 @@ try {
   assert.deepEqual((await getItemSnapshot(config, "weekly-chores")).content.data, was.content.data);
 
   step("typed and left at once"); await page.reload(); await page.locator(".widget .w-tr").first().waitFor();
-  const first = chores.locator(".w-tr textarea").first(); await first.evaluate(el => el.focus()); await page.keyboard.press("End"); await page.keyboard.type(" now"); await page.goto(`${base}/`);
+  const first = chores.locator(".w-tr textarea").first(); await first.evaluate(el => el.focus()); await page.evaluate(() => document.activeElement.setSelectionRange(1e6, 1e6)); await page.keyboard.type(" now"); await page.goto(`${base}/`);
   await until(async () => (await names())[0], "Dishes now", "Leaving the page saves what was typed");
   assert.deepEqual(errors, []); console.log("Widgets hold as canvas items: presses, scrolling, sizes, undo, agents, windows and a server away.");
 } finally { await browser?.close(); if (server) await closeAppServer(server); await rm(root, {recursive: true, force: true, maxRetries: 3, retryDelay: 100}); }

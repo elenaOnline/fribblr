@@ -1,7 +1,7 @@
 // A widget opened on its own (item.html, in the reader's frame or a tab): the same view at reading size, saving the same way.
 import {WidgetSession} from "./widget-session.js";
 import {WidgetView} from "./widget.js";
-import {widgetSize, widgetOf} from "./widget-data.js";
+import {openedWidth} from "./widget-data.js";
 import {guardLeaving, post, receive, sender} from "./board-widgets.js";
 import {toast} from "./workspace.js";
 
@@ -16,7 +16,7 @@ export async function showWidget(host, item) {
   channel.onmessage = ({data}) => { if (data.itemId === item.id) receive(session, data.content, data.revision); };
   guardLeaving(() => [session]);
   const face = document.createElement("div"); document.body.className = "widget-page"; host.removeAttribute("aria-live");
-  const {spec, data} = widgetOf(item.content); face.style.setProperty("--widget-width", `${Math.max(560, Math.min(1100, widgetSize(spec, data).width))}px`);
+  face.style.setProperty("--widget-width", `${openedWidth(item.content)}px`);
   host.replaceChildren(face); new WidgetView(face, session);
   window.addEventListener("keydown", e => {
     if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== "z" || e.target.closest("input,textarea")) return;

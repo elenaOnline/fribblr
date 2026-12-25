@@ -76,7 +76,7 @@ export class BoardWidgets {
   }
   session(itemId) {
     let session = this.sessions.get(itemId);
-    if (!session) this.sessions.set(itemId, session = new WidgetSession(itemId, {send: this.send, failed: toast, saved: done => {
+    if (!session) this.sessions.set(itemId, session = new WidgetSession(itemId, {send: this.send, failed: toast, changed: () => this.follow(session), saved: done => {
       this.adopt(session, done);
       this.remember(itemId, done.inverse, done.label); this.resize(done.heights); this.tell(session);
     }}));
@@ -123,6 +123,13 @@ export class BoardWidgets {
     }
     if (any) { this.board.syncGeometry(); this.keepInView(); }
   }
+  /** Cards that follow their rows change height with them at once; what the server then answers is the same, or stands. */
+  follow(session) {
+    const {snapshot, mode} = this.board, heights = {}; if (!this.fit || !snapshot || mode !== "canvas") return;
+    for (const p of snapshot.placements) if (p.itemId === session.itemId && p.fitted !== undefined && p.fitted === p.height)
+      heights[p.id] = this.room([...snapshot.placements, ...(snapshot.decorations || []).filter(d => !d.container)], p, this.fit(session.spec, session.data, p.width).height);
+    this.resize(heights);
+  }
   /** The room a widget's card wants, as the server works it out. */
   size(itemId) { const {spec, data} = this.session(itemId); return this.fit?.(spec, data); }
   /** After every render of the board: views for new cards, fresh content for the rest. */
@@ -133,7 +140,7 @@ export class BoardWidgets {
     const hosts = [...world.querySelectorAll("[data-widget]")]; if (!hosts.length) return;
     const {items, revision} = this.board.snapshot;
     for (const host of hosts) { const content = items[host.dataset.widget]?.content; if (content?.kind === "widget") receive(this.session(host.dataset.widget), content, revision); }
-    const [{WidgetView}, {widgetSize}] = await (this.code ||= Promise.all([import("./widget.js"), import("./widget-data.js")])); this.fit = widgetSize;
+    const [{WidgetView}, {widgetSize, heightInRoom}] = await (this.code ||= Promise.all([import("./widget.js"), import("./widget-data.js")])); this.fit = widgetSize; this.room = heightInRoom;
     const draw = host => { if (host.isConnected && !this.views.has(host) && this.session(host.dataset.widget).spec) this.views.set(host, new WidgetView(host, this.session(host.dataset.widget))); };
     // What is on screen is drawn at once; the rest follow a few at a time, so a board of many widgets answers straight away.
     const waiting = hosts.filter(host => !this.views.has(host)), seen = new Set();

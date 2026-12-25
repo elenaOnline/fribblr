@@ -125,7 +125,7 @@ body:has(.reader-title-row[data-family="widget"]) #reader-window { --side: var(-
 .w-td > :is(.w-text, .w-number, .w-tags), .w-share > .w-number, .w-link-input, .w-lead > .w-text, .w-card .w-text { border-radius: 5px; }
 .w-td:has(> :is(.w-text, .w-number, .w-tags, .w-choice, .w-link-cell, .w-share > .w-number)):hover, .w-line .w-slot:has(> :is(.w-text, .w-number, .w-tags, .w-choice, .w-link-cell, .w-share > .w-number)):hover { background: var(--hover); border-radius: 7px; }
 .w-td:has(> :is(input, textarea, .w-tags > input, .w-link-cell > input, .w-share > input):focus), .w-line .w-slot:has(:is(input, textarea):focus) { border-radius: 7px; background: var(--surface-paper); box-shadow: inset 0 0 0 1px var(--line-seam), inset 0 -2px 0 var(--mark-blue); }
-.w-td > .w-choice { width: 100%; height: 20px; }
+.w-td > .w-choice { display: flex; width: 100%; height: 20px; }
 .w-col-number { text-align: right; } .w-col-number .w-th { margin-left: auto; padding: 0 8px 0 4px; } .w-col-number .w-number { text-align: right; }
 .w-col-check { text-align: center; } .w-td.w-col-check { padding: 7px 0 0; } .w-col-check .w-th { margin: 0 auto; padding: 0; } :is(.w-td, .w-slot).w-col-check .w-check { vertical-align: top; }
 :is(.w-grip, .w-remove) { display: flex; align-items: center; justify-content: center; height: 33px; padding: 0; border: 0; background: transparent; color: var(--ink-2) !important; opacity: 0; }
