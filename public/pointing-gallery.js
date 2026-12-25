@@ -145,6 +145,8 @@ export class Gallery {
     // On the composer, rising from its key: the anchor is the key's span along the composer's top edge.
     this.place();
     if (!this.watch && typeof ResizeObserver === 'function') this.watch = new ResizeObserver(() => { if (this.isOpen) this.fitRoom(); });
+    // (the panel too: it is shown a frame or two later, and hidden it has no size to count tiles by)
+    this.watch?.observe(content);
     this.watch?.observe(this.mode.bar); if (this.mode.status) this.watch?.observe(this.mode.status);
     const anchor = {getBoundingClientRect: () => { const k = this.button.getBoundingClientRect(); return new DOMRect(k.left, this.barTop(), k.width, 0); }};
     // Focus goes in once the panel is shown (it is positioned over a frame or two; a hidden tile takes no focus).
