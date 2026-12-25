@@ -329,7 +329,8 @@
                           "text",
                           "note",
                           "audio",
-                          "file"
+                          "file",
+                          "widget"
                         ]
                       },
                       "resource": {
@@ -676,7 +677,8 @@
                           "text",
                           "note",
                           "audio",
-                          "file"
+                          "file",
+                          "widget"
                         ]
                       },
                       "resource": {
@@ -4957,6 +4959,250 @@
       "transports": [
         "cli"
       ]
+    },
+    {
+      "name": "widget.make",
+      "description": "Put a working widget (checklist, table, tracker, planner …) on a board from a short description, or a fresh copy of a saved one. Read docs/WIDGETS.md first. Returns its id, size and what it shows; a mistake names its line and the fix.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "boardId": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$",
+            "maxLength": 128
+          },
+          "widget": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000,
+            "description": "The description, docs/WIDGETS.md."
+          },
+          "from": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Or a saved widget's name."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "data": {
+            "type": "object",
+            "description": "Starting data by name: {tasks: [\"Dishes | Ana\"], budget: 1200}."
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "width": {
+            "type": "number",
+            "minimum": 160,
+            "maximum": 2400
+          },
+          "height": {
+            "type": "number",
+            "minimum": 100,
+            "maximum": 2400
+          }
+        },
+        "required": [
+          "boardId"
+        ]
+      },
+      "mutating": true
+    },
+    {
+      "name": "widget.read",
+      "description": "A widget's data as compact lines (the default), its description, an outline of what it shows, or all three. list and where narrow the data to some rows.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$",
+            "maxLength": 128
+          },
+          "what": {
+            "enum": [
+              "data",
+              "description",
+              "outline",
+              "all"
+            ]
+          },
+          "list": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "where": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "As in a description: status = todo and due < today."
+          }
+        },
+        "required": [
+          "itemId"
+        ]
+      },
+      "mutating": false
+    },
+    {
+      "name": "widget.data",
+      "description": "Change single values and rows. set {\"tasks.r2.status\": \"done\", \"budget\": 900}; add {\"tasks\": [\"Dishes | Ana\"]}; remove [\"tasks.r2\"]; move {\"tasks.r2\": \"r1\"} puts r2 before r1 (null: last).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$",
+            "maxLength": 128
+          },
+          "set": {
+            "type": "object"
+          },
+          "add": {
+            "type": "object"
+          },
+          "remove": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2000
+          },
+          "move": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "itemId"
+        ]
+      },
+      "mutating": true
+    },
+    {
+      "name": "widget.edit",
+      "description": "Change a widget's description and keep its data: the whole new description, or replace pairs [[\"old text\", \"new text\"]].",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$",
+            "maxLength": 128
+          },
+          "widget": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000
+          },
+          "replace": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "itemId"
+        ]
+      },
+      "mutating": true
+    },
+    {
+      "name": "widget.save",
+      "description": "Save a widget to this workspace's library under a name, for widget.make from and for use inside another widget. rows: true keeps its rows as starting rows; replace: true saves over the name.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$",
+            "maxLength": 128
+          },
+          "widget": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000,
+            "description": "Or a description that is on no board."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "rows": {
+            "type": "boolean"
+          },
+          "replace": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "mutating": true
+    },
+    {
+      "name": "widget.library",
+      "description": "List the saved widgets, one line each. name returns that one's description; remove: true deletes it (widgets on boards stay).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "remove": {
+            "type": "boolean"
+          }
+        },
+        "required": []
+      },
+      "mutating": true
+    },
+    {
+      "name": "widget.help",
+      "description": "The widget vocabulary in a few lines, or one part, type or function in full.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          }
+        },
+        "required": []
+      },
+      "mutating": false
     },
     {
       "name": "workspace.guarded",
