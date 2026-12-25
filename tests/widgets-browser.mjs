@@ -96,6 +96,14 @@ try {
   const card = plan.locator(".w-card").filter({has: page.locator("textarea")}).first(), column = await plan.locator(".w-board-column").nth(2).boundingBox(), box = await card.boundingBox();
   await page.mouse.move(box.x + box.width - 14, box.y + box.height - 8); await page.mouse.down(); await page.mouse.move(box.x + box.width + 30, box.y + box.height, {steps: 4}); await page.mouse.move(column.x + 40, column.y + 60, {steps: 6}); await page.mouse.up();
   await until(async () => (await rows("plan")).tasks.map(t => t.status).sort(), ["doing", "done"], "A card drags to another column"); assert.deepEqual(await placed(), start, "and the widget stays");
+  {
+    // A press on a card's own field: moved, it carries the card; let go, it edits; in a field being edited, it selects.
+    const held = plan.locator('.w-board-column').nth(2).locator(".w-card"), title = held.locator("textarea").first(), there = await title.boundingBox(), first = await plan.locator(".w-board-column").nth(0).boundingBox(), name = (await rows("plan")).tasks.find(t => t.status === "done").id, status = async () => (await rows("plan")).tasks.find(t => t.id === name).status;
+    const sweep = async (x, y) => { await page.mouse.move(there.x + 3, there.y + 9); await page.mouse.down(); await page.mouse.move(there.x + 12, there.y + 11, {steps: 3}); await page.mouse.move(x, y, {steps: 6}); await page.mouse.up(); }, field = () => page.evaluate(() => { const a = document.activeElement; return a.matches(".w-card textarea") && [a.selectionStart, a.selectionEnd]; });
+    await title.click({position: {x: 3, y: 9}}); assert.deepEqual(await field(), [0, 0], "A click puts the caret where it was pressed");
+    await sweep(there.x + 40, there.y + 9); const [from, to] = await field(); assert.ok(to > from, "In a field being edited a drag selects"); assert.equal(await status(), "done");
+    await page.keyboard.press("Enter"); await sweep(first.x + 40, first.y + 50); await until(status, "todo", "A drag from the title carries the card"); assert.equal(await field(), false, "and edits nothing"); assert.deepEqual(await placed(), start, "and the widget stays");
+  }
   await plan.getByRole("button", {name: "Restart"}).click(); await until(async () => (await rows("plan")).tasks.map(t => t.status), ["todo", "todo"], "A button acts on every row");
   await plan.getByRole("button", {name: "As a list"}).click(); await plan.locator(".w-list").waitFor({state: "visible"}); await page.waitForTimeout(300); assert.equal(await plan.evaluate(el => el.scrollHeight <= el.clientHeight + 1), true, "The card makes room for an opened section");
 

@@ -10,7 +10,7 @@ import {callTool} from '../lib/tools.mjs';
 import {searchWorkspace} from '../lib/discovery.mjs';
 import {main} from '../lib/cli.mjs';
 import {compile, toValue} from '../public/widget-language.js';
-import {actionChanges, applyChanges, buttonsOf, dataText, outline, pressChanges, startingData, widgetSize} from '../public/widget-data.js';
+import {actionChanges, applyChanges, buttonsOf, cardLines, dataText, outline, pressChanges, startingData, widgetSize} from '../public/widget-data.js';
 
 const guide = await readFile(new URL('../docs/WIDGETS.md', import.meta.url), 'utf8');
 const blocks = language => [...guide.matchAll(new RegExp(`^\`\`\`${language}\\n([\\s\\S]*?)^\`\`\``, 'gm'))].map(match => match[1]);
@@ -516,4 +516,20 @@ test('a chart of some of the rows says which in its own title', () => {
   assert.match(String(titled('state != done')), /"Tasks by who: not done"/);
   assert.match(String(titled('ok')), /"Tasks by who: ok"/);
   assert.match(String(titled('ok and state = done')), /"Tasks by who: some of them"/);
+});
+
+test('a board card names what a bare value would leave unsaid', () => {
+  const of = columns => { const {lines, short, named} = cardLines(compile(`# T\nt(${columns})\n---\ntable t`).view[0].def.columns); return [lines, short, named].map(l => l.map(c => c.name).join(' ')); };
+  assert.deepEqual(of('who, pages number, read number, done progress read of pages, stars rating'), ['who', 'stars', 'pages read done']);
+  assert.deepEqual(of('cost number $, due date'), ['', 'cost due', '']);
+  assert.deepEqual(of('planned number $, actual number $, from date, to date, packed check'), ['', '', 'planned actual from to packed']);
+});
+
+test('a card a neighbour stopped short grows with the next change once the neighbour is gone', async t => {
+  const f = await fixture(t), {itemId: a} = await f.call('make', {boardId: 'home', widget: `# A\n${CHORES}`, x: 0, y: 0});
+  const height = async () => (await getBoardSnapshot(f.config, 'home')).placements.find(p => p.itemId === a).height, first = await height();
+  const {itemId: b} = await f.call('make', {boardId: 'home', widget: `# B\n${CHORES}`, x: 0, y: first + 20});
+  await f.call('data', {itemId: a, add: {chores: ['Sweep', 'Post', 'Plants']}}); const stopped = await height(); assert(stopped < first + 34);
+  await applyOperation(f.config, {type: 'updatePlacement', boardId: 'home', placementId: (await getBoardSnapshot(f.config, 'home')).placements.find(p => p.itemId === b).id, patch: {y: 2000}});
+  await f.call('data', {itemId: a, set: {'chores.r1.done': true}}); assert.equal(await height(), first + 3 * 34);
 });

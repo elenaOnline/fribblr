@@ -13,7 +13,7 @@ import "./vendor/ui-sdk/web/collapsible.js";
 import "./vendor/ui-sdk/web/progress.js";
 import "./vendor/ui-sdk/web/calendar.js";
 import {Mistake, holds, linkOf, optionsOf, rowValue, run, sayWords, scopeOf, show, showDay, spent, SPENT, today, toValue, findDef} from "./widget-language.js";
-import {SIZE, actionChanges, cardLines, chartOf, foldKey, foldOpen, inner, keyOf, leadOf, matching, partGroups, progressOf, readAt, rowTone, shownColumns, shownRows, tableWidths, totalOf, wantedBy, widthIn, widthOf} from "./widget-data.js";
+import {SIZE, actionChanges, cardLines, chartOf, foldKey, foldOpen, inner, keyOf, leadOf, matching, namedWidth, partGroups, progressOf, readAt, rowTone, shownColumns, shownRows, tableWidths, totalOf, wantedBy, widthIn, widthOf} from "./widget-data.js";
 import {menuRadioGroup, menuSeparator, menuItem, openMenu, openOnChecked, sharedMenu, sharedPopover} from "./popups.js";
 import {onSegmented, segmentedHTML, setSegmented} from "./ui-segmented.js";
 
@@ -205,6 +205,13 @@ function controlFor(options) {
 
 // ---- Parts: each is {el, update(scope)} ----
 
+// What a press on a row or a card may land on. The rest of it is its paper.
+const CONTROLS = "textarea,input,button,a,ui-checkbox,ui-rating";
+/** Goes into a text as a click does: the caret where it was pressed; a number is picked whole. */
+function pressText(field, {clientX, clientY}) {
+  const at = document.caretPositionFromPoint(clientX, clientY); field.focus({preventScroll: true});
+  if (at?.offsetNode === field && !field.matches(".w-number")) field.setSelectionRange(at.offset, at.offset);
+}
 const ROW_KEYS = {ArrowUp: -1, ArrowDown: 1};
 
 export class WidgetView {
@@ -443,24 +450,41 @@ export class WidgetView {
     grip.addEventListener("pointerdown", e => this.dragRow(e, {list, id, el, holder, groups}));
     return {grip, remove};
   }
+  /**
+   * A press that travels 4 px carries the row, wherever on it the press began; one let go before that is a click: the caret goes
+   * where a text was pressed, a key does what it does. A field already being edited keeps the press (it selects text), a rating
+   * its own sweep, and a finger on a control its scrolling.
+   */
   dragRow(event, {list, id, el, holder, across, groups}) {
-    if (event.button !== 0 || !groups && el.closest("[data-sorted]")) return;
-    event.preventDefault(); const target = event.currentTarget, start = {x: event.clientX, y: event.clientY}, mark = h("div", "w-drop-line"); let active = false, place = null;
-    target.setPointerCapture(event.pointerId);
+    if (event.button !== 0 || event.defaultPrevented || !groups && el.closest("[data-sorted]")) return;
+    const target = event.currentTarget, control = event.target.closest(CONTROLS), field = control?.matches("textarea,input") ? control : null;
+    if (field && field === document.activeElement || control?.matches("ui-rating") || control && control !== target && event.pointerType === "touch") return;
+    const {pointerId} = event, start = {x: event.clientX, y: event.clientY}, mark = h("div", "w-drop-line"); let active = false, place = null;
+    // A text takes the caret when the press ends, not when it starts. Where a browser cannot say which letter was pressed, at the start as usual.
+    const late = field && !!document.caretPositionFromPoint, still = e => { if (late || !control) e.preventDefault(); };
+    if (late || !control || control === target) event.preventDefault();   // and so a line leaves its grip's press alone
+    window.addEventListener("mousedown", still, {capture: true, once: true});
+    const quiet = e => { e.preventDefault(); e.stopPropagation(); };   // the click that ends a drag presses nothing
     const move = e => {
-      if (!active && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 4) return;
-      if (!active) { active = true; el.setAttribute("data-dragging", ""); }
+      if (e.pointerId !== pointerId || !active && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 4) return;
+      if (!active) {
+        active = true; el.setAttribute("data-dragging", ""); target.setPointerCapture(pointerId); window.addEventListener("click", quiet, true);
+        if (document.activeElement?.matches("textarea,input") && this.host.contains(document.activeElement)) document.activeElement.blur();   // what was being typed elsewhere is saved first
+      }
       if (groups) { place = groups.at(e.clientY, el); holder.insertBefore(mark, place.next); return; }
       const into = across ? across(e) : holder; if (!into) return;
       const rows = [...into.children].filter(c => c.dataset.row && c !== el), next = rows.find(c => { const r = c.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
       place = {holder: into, before: next?.dataset.row ?? null}; into.insertBefore(mark, next || null);
     };
     const end = e => {
-      target.removeEventListener("pointermove", move); for (const type of ["pointerup", "pointercancel"]) target.removeEventListener(type, end); window.removeEventListener("keydown", escape, true);
+      if (e.pointerId !== pointerId) return;
+      window.removeEventListener("pointermove", move, true); for (const type of ["pointerup", "pointercancel"]) window.removeEventListener(type, end, true); window.removeEventListener("keydown", escape, true); window.removeEventListener("mousedown", still, true);
+      const loud = () => setTimeout(() => window.removeEventListener("click", quiet, true), 0); if (e.type === "cancel") window.addEventListener("pointerup", loud, {capture: true, once: true}); else loud();
+      if (!active && late && e.type === "pointerup") return pressText(field, e);
       mark.remove(); el.removeAttribute("data-dragging"); if (active && place && e.type === "pointerup") groups ? groups.drop(id, place) : across ? across.drop(place) : this.moveRow(list, id, place.before);
     };
-    const escape = e => { if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); end({type: "cancel"}); } };
-    target.addEventListener("pointermove", move); for (const type of ["pointerup", "pointercancel"]) target.addEventListener(type, end); window.addEventListener("keydown", escape, true);
+    const escape = e => { if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); end({type: "cancel", pointerId}); } };
+    window.addEventListener("pointermove", move, true); for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, end, true); window.addEventListener("keydown", escape, true);
   }
   // The line under a list that adds a row: type its first text and press Enter. Several pasted lines become several rows.
   adder(node, prefix, {preset = () => ({}), to, onAdd} = {}) {
@@ -518,6 +542,8 @@ export class WidgetView {
     if (tools) el.append(tools.grip);
     for (const c of all) { const slot = h("span", `w-slot w-col-${c.column.type.t}${c.column === lead ? " w-lead" : ""}`, {}, c.el); c.slot = slot; el.append(slot); }
     if (tools) el.append(tools.remove);
+    // A line is picked up anywhere on it; where the list keeps an order of its own there is nothing to pick up, and it is the card's paper.
+    if (tools && (groups || !node.sort)) { el.dataset.w = ""; el.addEventListener("pointerdown", e => this.dragRow(e, {list: prefix + node.list, id, el, holder, groups})); }
     return {el, update: (row, scope) => { for (const c of all) { if (c.column !== lead && c.column !== box) { const w = `${widthIn(node, c.column, scope).width}px`; if (c.slot.style.width !== w) c.slot.style.width = w; } c.update(row, scope); } if (box) flag(el, "data-done", row[box.name]); this.rowTone(el, node, row, scope); }};
   }
   list(node, prefix, key) {
@@ -542,10 +568,10 @@ export class WidgetView {
     const {lead, rest, box} = leadOf(node), drop = (id, {holder, before}) => { const value = holder.dataset.option === "" ? null : holder.dataset.option; this.freeOrder(() => this.change([{set: `${list}.${id}.${node.by}`, value}, {move: `${list}.${id}`, before}], "Move card")); };
     const card = (id, holder) => {
       const face = this.cell(node, prefix, lead, id), more = rest.map(column => ({column, ...this.cell(node, prefix, column, id)})), check = box && this.cell(node, prefix, box, id);
-      const {lines, short} = cardLines(rest), of = list => more.filter(c => list.includes(c.column)).map(c => c.el), small = h("div", "w-card-more", {}, ...of(short)), item = h("div", "w-card", {role: "group", tabindex: "0", "data-height": "raised", "data-w": true, "data-row": id, "aria-keyshortcuts": "ArrowLeft ArrowRight"}, h("div", "w-card-top", {}, check?.el, face.el), lines.length ? h("div", "w-card-lines", {}, ...of(lines)) : null, short.length ? small : null);
+      const {lines, short, named} = cardLines(rest), of = list => more.filter(c => list.includes(c.column)).map(c => c.el), small = h("div", "w-card-more", {}, ...of(short)), item = h("div", "w-card", {role: "group", tabindex: "0", "data-height": "raised", "data-w": true, "data-row": id, "aria-keyshortcuts": "ArrowLeft ArrowRight"}, h("div", "w-card-top", {}, check?.el, face.el), lines.length ? h("div", "w-card-lines", {}, ...of(lines)) : null, short.length ? small : null,
+        named.length ? h("div", "w-card-named", {}, ...more.filter(c => named.includes(c.column)).map(c => { if (c.el.matches("input")) c.el.placeholder = "–"; return h("div", c.column.type.bar ? "w-card-bar" : "", {}, h("span", "w-card-name", {"aria-hidden": "true"}, c.column.label), c.el); })) : null);
       if (!node.fixed) { const remove = iconButton("w-remove", ICON.remove, "Remove row"); remove.addEventListener("click", () => this.removeRow(`${list}.${id}`, item)); item.firstChild.append(remove); }
       item.addEventListener("pointerdown", e => {
-        if (e.target.closest("textarea,button,input,ui-checkbox,ui-rating")) return;
         const across = at => document.elementsFromPoint(at.clientX, at.clientY).map(x => x.closest?.(".w-board-column")).find(x => x && el.contains(x))?.querySelector(".w-cards") || null; across.drop = place => drop(id, place);
         this.dragRow(e, {list, id, el: item, holder: item.parentElement, across});
       });
@@ -555,11 +581,12 @@ export class WidgetView {
         if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); const next = e.key === "ArrowUp" ? item.previousElementSibling : item.nextElementSibling; if (e.altKey) { const before = e.key === "ArrowUp" ? next?.dataset.row : next?.nextElementSibling?.dataset.row ?? null; if (next) { drop(id, {holder: item.parentElement, before}); item.focus({preventScroll: true}); } } else next?.focus({preventScroll: true}); }
         if (e.key === "Enter") { e.preventDefault(); item.querySelector("textarea")?.focus(); }
       });
-      return {el: item, update: (row, scope) => { item.setAttribute("aria-label", show(row[lead.name]) || "Empty card"); face.update(row, scope); check?.update(row, scope); let any = false; for (const c of more) { const has = !!show(rowValue(node.def, c.column, row, scope)); any ||= has && short.includes(c.column); c.el.hidden = !has; if (has) c.update(row, scope); } small.hidden = !any; if (box) flag(item, "data-done", row[box.name]); this.rowTone(item, node, row, scope); }};
+      return {el: item, update: (row, scope) => { item.setAttribute("aria-label", show(row[lead.name]) || "Empty card"); face.update(row, scope); check?.update(row, scope); let any = false; for (const c of more) { const has = named.includes(c.column) || !!show(rowValue(node.def, c.column, row, scope)); any ||= has && short.includes(c.column); c.el.hidden = !has; if (has) c.update(row, scope); } small.hidden = !any; if (box) flag(item, "data-done", row[box.name]); this.rowTone(item, node, row, scope); }};
     };
     return {el, update: scope => {
       const rows = shownRows(node, scope), blank = rows.some(({row}) => !row[node.by]); options = [...optionsOf(by.type, scope), ...(blank ? [{value: ""}] : [])];
       for (const [value, c] of columns) if (!options.some(o => o.value === value)) { c.el.remove(); columns.delete(value); }
+      const room = `${namedWidth(node, scope)}px`; if (el.style.getPropertyValue("--named") !== room) el.style.setProperty("--named", room);
       options.forEach((o, i) => {
         let c = columns.get(o.value);
         if (!c) {

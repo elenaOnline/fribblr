@@ -1828,6 +1828,10 @@ slider, rating, tabs, collapsible, progress and calendar, the segmented control 
 Every control inside a widget carries `data-w`. On the board that marks it as the widget's own and not the card, so a
 press on it does not select or drag the card. A new control needs it too.
 
+A board's card and a list's line are picked up anywhere on them, their fields included: a press that travels 4 px before
+it ends carries the row, one that does not is a click. A field that already has focus keeps the press, to select text, and
+a rating keeps its sweep. A table's rows go by their grip only, since a drag across a cell selects its text.
+
 ## 5. Deliberately not on SDK components
 
 | What | Why |

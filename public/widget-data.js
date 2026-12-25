@@ -368,8 +368,22 @@ function measure(node, column, scope) {
 // group to move a row to; otherwise the column stays, so its value can still be changed by hand.
 const hidesBy = node => !["table", "list"].includes(node.part) || everyGroup(node) && columnOf(node, node.by).type.t === "choice";
 export const shownColumns = node => node.show ? node.show.map(name => node.def.columns.find(c => c.name === name)) : node.def.columns.filter(c => !(c.name === node.by && hidesBy(node)));
-/** What a board's card says under its lead: words on lines of their own, then short things side by side. */
-export const cardLines = rest => ({lines: rest.filter(c => ["text", "long", "any"].includes(c.type.t)), short: rest.filter(c => !["text", "long", "any"].includes(c.type.t))});
+/**
+ * What a board's card says under its lead: words on lines of their own, short things side by side, then what only its name
+ * explains, each in a place of its own with the name before it: a number without a unit, a share, a second box, and any two
+ * numbers, dates, times or ratings.
+ */
+export function cardLines(rest) {
+  const words = c => ["text", "long", "any"].includes(c.type.t), alike = c => ["number", "date", "time", "rating"].includes(c.type.t) && rest.filter(o => o.type.t === c.type.t).length > 1;
+  const named = rest.filter(c => !words(c) && (c.type.t === "check" || c.type.bar || c.type.t === "number" && !c.type.unit || alike(c)));
+  return {lines: rest.filter(words), named, short: rest.filter(c => !words(c) && !named.includes(c))};
+}
+/** The room one named value takes on every card of a board, so they stand in the same places; a share has a line of its own. */
+export const namedWidth = (node, scope) => Math.ceil(Math.max(60, ...cardLines(leadOf(node).rest).named.filter(c => !c.type.bar).map(c => {
+  const value = {check: 20, date: 76, time: 40, rating: (c.type.max || 5) * 18}[c.type.t] ?? Math.max(16, ...shownRows(node, scope).map(({row}) => digits(show(rowValue(node.def, c, row, scope), c.type)) * .9));
+  return wide(c.label) * .9 + 6 + value + 4;
+})));
+const CARD_GAP = 10;
 /** The column a compact row leads with, and its checkbox. */
 export function leadOf(node) {
   const columns = shownColumns(node), lead = columns.find(c => ["text", "long"].includes(c.type.t) && !c.expr) || columns.find(c => c.type.t !== "check") || columns[0];
@@ -507,9 +521,10 @@ function heightOf(node, spec, scope, width) {
       return rows.reduce((n, {row}) => n + linesOf(show(rowValue(node.def, lead, row, scope)), Math.max(80, room)) * SIZE.line + (SIZE.row - SIZE.line), 0) + around(node, scope, rows.length);
     }
     case "board": {
-      const options = optionsOf(columnOf(node, node.by).type, scope), rows = shownRows(node, scope), w = Math.max(120, (width + 10) / Math.max(1, options.length) - 10), {lead, rest} = leadOf(node), {lines, short} = cardLines(rest);
+      const options = optionsOf(columnOf(node, node.by).type, scope), rows = shownRows(node, scope), w = Math.max(120, (width + 10) / Math.max(1, options.length) - 10), {lead, rest} = leadOf(node), {lines, short, named} = cardLines(rest);
+      const plain = named.filter(c => !c.type.bar).length, across = Math.max(1, Math.floor((w - 28 + CARD_GAP) / (namedWidth(node, scope) + CARD_GAP))), below = (Math.ceil(plain / across) + named.length - plain) * 20;
       const said = (c, row) => show(rowValue(node.def, c, row, scope), c.type);
-      const tall = options.map(o => rows.filter(({row}) => row[node.by] === o.value).reduce((n, {row}) => n + linesOf(show(rowValue(node.def, lead, row, scope)), w - 52) * SIZE.line + 14 + lines.reduce((m, c) => m + (said(c, row) ? linesOf(said(c, row), (w - 28) * 1.1) * 18 : 0), 0) + (short.some(c => said(c, row)) ? 22 : 0) + 8, 0));
+      const tall = options.map(o => rows.filter(({row}) => row[node.by] === o.value).reduce((n, {row}) => n + linesOf(show(rowValue(node.def, lead, row, scope)), w - 52) * SIZE.line + 14 + lines.reduce((m, c) => m + (said(c, row) ? linesOf(said(c, row), (w - 28) * 1.1) * 18 : 0), 0) + (short.some(c => said(c, row)) ? 22 : 0) + (below ? below + 2 : 0) + 8, 0));
       return 30 + Math.max(60, ...tall) + (node.fixed ? 0 : SIZE.row) + 8;
     }
     case "calendar": return 34 + 22 + 6 * 34 + 8 + SIZE.head + SIZE.row * (node.fixed ? 2 : 3);
