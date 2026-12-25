@@ -31,10 +31,11 @@ body:has(.reader-title-row[data-family="widget"]) #reader-window { --side: var(-
 .w-column { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .w-row { display: flex; align-items: flex-end; gap: 14px; }
 .w-row > * { min-width: 0; }
-.w-row:has(> :is(.w-table, .w-list, .w-found, .w-chart, .w-column, .w-board, .w-calendar)) { align-items: flex-start; }
+.w-row:has(> :is(.w-titled, .w-table, .w-list, .w-found, .w-chart, .w-column, .w-board, .w-calendar)) { align-items: flex-start; }
 .w-divider { width: 100%; height: 1px; margin: 0; border: 0; background: var(--line-hair); }
-.w-used > .w-heading { margin-bottom: 8px; }
-.widget .w-heading { overflow: hidden; height: 24px; font: 600 15px/24px var(--type-sans); white-space: nowrap; text-overflow: ellipsis; }
+/* The card's title is the largest and heaviest line on it (below); a heading, a label over a list and a fold's name are one step down. */
+.widget .w-heading { min-height: 20px; font: 500 13px/20px var(--type-sans); overflow-wrap: anywhere; } .widget .w-title { margin-bottom: 8px; }
+.widget [data-off] { display: none !important; } .widget [data-away] { visibility: hidden; }
 .w-text[data-tone], .w-note[data-tone], .w-stat[data-tone] .w-stat-value { color: var(--tone-ink); font-weight: 600; }
 .w-note { color: var(--ink-2); font-size: 13px; }
 .w-label { overflow: hidden; color: var(--ink-2); font-size: 12px; line-height: 16px; white-space: nowrap; text-overflow: ellipsis; }
@@ -99,11 +100,11 @@ body:has(.reader-title-row[data-family="widget"]) #reader-window { --side: var(-
 .w-tab-list { width: max-content; } .w-tab-list ui-tabs-tab { display: contents; }
 .w-tab[aria-selected="true"] { background: var(--surface-paper); box-shadow: inset 0 -1.5px 0 var(--key-side), inset 0 0 0 1px var(--line-seam); }
 .w-tabs { display: flex; flex-direction: column; gap: 14px; } .w-tabs > ui-tabs-panel[hidden], .w-tabs > ui-tabs-panel:not([data-selected], [data-active], :not([hidden])) { display: none; }
-.w-fold-head { display: flex; align-items: center; gap: 6px; width: 100%; height: 30px; padding: 0; border: 0; background: transparent; font-weight: 600 !important; text-align: left; }
+.w-fold-head { display: flex; align-items: center; gap: 6px; width: 100%; height: 30px; padding: 0; border: 0; background: transparent; font-size: 13px !important; font-weight: 500 !important; text-align: left; }
 .w-fold-head svg { color: var(--ink-2); } .w-fold-head[aria-expanded="true"] svg { rotate: 90deg; } .w-fold-body { padding-top: 8px; }
 
 /* readouts */
-.w-stat { display: flex; flex-direction: column; justify-content: space-between; height: 52px; } .w-stat-value { overflow: hidden; font: 500 25px/32px var(--type-sans); font-variant-numeric: tabular-nums; letter-spacing: -.01em; white-space: nowrap; text-overflow: ellipsis; }
+.w-stat { container-type: inline-size; display: flex; flex-direction: column; justify-content: space-between; height: 52px; } .w-stat-value { overflow: hidden; font: 500 clamp(12px, calc(100cqi / var(--wide, 1)), 25px)/32px var(--type-sans); font-variant-numeric: tabular-nums; letter-spacing: -.01em; white-space: nowrap; text-overflow: ellipsis; }
 .w-progress { height: 32px; } .w-progress-line { display: flex; justify-content: space-between; gap: 12px; height: 18px; } .w-progress-text { font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .w-progress-bar { display: block; } .w-progress-bar ui-progress-track { display: block; overflow: hidden; height: 8px; margin-top: 3px; border-radius: 4px; background: var(--surface-frame); box-shadow: inset 0 0 0 1px var(--line-seam); }
 .w-progress-bar ui-progress-indicator { display: block; height: 100%; border-radius: 4px; background: var(--mark-blue); } .w-progress[data-tone] ui-progress-indicator { background: var(--tone); }
@@ -140,11 +141,14 @@ body:has(.reader-title-row[data-family="widget"]) #reader-window { --side: var(-
 /* groups, totals, the find field, and a row that stands out */
 .w-sums { box-sizing: border-box; border-bottom: 1px solid var(--line-seam); } .w-sums .w-out { color: var(--ink-2); } .w-sums-line { display: flex; } .w-as-is { display: contents; }
 .w-group { height: 30px; } .w-group .w-td, .w-group .w-slot:not(.w-lead) { padding-top: 6px; padding-bottom: 3px; } .w-group .w-lead { padding: 0; }
-.w-group-name { display: flex; align-items: center; gap: 7px; min-width: 0; height: 30px; padding-left: 4px; } .w-group-word { overflow: hidden; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; } .w-group-name .w-count { margin: 0; font-variant-numeric: tabular-nums; }
+.w-group-name { display: flex; align-items: center; gap: 7px; min-width: 0; height: 30px; padding-left: 4px; } .w-group-word { overflow: hidden; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; } .w-group-name .w-count { margin: 0; font-variant-numeric: tabular-nums; }
 .w-foot { height: 34px; border: 0; } .w-foot .w-sum-name { padding: 7px 8px 6px 26px; color: var(--ink-2); } .w-foot .w-out { color: var(--ink); font-weight: 600; } .w-foot .w-lead { color: var(--ink-2); }
 .w-gutter-left { flex: none; width: 18px; } .w-gutter-right { flex: none; width: 26px; } .w-sums .w-col-check .w-out { text-align: center; }
 .w-find { display: flex; align-items: center; gap: 7px; box-sizing: border-box; height: 32px; margin-bottom: 8px; padding: 0 10px; border-radius: var(--shape-key); } .widget .w-find > .w-find-field:focus-visible { outline: 0; } .w-find:has(:focus-visible) { outline: 2px solid var(--mark-blue); outline-offset: -2px; } .w-find-icon { display: flex; flex: none; color: var(--ink-2); } .w-find-field { flex: 1; min-width: 0; } .w-find-count { flex: none; color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
-.w-tr[data-tone] > .w-td:has(> .w-text):not(.w-td:has(> .w-text) ~ .w-td), :is(.w-line, .w-moment)[data-tone] > .w-lead, .w-card[data-tone] .w-card-top > .w-text { color: var(--tone-ink); }
+.w-tr[data-tone] > .w-toned, :is(.w-line, .w-moment)[data-tone] > .w-lead, .w-card[data-tone] .w-card-top { color: var(--tone-ink); }
+/* buttons on every row */
+.w-row-keys { display: flex; flex: none; align-items: center; gap: 6px; padding: 4px 2px 0 6px; } .w-td-keys { padding: 0; } .w-moment > .w-row-keys { padding: 0 0 0 10px; margin-top: -3px; } .w-card > .w-row-keys { flex-wrap: wrap; padding: 6px 4px 0 0; }
+.widget .w-row-key { height: 24px; padding: 0 10px 1px; font-size: 12px; line-height: 20px; }
 
 /* lists, a calendar's day, timelines */
 .w-line[data-w] { cursor: grab; }
@@ -166,7 +170,7 @@ body:has(.reader-title-row[data-family="widget"]) #reader-window { --side: var(-
 .w-day { height: 26px; margin-top: 8px; border-bottom: 1px solid var(--line-seam); box-sizing: border-box; color: var(--ink-2); font-size: 12px; line-height: 24px; } .w-day-rows { min-height: 34px; max-height: 68px; overflow: auto; }
 
 .w-board { display: flex; align-items: stretch; gap: 10px; } .w-board-column { display: flex; flex: 1 1 0; flex-direction: column; min-width: 120px; box-sizing: border-box; padding: 0 6px 8px; border-radius: var(--shape-cell); --sink-floor: var(--surface-frame); }
-.w-board-head { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 4px; font-weight: 600; } .w-count { margin-left: auto; color: var(--ink-2); font-weight: 400; font-size: 12px; }
+.w-board-head { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 4px; font-weight: 500; } .w-count { margin-left: auto; color: var(--ink-2); font-weight: 400; font-size: 12px; }
 .w-cards { flex: 1; min-height: 60px; } .w-card { margin-bottom: 8px; padding: 6px 4px 8px 8px; border-radius: 8px; cursor: grab; } .w-card:active { translate: none !important; --key-d: var(--depth-raised) !important; }
 .w-card-top { display: flex; align-items: flex-start; gap: 7px; } .w-card-top > .w-text { flex: 1; width: 0; } .w-card .w-remove { width: 20px; height: 20px; } .w-card .w-check { margin-top: 1px; } .w-card[data-done] .w-text { color: var(--ink-2); text-decoration: line-through; }
 .w-card-more { display: flex; align-items: center; gap: 10px; overflow: hidden; height: 20px; margin-top: 2px; color: var(--ink-2); font-size: 12px; white-space: nowrap; } .w-card-more > * { flex: 0 1 auto; width: auto; } .w-card-more [hidden], .w-card-more[hidden] { display: none; } .w-card-more .w-number { width: 60px; }
@@ -185,6 +189,7 @@ body:has(.reader-title-row[data-family="widget"]) #reader-window { --side: var(-
 /* on a card, and opened */
 #world .workspace-panel .workspace-panel-preview.widget-face { display: block; overflow: hidden; background: transparent; }
 #world .workspace-card[data-kind="widget"] { cursor: default; }
+#world .workspace-card[data-kind="widget"] .workspace-panel-title { font-weight: 600; }
 .workspace-compact .widget-face { padding: 0; }
 body.widget-page { margin: 0; background: var(--surface-paper); } .widget-page main { box-sizing: border-box; min-height: 100vh; padding: 28px 32px 48px; } .widget-page .widget { width: min(100%, var(--widget-width, 720px)); height: auto; margin: 0 auto; overflow: visible; contain: none; zoom: var(--item-scale, 1); }
 @media print { .w-grip, .w-remove, .w-add { display: none !important; } }

@@ -4,7 +4,7 @@
 // Data is plain JSON on the item: {tasks: [{id: "r1", name: "…"}], budget: 1200, before: {items: […]}}. Rows have
 // short ids, so a change names one cell ("tasks.r2.status") and two writers only meet when they change the same one. A list
 // never uses an id twice: $ids keeps the highest it has used, for as long as no row shows it. $open holds the open folds.
-import {compile, findDef, initialValue, fullRow, parseRow, rowText, toValue, show, cell, scopeOf, rowsOf, rowValue, overRows, order, words, optionsOf, run, holds, sayWords, spent, SPENT, condition, Mistake} from "./widget-language.js";
+import {compile, findDef, initialValue, fullRow, parseRow, rowText, toValue, show, sayLabel, today, cell, scopeOf, rowsOf, rowValue, overRows, order, words, optionsOf, run, holds, sayWords, spent, SPENT, condition, Mistake} from "./widget-language.js";
 
 const clone = value => structuredClone(value);
 const refuse = message => { throw new Mistake(message); };
@@ -68,12 +68,37 @@ function rowsFrom(def, path, input, top) {
   if (list.length > 2000) refuse(`${path}: at most 2000 rows.`);
   return numbered(def, list.map((row, i) => { try { return parseRow(def, flatRow(row)); } catch (error) { if (error instanceof Mistake) error.message = `${path} row ${i + 1}: ${error.message}`; throw error; } }), list, top);
 }
+/** Days as a form keeps them, from the day it is saved: it is filled in on another one. */
+const fromToday = iso => { const n = Math.round((Date.parse(iso) - Date.parse(today())) / 864e5); return n ? `today${n < 0 ? "-" : "+"}${Math.abs(n)}` : "today"; };
+const formCell = (type, value) => type.t === "date" && value ? fromToday(value) : value;
+const isKept = def => def.kind === "list" ? def.columns.some(c => c.kept) : def.kind === "value" && !!def.kept;
+/**
+ * The description as a form: only what is marked `kept` is written in, the rows of a list with a kept column with those
+ * cells alone. {text, kept: [path], left: {rows, values}}, `left` counting what is somebody's own and stays behind.
+ */
+export function asForm(spec, data) {
+  const kept = [], left = {rows: 0, values: 0}, only = {}, bare = startingData({...spec, seeds: {}});
+  for (const {def, path} of eachDef(spec)) {
+    const now = readAt(data, path);
+    if (def.kind === "list") {
+      const own = def.columns.filter(c => c.kept && stored(c)), rows = own.length ? now.filter(row => own.some(c => !["", null, false].includes(row[c.name]) && row[c.name]?.length !== 0)) : [];
+      if (rows.length) { kept.push(path); only[path] = rows.map(row => Object.fromEntries(own.map(c => [c.name, formCell(c.type, row[c.name])]))); } else left.rows += now.length;
+    } else if (def.kind === "value") { if (def.kept) { kept.push(path); only[path] = formCell(def.type, now); } else if (!same(now, readAt(bare, path))) left.values++; }
+  }
+  const [head, ...tail] = spec.text.split(/^---$/m), own = [], nested = [];
+  const lines = (def, rows) => rows.map(row => `- ${def.columns.filter(stored).map((c, i) => { const v = row[c.name]; return v === undefined || v === null || v === false ? "" : `${!i && /^\[[ xX]?\]/.test(cell(v)) ? "\\" : ""}${cell(v)}`; }).join(" | ").replace(/(?: \| )+$/, "").trimEnd()}`.trimEnd());
+  for (const line of head.trim().split("\n")) { own.push(line); const def = spec.data.find(d => d.kind === "list" && new RegExp(`^${d.name}\\s*(?:"[^"]*"\\s*)?\\(`, "u").test(line)); if (def && only[def.name]) own.push(...lines(def, only[def.name])); }
+  for (const {def, path} of eachDef(spec)) if (path in only) {
+    if (def.kind === "value") nested.push(`${path} = ${cell(only[path])}`.trimEnd()); else if (path.includes(".")) nested.push(path, ...lines(def, only[path]));
+  }
+  return {text: [...own, ...nested, ...(tail.length ? ["---", tail.join("---").trim()] : [])].join("\n"), kept, left};
+}
 /** The description with its data written in as starting rows and values, for the library. */
 export function withData(spec, data) {
   const [head, ...tail] = spec.text.split(/^---$/m), lines = head.trim().split("\n"), own = [], nested = [], fresh = startingData(spec);
   for (const line of lines) {
     own.push(line);
-    const def = spec.data.find(d => d.kind === "list" && new RegExp(`^${d.name}\\s*\\(`, "u").test(line));
+    const def = spec.data.find(d => d.kind === "list" && new RegExp(`^${d.name}\\s*(?:"[^"]*"\\s*)?\\(`, "u").test(line));
     if (def) own.push(...rowLines(def, data[def.name]));
   }
   for (const {def, path} of eachDef(spec)) {
@@ -268,41 +293,71 @@ export function renameRows(change, names) {
 }
 /** The names rows got, by the names their adds asked for; `given` is what applyChanges says it added. */
 export const namesGiven = (changes, given) => new Map(changes.filter(c => c.add !== undefined).map((c, i) => [`${c.add}.${c.id}`, given[i] === null ? `${c.add}.${NOBODY}` : given[i] ?? `${c.add}.${c.id}`]));
-/** What pressing a button changes, as changes to paths under `prefix`. Its actions run in order, each on what the one before left. */
-export function actionChanges(spec, data, actions, prefix = "") {
-  let now = data; const all = [];
+const LITERAL = e => Object.hasOwn(e, "lit") || e.op === "neg" && LITERAL(e.a);
+/**
+ * What pressing a button changes, as changes to paths under `prefix`: {changes, idle}, `idle` naming the actions that
+ * change nothing. Every condition and value is read from the data as it was before the press, so the order of the actions
+ * does not matter. One thing carries over: a single value set to something worked out (`set current = due`) is what the
+ * actions after it read. Set to a plain word or number, or blank, it is a field being reset, and they still read what was in it.
+ * `row`: the row a button on every row was pressed on.
+ */
+export function actionChanges(spec, data, actions, prefix = "", row = null) {
+  let now = data, before = data; const all = [], idle = [], gone = new Set();   // `now` only numbers new rows
   for (const action of actions) {
-    const scope = scopeOf(spec, now), changes = [];
-    if (action.do === "set" && !action.list) changes.push({set: action.path, value: run(action.expr, scope)});
-    else if (action.do === "set") { const def = findDef(spec, action.list); for (const {row} of rowsOf(scope, action.list, action)) changes.push({set: `${action.list}.${row.id}.${action.column}`, value: run(action.expr, {...scope, rows: [{$def: def, $row: row}]})}); }
-    else if (action.do === "remove") for (const {row} of rowsOf(scope, action.list, action)) changes.push({remove: `${action.list}.${row.id}`});
+    const scope = scopeOf(spec, before), rows = row ? [{$row: row}] : [], changes = []; scope.rows = rows;
+    const each = action.row ? [{row}] : action.list && action.do !== "add" ? rowsOf(scope, action.list, action) : [];
+    if (action.do === "set" && !action.list) {
+      const value = run(action.expr, scope); changes.push({set: action.path, value});
+      if (!LITERAL(action.expr)) before = withValue(before, action.path, named(action.path, () => toValue(action.type, value)));
+    } else if (action.do === "set") { for (const {row: on} of each) if (!gone.has(`${action.list}.${on.id}`)) changes.push({set: `${action.list}.${on.id}.${action.column}`, value: run(action.expr, {...scope, rows: action.row ? rows : [...rows, {$row: on}]})}); }
+    else if (action.do === "remove") { for (const {row: on} of each) if (!gone.has(`${action.list}.${on.id}`)) { gone.add(`${action.list}.${on.id}`); changes.push({remove: `${action.list}.${on.id}`}); } }
     else if (action.do === "add") {
-      const row = Object.fromEntries(Object.entries(action.row).map(([key, value]) => {
-        if (!value?.words) return [key, value];
-        const only = value.words.filter(w => typeof w !== "string" || w.trim()); return [key, only.length === 1 && typeof only[0] !== "string" ? run(only[0], scope) : sayWords(value.words, scope)];
+      const def = findDef(spec, action.list), cells = Object.fromEntries(Object.entries(action.cells).map(([key, value]) => {
+        const {type} = def.columns.find(c => c.name === key), only = value?.words?.filter(w => typeof w !== "string" || w.trim());
+        const given = !value?.words ? value : only.length === 1 && typeof only[0] !== "string" ? run(only[0], scope) : sayWords(value.words, scope);
+        return [key, ["date", "time", "datetime"].includes(type.t) && given !== null ? named(`${action.list}.${key}`, () => toValue(type, given)) : given];   // "now" is this minute, here and on the server
       }));
-      changes.push({add: action.list, row, id: nextId(now, action.list)});
+      changes.push({add: action.list, row: cells, id: nextId(now, action.list)});
     }
     if (spent(scope)) refuse("This button has too much to work out at once. Nothing was changed.");   // blanks would be written over what is there
-    all.push(...changes);
+    all.push(...changes); if (!changes.length) idle.push(action.text);
     if (changes.length) now = applyChanges(spec, now, changes, {lenient: true}).data;
   }
-  return all.map(change => { const [[kind, path], ...rest] = Object.entries(change); return {[kind]: prefix + path, ...Object.fromEntries(rest)}; });
+  return {changes: all.map(change => { const [[kind, path], ...rest] = Object.entries(change); return {[kind]: prefix + path, ...Object.fromEntries(rest)}; }), idle};
 }
-/** Every button, used widgets' included: {label, prefix, node, spec}. */
+/** The data with one value another, everything else the same rows. */
+function withValue(data, path, value) { const [head, ...rest] = path.split("."); return {...data, [head]: rest.length ? withValue(data[head] || {}, rest.join("."), value) : value}; }
+/** Every button, used widgets' included: {label, prefix, node, spec}, and `list` when it is on every row of one. */
 export function buttonsOf(spec, prefix = "") {
-  const walk = nodes => nodes.flatMap(node => node.part === "button" ? [{label: node.label, prefix, node, spec}] : node.part === "use" ? buttonsOf(node.def.spec, `${prefix}${node.name}.`) : walk(node.children || []));
+  const one = (node, list) => ({label: node.label, prefix, node, spec, ...(list ? {list} : {})});
+  const walk = nodes => nodes.flatMap(node => node.part === "button" ? [one(node)] : node.part === "use" ? buttonsOf(node.def.spec, `${prefix}${node.name}.`) : [...(node.buttons || []).map(b => one(b, node.list)), ...walk(node.children || [])]);
   return walk(spec.view);
 }
-/** What pressing the button with this label changes. One inside a used widget may be named by it too: "before.Reset". */
-export function pressChanges(spec, data, label) {
+/** What pressing the button with this label changes, as actionChanges says it. One inside a used widget may be named by it too: "before.Reset". `row`: "topics.r2", for a button on every row. */
+export function pressChanges(spec, data, label, row) {
   const all = buttonsOf(spec), wanted = String(label).trim(), full = b => b.prefix + b.label, is = (a, b) => a.toLowerCase() === b.toLowerCase();
   let hits = [];
   for (const fits of [b => full(b) === wanted, b => b.label === wanted, b => is(full(b), wanted) || is(b.label, wanted)]) if (!hits.length) hits = all.filter(fits);
   if (!hits.length) refuse(all.length ? `No button is labelled ${JSON.stringify(wanted)}. Buttons here: ${all.map(b => JSON.stringify(full(b))).join(", ")}.` : "This widget has no buttons.");
-  if (hits.length > 1) refuse(`${hits.length} buttons are labelled ${JSON.stringify(wanted)}: ${hits.map(b => JSON.stringify(full(b))).join(", ")}.${new Set(hits.map(full)).size < hits.length ? " Give them labels of their own with widget.edit." : " Give one as written here."}`);
-  const [{prefix, node, spec: own}] = hits;
-  return actionChanges(own, prefix ? readAt(data, prefix.slice(0, -1)) : data, node.actions, prefix);
+  // The same button on two views of one list is one button.
+  if (row !== undefined && hits.some(b => b.list)) { const cut = row.lastIndexOf("."), of = hits.filter(b => b.list && (cut < 0 || `${b.prefix}${b.list}` === row.slice(0, cut))); if (!of.length) refuse(`${JSON.stringify(wanted)} is on the rows of ${[...new Set(hits.filter(b => b.list).map(b => b.prefix + b.list))].join(", ")}, not of ${row.slice(0, cut)}.`); hits = of; }
+  const does = b => `${full(b)}\n${b.list || ""}\n${b.node.actions.map(a => a.text).join(";")}`;
+  if (new Set(hits.map(does)).size > 1) refuse(`${hits.length} buttons are labelled ${JSON.stringify(wanted)}: ${hits.map(b => JSON.stringify(full(b))).join(", ")}.${new Set(hits.map(full)).size < hits.length ? " Give them labels of their own with widget.edit." : " Give one as written here."}`);
+  const [{prefix, node, spec: own, list}] = hits, mine = prefix ? readAt(data, prefix.slice(0, -1)) : data;
+  if (list && row === undefined) refuse(`${JSON.stringify(wanted)} is on every row of ${prefix}${list}. Name the row too: ${prefix}${list}.${readAt(mine, list)[0]?.id || "r1"}.`);
+  if (!list && row !== undefined) refuse(`${JSON.stringify(wanted)} is not on a row; press it alone.`);
+  const on = list ? needRow(rowAt(own, mine, `${list}.${row.split(".").at(-1)}`), row) : null, pressed = on && on.rows[on.index];
+  if (node.when && !holds(node.when, {...scopeOf(own, mine), rows: pressed ? [{$row: pressed}] : []})) refuse(`${JSON.stringify(wanted)} is not shown ${pressed ? "on that row " : ""}now, so nobody could press it.`);
+  return actionChanges(own, mine, node.actions, prefix, pressed);
+}
+const usesNow = e => !!e && (e.now || [e.a, e.b, e.where, ...(e.args || [])].some(usesNow));
+/** Whether a timer somebody started is running: a button here writes `now` into something that is filled, and something shown reads `now`. Only then does a widget draw itself again each minute. */
+export function ticking(spec, data) {
+  if (spec.data.some(d => d.kind === "widget" && ticking(d.spec, data?.[d.name] || {}))) return true;
+  if (!spec.clock) return false;
+  const holdsNow = cell => typeof cell === "string" ? /^now$/i.test(cell) : !!cell?.words?.some(w => typeof w !== "string" && usesNow(w));
+  return buttonsOf(spec).filter(b => !b.prefix).some(({node}) => node.actions.some(a => a.do === "set" && usesNow(a.expr) ? a.list ? (readAt(data, a.list) || []).some(row => row[a.column]) : !!readAt(data, a.path)
+    : a.do === "add" && Object.entries(a.cells).some(([name, cell]) => holdsNow(cell) && (readAt(data, a.list) || []).some(row => row[name]))));
 }
 
 // ---- Reading back, compactly ----
@@ -335,7 +390,7 @@ function homeOf(scope, path) {
 // ---- Size and outline: what the card holds, worked out without a browser ----
 // The numbers here are widget.css's: a part's height is fixed there, so the card can be made the right size at once.
 
-export const SIZE = {gap: 14, control: 32, row: 34, head: 26, line: 20, label: 16, stat: 52, progress: 32, heading: 24, search: 40, group: 30, bar: 26, plot: 116, chartHead: 22, cardPad: {x: 28, y: 54}, min: 260, max: 1040};
+export const SIZE = {gap: 14, control: 32, row: 34, head: 26, line: 20, label: 16, stat: 52, progress: 32, heading: 20, title: 28, figure: 25, key: 24, search: 40, group: 30, bar: 26, plot: 116, chartHead: 22, cardPad: {x: 28, y: 54}, min: 260, max: 1040};
 const CHAR = 7.05;   // IBM Plex Sans at 13.5 px, on average
 const wide = text => [...String(text)].reduce((n, c) => n + (/[\u1100-\uffdc]|\p{Extended_Pictographic}/u.test(c) ? 13.5 : /[MW@%mw]/.test(c) ? 10.5 : /[iljtf.,:;'|! ]/.test(c) ? 4 : CHAR), 0);
 // Never narrower than a word: a part squeezed to nothing scrolls or clips, it does not take a line a letter.
@@ -344,9 +399,9 @@ const linesOf = (text, room) => { const width = Math.max(60, room || 0); return 
 }, 0); };
 /** A column's width: [preferred, smallest, how much it takes of spare room]. */
 export function columnWidth(column, scope) {
-  const {t} = column.type, head = wide(column.label) * .9 + 14;
+  const {t} = column.type, head = wide(sayLabel(column, scope)) * .9 + 14;
   if (column.type.bar) return {width: Math.ceil(Math.max(head, 112)), grow: 0};
-  const base = {check: [34, 0], time: [66, 0], link: [130, 1], number: [Math.max(72, column.expr ? 60 : 72), 0], date: [104, 0], rating: [(column.type.max || 5) * 18 + 10, 0], tags: [150, 1], long: [220, 3], text: [150, 2], any: [80, 0],
+  const base = {check: [34, 0], time: [66, 0], datetime: [118, 0], link: [130, 1], number: [Math.max(72, column.expr ? 60 : 72), 0], date: [104, 0], rating: [(column.type.max || 5) * 18 + 10, 0], tags: [150, 1], long: [220, 3], text: [150, 2], any: [80, 0],
     choice: [Math.min(170, Math.max(76, ...optionsOf(column.type, scope).map(o => wide(o.value) + 40))), 0]}[t] || [100, 1];
   return {width: Math.ceil(Math.max(head, base[0])), grow: base[1]};
 }
@@ -374,14 +429,14 @@ export const shownColumns = node => node.show ? node.show.map(name => node.def.c
  * numbers, dates, times or ratings.
  */
 export function cardLines(rest) {
-  const words = c => ["text", "long", "any"].includes(c.type.t), alike = c => ["number", "date", "time", "rating"].includes(c.type.t) && rest.filter(o => o.type.t === c.type.t).length > 1;
+  const words = c => ["text", "long", "any"].includes(c.type.t), alike = c => ["number", "date", "time", "datetime", "rating"].includes(c.type.t) && rest.filter(o => o.type.t === c.type.t).length > 1;
   const named = rest.filter(c => !words(c) && (c.type.t === "check" || c.type.bar || c.type.t === "number" && !c.type.unit || alike(c)));
   return {lines: rest.filter(words), named, short: rest.filter(c => !words(c) && !named.includes(c))};
 }
 /** The room one named value takes on every card of a board, so they stand in the same places; a share has a line of its own. */
 export const namedWidth = (node, scope) => Math.ceil(Math.max(60, ...cardLines(leadOf(node).rest).named.filter(c => !c.type.bar).map(c => {
-  const value = {check: 20, date: 76, time: 40, rating: (c.type.max || 5) * 18}[c.type.t] ?? Math.max(16, ...shownRows(node, scope).map(({row}) => digits(show(rowValue(node.def, c, row, scope), c.type)) * .9));
-  return wide(c.label) * .9 + 6 + value + 4;
+  const value = {check: 20, date: 76, time: 40, datetime: 104, rating: (c.type.max || 5) * 18}[c.type.t] ?? Math.max(16, ...shownRows(node, scope).map(({row}) => digits(show(rowValue(node.def, c, row, scope), c.type)) * .9));
+  return wide(sayLabel(c, scope)) * .9 + 6 + value + 4;
 })));
 const CARD_GAP = 10;
 /** The column a compact row leads with, and its checkbox. */
@@ -391,35 +446,55 @@ export function leadOf(node) {
   return {lead, box, rest: columns.filter(c => c !== lead && c !== box)};
 }
 const GUTTER = {grip: 18, remove: 26, cell: 8};
+/** The room the buttons on every row take at its end. */
+export const buttonRoom = node => node.buttons?.length ? Math.ceil(node.buttons.reduce((n, b) => n + wide(b.label) * .92 + 20 + 6, 0) + 8) : 0;
+/** Whether a part is shown now ("when cond"). */
+export const shown = (node, scope) => !node.when || holds(node.when, scope);
+/** The words over a part that has no other place for its label. Everything else draws its label itself. */
+const TITLED = ["table", "list", "board", "calendar", "timeline", "row", "column", "tabs"];
+export const hasTitle = node => !!node.label && (node.part === "use" || !!node.labelled && TITLED.includes(node.part));
+export const titleOf = (node, scope) => hasTitle(node) ? sayLabel(node, scope) : "";
+export const figureOf = (node, scope) => { const v = run(node.expr, scope); return show(typeof v === "number" ? tidy(v) : v, node.type) || "–"; };
+/** How wide a stat's figure is at its full size. Where it has less room it is drawn smaller, down to 12 px, before anything of it is cut. */
+export const figureWide = text => digits(text) * SIZE.figure / 13.5 * 1.03;
+/** The column that takes a row's colour: its first words, or else its first cell that is not a checkbox. */
+export const toneColumn = columns => columns.find(c => ["text", "long"].includes(c.type.t)) || columns.find(c => c.type.t !== "check") || columns[0];
 export function tableWidths(node, scope, width) {
-  const columns = shownColumns(node).map(column => ({column, ...widthIn(node, column, scope)})), edge = node.fixed ? 0 : GUTTER.grip + GUTTER.remove;
+  const columns = shownColumns(node).map(column => ({column, ...widthIn(node, column, scope)})), edge = (node.fixed ? 0 : GUTTER.grip + GUTTER.remove) + buttonRoom(node);
   const need = edge + columns.reduce((n, c) => n + c.width, 0);
   if (width === undefined) return {columns, need};
   const spare = Math.max(0, width - need), grow = columns.reduce((n, c) => n + c.grow, 0);
   return {columns: columns.map(c => ({...c, width: c.width + (grow ? spare * c.grow / grow : spare / columns.length)})), need};
 }
 export function widthOf(node, spec, scope) {
-  const kids = () => node.children.map(c => widthOf(c, spec, scope));
+  const label = sayLabel(node, scope) || "", kids = () => node.children.map(c => widthOf(c, spec, scope));
   switch (node.part) {
     case "table": return tableWidths(node, scope).need;
-    case "list": { const {lead, box, rest} = leadOf(node); return Math.max(300, (box ? 30 : 0) + 190 + rest.reduce((n, c) => n + widthIn(node, c, scope).width, 0) + (node.fixed ? 0 : 44)); }
+    case "list": { const {lead, box, rest} = leadOf(node); return Math.max(300, (box ? 30 : 0) + 190 + rest.reduce((n, c) => n + widthIn(node, c, scope).width, 0) + (node.fixed ? 0 : 44) + buttonRoom(node)); }
     case "board": return Math.max(2, optionsOf(columnOf(node, node.by).type, scope).length) * 190 - 10;
     case "calendar": return 300;
-    case "timeline": return 320;
+    case "timeline": { const {beside} = momentRoom(node, scope); return Math.max(320, MOMENT_LEFT + 130 + beside); }
     case "row": { const w = kids(); return w.reduce((n, x) => n + x, 0) + SIZE.gap * Math.max(0, w.length - 1); }
-    case "tabs": return Math.max(node.children.reduce((n, c) => n + wide(c.label) + 26, 0), ...kids());
+    case "tabs": return Math.max(node.children.reduce((n, c) => n + wide(sayLabel(c, scope)) + 26, 0), ...kids());
     case "column": case "tab": case "fold": return Math.max(180, ...kids());
     case "use": return Math.max(...node.def.spec.view.map(c => widthOf(c, node.def.spec, inner(scope, node))));
     case "chart": return 280;
     case "counter": return 156;
-    case "stat": return Math.max(96, wide(node.label || "") * .9 + 16);
-    case "progress": return 180;
+    case "stat": return Math.ceil(Math.max(96, wide(label) * .9 + 16, figureWide(figureOf(node, scope)) + 8));
+    case "progress": return Math.max(180, node.labelled ? wide(label) * .9 + digits(progressOf(node, scope).text) * .95 + 20 : 0);
     case "button": return wide(node.label) + 28;
-    case "segments": return optionsOf(node.type, scope).reduce((n, o) => n + wide(o.value) + 22, 0) + (node.labelled ? wide(node.label) + 12 : 0);
-    case "field": return node.type.t === "check" ? wide(node.label) + 34 : 150;
+    case "segments": return optionsOf(node.type, scope).reduce((n, o) => n + wide(o.value) + 22, 0) + (node.labelled ? wide(label) + 12 : 0);
+    case "field": return node.type.t === "check" ? wide(label) + 34 : node.type.t === "datetime" ? 160 : 150;
     case "text": case "note": case "heading": return Math.min(320, wide(sayWords(node.words, scope)) + 4);
     default: return 150;
   }
+}
+const MOMENT_LEFT = 116;   // the date and the dot
+/** What a timeline's rows hold beside their words: the short cells and the row's buttons. */
+export function momentRoom(node, scope) {
+  const {lead, box, rest} = leadOf(node), rows = shownRows(node, scope), beside = [...rest.filter(c => c.name !== node.by), ...(box ? [box] : [])];
+  const cells = beside.map(c => c.type.t === "check" ? 28 : c.type.bar ? 112 : c.type.t === "rating" ? (c.type.max || 5) * 18 + 10 : Math.min(180, Math.max(16, ...rows.map(({row}) => wide(show(rowValue(node.def, c, row, scope), c.type)))) + 12));
+  return {lead, cells: beside.map((column, i) => ({column, width: Math.ceil(cells[i])})), beside: cells.reduce((n, w) => n + w, 0) + (node.buttons ? buttonRoom(node) + 6 : 0)};
 }
 const columnOf = (node, name) => node.def.columns.find(c => c.name === name);
 
@@ -446,14 +521,14 @@ export function wantedBy(where, scope) {
 // Every option has its group, empty ones too, where a row can be added or moved to it.
 const everyGroup = node => { const by = node.by && columnOf(node, node.by); return !!by && !node.fixed && !by.expr && ["choice", "check"].includes(by.type.t); };
 export const keyOf = value => value === null || value === undefined || value === "" ? "" : String(value);
-const groupName = (column, value) => column.type.t === "check" ? value ? column.label : `Not ${column.label.toLowerCase()}` : keyOf(value) === "" ? "None" : show(typeof value === "number" ? tidy(value) : value, column.type);
+const groupName = (column, value, scope) => column.type.t === "check" ? value ? sayLabel(column, scope) : `Not ${sayLabel(column, scope).toLowerCase()}` : keyOf(value) === "" ? "None" : show(typeof value === "number" ? tidy(value) : value, column.type);
 /**
  * Rows gathered by a column's value: options in the order they are written, everything else in its own order (dates, times
  * and numbers rising, words by letter), blanks last. `kept` holds a row in the group it was in while its list is being used.
  */
 export function groupsOf(node, scope, rows, {all = false, kept} = {}) {
   const by = columnOf(node, node.by), check = by.type.t === "check", options = check ? [{value: false}, {value: true}] : by.type.t === "choice" ? optionsOf(by.type, scope) : [];
-  const groups = new Map(), group = value => { const key = keyOf(value); if (!groups.has(key)) groups.set(key, {key, value: key ? value : null, name: groupName(by, value), tone: options.find(o => o.value === value)?.tone, rows: []}); return groups.get(key); };
+  const groups = new Map(), group = value => { const key = keyOf(value); if (!groups.has(key)) groups.set(key, {key, value: key ? value : null, name: groupName(by, value, scope), tone: options.find(o => o.value === value)?.tone, rows: []}); return groups.get(key); };
   const fits = value => !node.where || holds(node.where, {...scope, rows: [...scope.rows, {$def: node.def, $row: {...fullRow(node.def, {}), ...wantedBy(node.where, scope), [by.name]: value}}]});
   if (all) for (const o of options) if (fits(o.value)) group(o.value);
   for (const r of rows) { const value = kept?.has(r.row.id) ? kept.get(r.row.id) : rowValue(node.def, by, r.row, scope); group(check ? !!value : value).rows.push(r); }
@@ -485,7 +560,7 @@ export function chartOf(node, scope) {
   if (free) points.sort((a, b) => (a.key ? 0 : 1) - (b.key ? 0 : 1) || (b.value ?? -Infinity) - (a.value ?? -Infinity));
   const more = line ? 0 : Math.max(0, points.length - most); if (more) points.length = most;
   const values = points.map(p => p.value ?? 0), low = Math.min(...values, ...(counts || !line ? [0] : [])), high = Math.max(...values, ...(counts || !line ? [0] : []));
-  return {line, points, more, low, high, name: chartName(node), say: v => v === null ? "–" : show(tidy(v), {t: "number", unit: node.type.unit})};
+  return {line, points, more, low, high, name: chartName(node, scope), say: v => v === null ? "–" : show(tidy(v), {t: "number", unit: node.type.unit})};
 }
 /** What a chart of some of the rows says about which, in its own title: "Tasks by who: not done". */
 function onlyWhere(where) {
@@ -493,11 +568,11 @@ function onlyWhere(where) {
   const no = where.op === "not" || where.op === "!=", column = where.op === "not" ? where.a : where, word = ["=", "!="].includes(where.op) ? where.a?.at?.column && where.b?.lit : column.at?.column && column.at.of.label.toLowerCase();
   return typeof word === "string" ? `: ${no ? "not " : ""}${word}` : ": some of them";
 }
-function chartName(node) {
-  if (node.label !== undefined) return node.label;
-  const {fn, args: [arg]} = node.expr, column = arg?.at?.column && node.def.columns.find(c => c.name === arg.at.column), by = ` by ${columnOf(node, node.by).label.toLowerCase()}${onlyWhere(node.expr.where)}`;
+function chartName(node, scope) {
+  if (node.label !== undefined) return sayLabel(node, scope);
+  const {fn, args: [arg]} = node.expr, column = arg?.at?.column && node.def.columns.find(c => c.name === arg.at.column), by = ` by ${sayLabel(columnOf(node, node.by), scope).toLowerCase()}${onlyWhere(node.expr.where)}`;
   if (fn === "count") return node.def.label + by;
-  const what = column ? column.label : words(fn), lead = {avg: "Average", min: "Lowest", max: "Highest"}[fn];
+  const what = column ? sayLabel(column, scope) : words(fn), lead = {avg: "Average", min: "Lowest", max: "Highest"}[fn];
   return (lead && column ? `${lead} ${what.toLowerCase()}` : what) + by;
 }
 export const inner = (scope, node) => { const data = scope.data?.[node.name] || {}, s = {...scope, spec: node.def.spec, data, rows: []}; s.root = s; return s; };
@@ -508,8 +583,17 @@ function around(node, scope, any) {
   const groups = node.by ? partGroups(node, scope, shownRows(node, scope)).length : 0, adds = node.fixed ? 0 : groups && !columnOf(node, node.by).expr ? groups : 1;
   return (node.search ? SIZE.search : 0) + groups * SIZE.group + adds * SIZE.row + (node.fixed && !any ? SIZE.row : 0) + (node.total ? SIZE.row : 0);
 }
-function heightOf(node, spec, scope, width) {
-  const stack = (list, s = spec, sc = scope, w = width) => list.reduce((n, c) => n + heightOf(c, s, sc, w), 0) + SIZE.gap * Math.max(0, list.length - 1);
+/** Parts under each other; those hidden now take no room, nor a gap. */
+const stackOf = (nodes, spec, scope, width) => { const on = nodes.filter(node => shown(node, scope)); return on.reduce((n, node) => n + heightOf(node, spec, scope, width), 0) + SIZE.gap * Math.max(0, on.length - 1); };
+const titleHeight = (node, scope, width) => { const title = titleOf(node, scope); return title ? linesOf(title, width) * SIZE.heading + SIZE.title - SIZE.heading : 0; };
+const heightOf = (node, spec, scope, width) => titleHeight(node, scope, width) + bodyHeight(node, spec, scope, width);
+/** The parts of a row that show now, each with its width in this room. */
+export function acrossOf(node, spec, scope, width) {
+  const kids = node.children.filter(c => shown(c, scope)), wants = kids.map(c => widthOf(c, spec, scope)), room = Math.max(0, width - SIZE.gap * Math.max(0, kids.length - 1)), total = wants.reduce((n, w) => n + w, 0) || 1;
+  return kids.map((c, i) => ({node: {...c, inRow: true}, wants: wants[i], width: room * wants[i] / total}));
+}
+function bodyHeight(node, spec, scope, width) {
+  const stack = (list, s = spec, sc = scope, w = width) => stackOf(list, s, sc, w);
   switch (node.part) {
     case "table": {
       const {columns} = tableWidths(node, scope, width);
@@ -517,31 +601,30 @@ function heightOf(node, spec, scope, width) {
       return SIZE.head + rows + around(node, scope, rows);
     }
     case "list": {
-      const {lead, box, rest} = leadOf(node), room = width - (box ? 30 : 0) - (node.fixed ? 0 : 44) - rest.reduce((n, c) => n + widthIn(node, c, scope).width, 0) - 17, rows = shownRows(node, scope);
+      const {lead, box, rest} = leadOf(node), room = width - (box ? 30 : 0) - (node.fixed ? 0 : 44) - buttonRoom(node) - rest.reduce((n, c) => n + widthIn(node, c, scope).width, 0) - 17, rows = shownRows(node, scope);
       return rows.reduce((n, {row}) => n + linesOf(show(rowValue(node.def, lead, row, scope)), Math.max(80, room)) * SIZE.line + (SIZE.row - SIZE.line), 0) + around(node, scope, rows.length);
     }
     case "board": {
       const options = optionsOf(columnOf(node, node.by).type, scope), rows = shownRows(node, scope), w = Math.max(120, (width + 10) / Math.max(1, options.length) - 10), {lead, rest} = leadOf(node), {lines, short, named} = cardLines(rest);
       const plain = named.filter(c => !c.type.bar).length, across = Math.max(1, Math.floor((w - 28 + CARD_GAP) / (namedWidth(node, scope) + CARD_GAP))), below = (Math.ceil(plain / across) + named.length - plain) * 20;
       const said = (c, row) => show(rowValue(node.def, c, row, scope), c.type);
-      const tall = options.map(o => rows.filter(({row}) => row[node.by] === o.value).reduce((n, {row}) => n + linesOf(show(rowValue(node.def, lead, row, scope)), w - 52) * SIZE.line + 14 + lines.reduce((m, c) => m + (said(c, row) ? linesOf(said(c, row), (w - 28) * 1.1) * 18 : 0), 0) + (short.some(c => said(c, row)) ? 22 : 0) + (below ? below + 2 : 0) + 8, 0));
+      const tall = options.map(o => rows.filter(({row}) => row[node.by] === o.value).reduce((n, {row}) => n + linesOf(show(rowValue(node.def, lead, row, scope)), w - 52) * SIZE.line + 14 + lines.reduce((m, c) => m + (said(c, row) ? linesOf(said(c, row), (w - 28) * 1.1) * 18 : 0), 0) + (short.some(c => said(c, row)) ? 22 : 0) + (below ? below + 2 : 0) + (node.buttons ? SIZE.key + 6 : 0) + 8, 0));
       return 30 + Math.max(60, ...tall) + (node.fixed ? 0 : SIZE.row) + 8;
     }
     case "calendar": return 34 + 22 + 6 * 34 + 8 + SIZE.head + SIZE.row * (node.fixed ? 2 : 3);
-    case "timeline": return Math.max(1, shownRows(node, scope).length) * SIZE.row;
-    case "row": {
-      const kids = node.children, wants = kids.map(c => widthOf(c, spec, scope)), room = Math.max(0, width - SIZE.gap * Math.max(0, kids.length - 1)), total = wants.reduce((n, w) => n + w, 0) || 1;
-      return Math.max(0, ...kids.map((c, i) => heightOf({...c, inRow: true}, spec, scope, room * wants[i] / total)));
-    }
+    case "timeline": { const {lead, beside} = momentRoom(node, scope), rows = shownRows(node, scope); return rows.length ? rows.reduce((n, {row}) => n + linesOf(show(rowValue(node.def, lead, row, scope)), width - MOMENT_LEFT - beside) * SIZE.line + SIZE.row - SIZE.line, 0) : SIZE.row; }
+    case "row": return Math.max(0, ...acrossOf(node, spec, scope, width).map(each => heightOf(each.node, spec, scope, each.width)));
     case "column": case "tab": return stack(node.children);
+    // As tall as its tallest tab. Which tab is open is one person's view and the card's size is everybody's; a card that changed
+    // size with it would run into what is below it, and take the tabs from under the pointer (STATUS.md, "Tabs").
     case "tabs": return SIZE.control + SIZE.gap + Math.max(0, ...node.children.map(c => heightOf(c, spec, scope, width)));
     case "fold": return 30 + (foldOpen(node, scope.data) ? 8 + stack(node.children) : 0);
-    case "use": return (node.label ? SIZE.heading + 8 : 0) + stack(node.def.spec.view, node.def.spec, inner(scope, node));
+    case "use": return stack(node.def.spec.view, node.def.spec, inner(scope, node));
     // Of one height whatever they say, but worked out all the same: running out of steps adds a line to the card.
     case "stat": run(node.expr, scope); return SIZE.stat;
     case "progress": progressOf(node, scope); return SIZE.progress;
     case "chart": { const {line, points, more, name} = chartOf(node, scope); return (name ? SIZE.chartHead : 0) + (!points.length ? SIZE.row : line ? SIZE.plot : points.length * SIZE.bar + (more ? SIZE.line : 0)); }
-    case "heading": return SIZE.heading;
+    case "heading": return linesOf(sayWords(node.words, scope), width) * SIZE.heading;
     case "divider": return 1;
     case "text": case "note": return linesOf(sayWords(node.words, scope), width) * SIZE.line;
     case "field": case "slider": case "counter": case "switch": case "segments": {
@@ -557,8 +640,32 @@ export const foldOpen = (node, data) => data?.$open?.[foldKey(node)] ?? !!node.o
 export function widgetSize(spec, data, width) {
   const scope = scopeOf(spec, data), {x, y} = SIZE.cardPad;
   const inside = width ? width - x : Math.min(SIZE.max, Math.max(SIZE.min, ...spec.view.map(node => widthOf(node, spec, scope))));
-  const height = spec.view.reduce((n, node) => n + heightOf(node, spec, scope, Math.max(80, inside)), 0) + SIZE.gap * Math.max(0, spec.view.length - 1) + (spent(scope) ? SIZE.gap + linesOf(SPENT, inside) * SIZE.line : 0);
+  const height = stackOf(spec.view, spec, scope, Math.max(80, inside)) + (spent(scope) ? SIZE.gap + linesOf(SPENT, inside) * SIZE.line : 0);
   return {width: Math.ceil(inside) + x, height: Math.min(2400, Math.ceil(height) + y + 4)};
+}
+
+/**
+ * What does not fit in a card this wide, and what it wastes: {cut: ["button \"…\""], empty}, `empty` the height a short first
+ * tab leaves under it. Figures shrink before they are cut, texts wrap and tables scroll, so those are not here.
+ */
+export function fitOf(spec, data, width) {
+  const scope = scopeOf(spec, data), cut = []; let empty = 0;
+  const walk = (nodes, s, sc, w) => { for (const node of nodes) {
+    const label = sayLabel(node, sc) || "", say = (needs, name = `${node.part} "${label}"`) => { if (needs > w + 2) cut.push(name); };
+    switch (node.part) {
+      case "stat": say(Math.max(wide(label) * .9, figureWide(figureOf(node, sc)) * 12 / SIZE.figure)); break;
+      case "button": say(wide(node.label) + 28); break;
+      case "segments": say(widthOf(node, s, sc), `segments ${node.name}`); break;
+      case "field": case "counter": case "slider": case "switch": if (node.inRow || node.type.t === "long") say(wide(label) * .9); break;
+      case "board": say(optionsOf(columnOf(node, node.by).type, sc).length * 130 - 10, `board ${node.list}`); break;
+      case "row": for (const each of acrossOf(node, s, sc, w)) walk([each.node], s, sc, each.width); break;
+      case "column": case "fold": walk(node.children, s, sc, w); break;
+      case "use": walk(node.def.spec.view, node.def.spec, inner(sc, node), w); break;
+      case "tabs": { say(node.children.reduce((n, c) => n + wide(sayLabel(c, sc)) + 26, 0), `the names of the tabs`); const tall = node.children.map(c => heightOf(c, s, sc, w)); empty = Math.max(empty, Math.max(...tall) - tall[0]); for (const tab of node.children) walk(tab.children, s, sc, w); }
+    }
+  } };
+  walk(spec.view, spec, scope, width - SIZE.cardPad.x);
+  return {cut: [...new Set(cut)], empty: Math.round(empty)};
 }
 
 /** What the card shows, as text: an agent's look at its work without a browser. */
@@ -566,32 +673,34 @@ export function outline(spec, data, {rows: most = 5} = {}) {
   const out = [];
   const tone = (node, scope) => { const t = node.tones?.find(t => holds(t.when, scope)); return t ? ` [${t.tone}]` : ""; };
   const walk = (nodes, scope, pad) => { for (const node of nodes) {
-    const say = line => out.push(pad + line);
+    const say = line => out.push(pad + line), label = sayLabel(node, scope), title = titleOf(node, scope), named = title ? ` "${title}"` : "";
+    if (!shown(node, scope)) { say(`hidden now: ${node.part}${node.name || node.list ? ` ${node.name || node.list}` : label ? ` "${label}"` : ""}`); continue; }
+    const onRows = () => { if (node.buttons) say(`  on every row: ${node.buttons.map(b => `button "${b.label}"${b.when ? " (at times)" : ""}`).join(", ")}`); };
     switch (node.part) {
       case "table": case "list": case "timeline": {
         const rows = shownRows(node, scope), columns = [...(node.part === "timeline" ? [columnOf(node, node.by)] : []), ...shownColumns(node)], all = (readAt(scope.data, node.list) || []).length;
-        say(`${node.part} ${node.list}${node.labelled ? ` "${node.label}"` : ""}: ${rows.length}${rows.length === all ? "" : ` of ${all}`} row${all === 1 ? "" : "s"}; ${columns.map(c => c.labelled ? `${c.name} "${c.label}"` : c.name).join(" | ")}`);
+        say(`${node.part} ${node.list}${named}: ${rows.length}${rows.length === all ? "" : ` of ${all}`} row${all === 1 ? "" : "s"}; ${columns.map(c => c.labelled && node.part === "table" ? `${c.name} "${sayLabel(c, scope)}"` : c.name).join(" | ")}`);
         const line = (row, pad) => { const t = rowTone(node, row, scope); say(`${pad}${columns.map(c => { const v = rowValue(node.def, c, row, scope); return c.type.t === "check" ? v ? "[x]" : "[ ]" : show(typeof v === "number" ? tidy(v) : v, c.type) || "–"; }).join(" | ")}${t ? ` [${t}]` : ""}`); };
         const some = (list, pad) => { for (const {row} of list.slice(0, most)) line(row, pad); if (list.length > most) say(`${pad}… ${list.length - most} more`); };
         const sums = list => node.total.map(name => `${name} ${totalOf(node, columnOf(node, name), list, scope).text}`).join(", ");
         if (node.search) say("  find field");
         if (["table", "list"].includes(node.part) && node.by) for (const g of partGroups(node, scope, rows)) { say(`  ${g.name} (${g.rows.length})${node.total ? `: ${sums(g.rows)}` : ""}`); some(g.rows, "    "); }
         else some(rows, "  ");
-        if (node.total) say(`  total: ${sums(rows)}`); break;
+        if (node.total) say(`  total: ${sums(rows)}`); onRows(); break;
       }
       case "board": { const rows = shownRows(node, scope), {lead} = leadOf(node);
-        say(`board ${node.list} by ${node.by}: ${optionsOf(columnOf(node, node.by).type, scope).map(o => { const list = rows.filter(({row}) => row[node.by] === o.value); return `${o.value} (${list.length})${list.length ? ` ${list.slice(0, 3).map(({row}) => show(rowValue(node.def, lead, row, scope))).join(", ")}${list.length > 3 ? ", …" : ""}` : ""}`; }).join(" / ")}`); break; }
-      case "calendar": { const rows = shownRows(node, scope).filter(({row}) => row[node.by]); say(`calendar ${node.list} by ${node.by}: ${rows.length} dated`); break; }
-      case "progress": { const {value, max, text} = progressOf(node, scope); say(`progress${node.labelled ? ` "${node.label}"` : ""}: ${text} (${max ? Math.round(value / max * 100) : 0}%)${tone(node, scope)}`); break; }
-      case "stat": say(`stat${node.label ? ` "${node.label}"` : ""}: ${show(tidy(run(node.expr, scope)), node.type) || "–"}${tone(node, scope)}`); break;
+        say(`board ${node.list}${named} by ${node.by}: ${optionsOf(columnOf(node, node.by).type, scope).map(o => { const list = rows.filter(({row}) => row[node.by] === o.value); return `${o.value} (${list.length})${list.length ? ` ${list.slice(0, 3).map(({row}) => show(rowValue(node.def, lead, row, scope))).join(", ")}${list.length > 3 ? ", …" : ""}` : ""}`; }).join(" / ")}`); onRows(); break; }
+      case "calendar": { const rows = shownRows(node, scope).filter(({row}) => row[node.by]); say(`calendar ${node.list}${named} by ${node.by}: ${rows.length} dated`); onRows(); break; }
+      case "progress": { const {value, max, text} = progressOf(node, scope); say(`progress${node.labelled ? ` "${label}"` : ""}: ${text} (${max ? Math.round(value / max * 100) : 0}%)${tone(node, scope)}`); break; }
+      case "stat": say(`stat${label ? ` "${label}"` : ""}: ${figureOf(node, scope)}${tone(node, scope)}`); break;
       case "chart": { const {line, points, more, name, say: read} = chartOf(node, scope), of = line && points.length > 6 ? [...points.slice(0, 2), null, ...points.slice(-2)] : points;
         say(`chart ${node.source} by ${node.by}${name ? ` "${name}"` : ""}, ${line ? "a line" : "bars"}: ${of.map(p => p ? `${p.name} ${read(p.value)}` : "…").join(", ") || "nothing to show yet"}${more ? `, and ${more} more` : ""}`); break; }
       case "text": case "note": case "heading": say(`${node.part}: ${sayWords(node.words, scope)}${tone(node, scope)}`); break;
-      case "field": case "slider": case "counter": case "switch": case "segments": say(`${node.part} "${node.label}": ${show(readAt(scope.data, node.name), node.type) || "–"}`); break;
+      case "field": case "slider": case "counter": case "switch": case "segments": say(`${node.part} ${node.part === "segments" && !node.labelled ? node.name : `"${label}"`}: ${show(readAt(scope.data, node.name), node.type) || "–"}`); break;
       case "button": say(`button "${node.label}"`); break;
-      case "use": say(`use ${node.saved}${node.label ? ` "${node.label}"` : ""}`); walk(node.def.spec.view, inner(scope, node), `${pad}  `); break;
-      case "fold": say(`fold "${node.label}" ${foldOpen(node, scope.data) ? "open" : "closed"}`); walk(node.children, scope, `${pad}  `); break;
-      default: say(`${node.part}${node.label ? ` "${node.label}"` : ""}`); if (node.children) walk(node.children, scope, `${pad}  `);
+      case "use": say(`use ${node.saved}${named}`); walk(node.def.spec.view, inner(scope, node), `${pad}  `); break;
+      case "fold": say(`fold "${label}" ${foldOpen(node, scope.data) ? "open" : "closed"}`); walk(node.children, scope, `${pad}  `); break;
+      default: say(`${node.part}${label ? ` "${label}"` : ""}`); if (node.children) walk(node.children, scope, `${pad}  `);
     }
   } };
   const top = scopeOf(spec, data); walk(spec.view, top, "");

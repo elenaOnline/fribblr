@@ -121,7 +121,7 @@ test('a changed description keeps data by column name and says what was lost', a
 test('the library: saving, placing copies, using one inside another, and leaving placed widgets alone', async t => {
   const f = await fixture(t), id = await f.make(`# Weekly chores\n${CHORES}`);
   const saved = await f.call('save', {itemId: id, name: 'chores'});
-  assert.match(saved.note, /2 rows were left out/);
+  assert.match(saved.note, /Left out: 2 rows\./);
   assert.deepEqual((await f.call('library')).widgets.map(w => [w.name, w.title, w.holds]), [['chores', 'Weekly chores', 'chores(name, who, due, done)']]);
   await assert.rejects(f.call('save', {itemId: id, name: 'chores'}), {status: 409, message: /replace: true \(CLI: --replace\)/});
   const copy = (await f.call('make', {boardId: 'home', from: 'chores', data: {chores: ['Windows | Bo']}})).itemId;
@@ -253,7 +253,7 @@ test('formulas worked out from each other are refused by name, and stored ones a
   assert.match(pair, /^a, b are worked out from each other: a → b → a\./);
   assert.match(own, /^l\.a is worked out from itself\./);
   assert.match(chain, /l\.s, total are worked out from each other: l\.s → total → l\.s\./);
-  assert.equal(stored, 'stat: –');
+  assert.equal(stored, 'stat "A": –');
 });
 
 test('long chains and nested lists are worked out once each; what is too much is blank and says so', () => {
@@ -261,7 +261,7 @@ test('long chains and nested lists are worked out once each; what is too much is
     return [drawn('x0 = 1\\n' + Array.from({length: 28}, (_, i) => 'x' + (i + 1) + ' = x' + i + ' + x' + i).join('\\n') + '\\n---\\nstat x28'),
       drawn('c(n number)\\nb(n number, x = sum(c, n))\\na(n number, y = sum(b, x))\\n---\\nstat sum(a, y)', {a: rows(1000), b: rows(1000), c: rows(1000)}),
       drawn('m(k number, s = sum(l where d = k, d))\\nl(d number)\\n---\\ntable m total s where s > 1\\nstat sum(m, s)', {m: rows(2000), l: rows(2000)})];`);
-  assert.equal(chain, 'stat: 268,435,456'); assert.equal(lists, 'stat: 499,500,000,000');
+  assert.equal(chain, 'stat "X28": 268,435,456'); assert.equal(lists, 'stat: 499,500,000,000');
   assert.match(much, /table m: 2000 rows/); assert.match(much, /total: s \nstat: –\nnote: Some values are blank: this widget has too much to work out at once\./);
   // The usual case stays quick: 400 rows with two worked-out columns, one a sum over 100 others.
   const spec = compile('l(subject, amount number, spent = sum(ses where topic = subject, minutes), over = amount > spent)\nses(topic, minutes number)\n---\ntable l bad when over total spent');
@@ -274,8 +274,8 @@ test('what is worked out follows the data, in a used widget its own', () => {
   const w = 'rate number = 1\nitems(name, price number, cost = price * rate)\nall = sum(items, cost)\n---\ntable items';
   const spec = compile('rate number = 100\nboth = a.all + sum(b.items, cost)\n---\nuse w as a\nuse w as b\nstat both', {uses: {w}}), data = startingData(spec, {a: {rate: 2, items: ['x | 3']}, b: {rate: 5, items: ['y | 4']}});
   assert.deepEqual(spec.errors, []);
-  assert.match(outline(spec, data), /x \| 3 \| 6[\s\S]*y \| 4 \| 20[\s\S]*stat: 26/);
-  assert.match(outline(spec, applyChanges(spec, data, [{set: 'b.rate', value: 10}]).data), /y \| 4 \| 40[\s\S]*stat: 46/);
+  assert.match(outline(spec, data), /x \| 3 \| 6[\s\S]*y \| 4 \| 20[\s\S]*stat "Both": 26/);
+  assert.match(outline(spec, applyChanges(spec, data, [{set: 'b.rate', value: 10}]).data), /y \| 4 \| 40[\s\S]*stat "Both": 46/);
   assert.match(dataText(spec, data, {list: 'b.items', where: 'cost > rate'}), /r1 \| y \| 4 \| 20/);
   const outer = compile('t(n number, big = n > b.rate)\n- 1\n- 9\n---\nuse w as b\ntable t', {uses: {w}});
   assert.match(dataText(outer, startingData(outer, {b: {rate: 4}}), {list: 't', where: 'big'}), /\)\nr2 \| 9 \| x$/);
@@ -285,13 +285,13 @@ test('what is worked out follows the data, in a used widget its own', () => {
 test('comparing times and using many saved widgets take no longer than their text', () => {
   const [time, many, itself] = inChild(`const u = k => 'x' + k + '\\n---\\n' + Array.from({length: 20}, (_, i) => 'use w' + (k + 1) + ' as a' + i).join('\\n');
     return [drawn('t time\\nx = ' + 't < ('.repeat(40) + 't' + ')'.repeat(40) + '\\n---\\nstat x'), drawn(u(0), {}, {w1: u(1), w2: u(2), w3: 'z'}), drawn('---\\nuse w', {}, {w: 'a\\n---\\nuse w'})];`);
-  assert.match(time, /^stat: /); assert.match(many, /At most 24 saved widgets in one/); assert.match(itself, /w uses itself\./);
+  assert.match(time, /^stat "X": /); assert.match(many, /At most 24 saved widgets in one/); assert.match(itself, /w uses itself\./);
   assert.match(compile('at time\nlate = at > 9:30 and at < 17\n---\nstat late').errors.map(e => e.message).join(), /^$/);
 });
 
 test('a date moved past the calendar is blank', () => {
   const spec = compile('start date = 2026-01-01\nn number\nend = start + n\nback = start - n\n---\nstat end\nstat back'), said = n => outline(spec, startingData(spec, {n}));
-  assert.equal(said(1e9), 'stat: –\nstat: –'); assert.equal(said(31), 'stat: 1 Feb\nstat: 1 Dec 2025'.replace('1 Feb', new Date().getFullYear() === 2026 ? '1 Feb' : '1 Feb 2026'));
+  assert.equal(said(1e9), 'stat "End": –\nstat "Back": –'); assert.equal(said(31), 'stat "End": 1 Feb\nstat "Back": 1 Dec 2025'.replace('1 Feb', new Date().getFullYear() === 2026 ? '1 Feb' : '1 Feb 2026'));
 });
 
 test('a number, date, time or check is read as written, never out of other words', () => {
@@ -318,13 +318,13 @@ test('pressing a button does its actions in order, in one write that one undo ta
   const id = await f.make(text), before = await f.content(id), day = (await import('../public/widget-language.js')).today();
   const out = await f.call('data', {itemId: id, press: 'New round'}), {data} = await f.content(id);
   assert.deepEqual(data.chores.map(r => [r.name, r.last, r.done]), [['Dishes', day, false], ['Bins', '2026-01-02', false], ['Round 2', day, false]]);
-  assert.deepEqual(out.changes, [`chores.r1.last: 2026-01-01 → ${day}`, 'chores.r1.done: yes → no', 'round: 1 → 2', 'added chores.r3']); assert.equal(out.changed, 4);
+  assert.deepEqual(out.changes, [`chores.r1.last (Dishes): 2026-01-01 → ${day}`, 'chores.r1.done (Dishes): yes → no', 'round: 1 → 2', `added chores.r3: Round 2 | ${day}`]); assert.equal(out.changed, 4);
   // By hand: the same changes, in one batch under the button's name.
   const spec = compile(before.widget), session = {sent: []}, [button] = buttonsOf(spec);
   const {WidgetSession} = await import('../public/widget-session.js'), hand = new WidgetSession(id, {send: async (_id, body) => { session.sent.push(body.changes); return new Promise(() => {}); }});
-  hand.receive(before, 1); hand.change(actionChanges(hand.spec, hand.data, button.node.actions, button.prefix), button.label);
+  hand.receive(before, 1); hand.change(actionChanges(hand.spec, hand.data, button.node.actions, button.prefix).changes, button.label);
   assert.equal(session.sent.length, 1); assert.deepEqual(hand.data.chores, data.chores);
-  const undone = applyChanges(spec, before.data, pressChanges(spec, before.data, 'new round')).inverse;
+  const undone = applyChanges(spec, before.data, pressChanges(spec, before.data, 'new round').changes).inverse;
   await f.update(id, {changes: undone, lenient: true}); const {chores, round} = (await f.content(id)).data; assert.deepEqual({chores, round}, {chores: before.data.chores, round: 1});
   await assert.rejects(f.call('data', {itemId: id, press: 'Log'}), {status: 400, message: 'No button is labelled "Log". Buttons here: "New round".'});
 });
@@ -334,7 +334,7 @@ test('a button in a used widget is pressed on its own data, and one with nothing
   await f.call('save', {widget: 'items(name, done check)\n---\nlist items\nbutton "Reset" set items.done = no where done', name: 'pack'});
   const id = await f.make('---\nuse pack as a\nuse pack as b', {data: {a: {items: ['x | x']}, b: {items: ['y | x']}}});
   await assert.rejects(f.call('data', {itemId: id, press: 'Reset'}), {message: /2 buttons are labelled "Reset": "a\.Reset", "b\.Reset"\. Give one as written here\./});
-  assert.deepEqual((await f.call('data', {itemId: id, press: 'b.Reset'})).changes, ['b.items.r1.done: yes → no']);
+  assert.deepEqual((await f.call('data', {itemId: id, press: 'b.Reset'})).changes, ['b.items.r1.done (y): yes → no']);
   assert.deepEqual([(await f.content(id)).data.a.items[0].done, (await f.content(id)).data.b.items[0].done], [true, false]);
   assert.match((await f.call('data', {itemId: id, press: 'b.Reset'})).changes[0], /^Nothing/);
 });
@@ -342,7 +342,7 @@ test('a button in a used widget is pressed on its own data, and one with nothing
 test('"today" in a button and as a start is the day it is used', t => {
   const spec = compile('log(day date = today, note)\n---\nbutton "Log" add log today+1 | hello; add log | later'); assert.deepEqual(spec.errors, []);
   t.mock.timers.enable({apis: ['Date'], now: new Date(2031, 4, 6, 12)});
-  assert.deepEqual(applyChanges(spec, startingData(spec), pressChanges(spec, startingData(spec), 'Log')).data.log.map(r => r.day), ['2031-05-07', '2031-05-06']);
+  assert.deepEqual(applyChanges(spec, startingData(spec), pressChanges(spec, startingData(spec), 'Log').changes).data.log.map(r => r.day), ['2031-05-07', '2031-05-06']);
 });
 
 test('the outline names a column that has its own label by both', () => {

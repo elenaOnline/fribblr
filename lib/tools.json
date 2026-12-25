@@ -4961,6 +4961,43 @@
       ]
     },
     {
+      "name": "widget.check",
+      "description": "Read a widget description as widget.make would, placing nothing: its mistakes, or its size and what it would show. press tries one of its buttons on the starting data.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "widget": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000
+          },
+          "from": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "data": {
+            "type": "object"
+          },
+          "width": {
+            "type": "number",
+            "minimum": 160,
+            "maximum": 2400
+          },
+          "press": {
+            "type": "string"
+          },
+          "row": {
+            "type": "string",
+            "description": "tasks.r2, for a button on every row."
+          }
+        },
+        "required": []
+      },
+      "mutating": false
+    },
+    {
       "name": "widget.make",
       "description": "Put a working widget (checklist, table, tracker, planner …) on a board from a short description, or a fresh copy of a saved one. Read docs/WIDGETS.md first. Returns its id, size and what it shows; a mistake names its line and the fix.",
       "inputSchema": {
@@ -5056,7 +5093,7 @@
     },
     {
       "name": "widget.data",
-      "description": "Change single values and rows. set {\"tasks.r2.status\": \"done\", \"budget\": 900}; add {\"tasks\": [\"Dishes | Ana\"]}; remove [\"tasks.r2\"]; move {\"tasks.r2\": \"r1\"} puts r2 before r1 (null: last); press \"Log today\" does what that button does.",
+      "description": "Change single values and rows. set {\"tasks.r2.status\": \"done\", \"budget\": 900}; add {\"tasks\": [\"Dishes | Ana\"]}; remove [\"tasks.r2\"]; move {\"tasks.r2\": \"r1\"} puts r2 before r1 (null: last); press \"Log today\" does what that button does, and says what changed; row names the row for a button on every row.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -5084,6 +5121,10 @@
           },
           "press": {
             "type": "string"
+          },
+          "row": {
+            "type": "string",
+            "description": "tasks.r2, for a button on every row."
           }
         },
         "required": [
@@ -5127,6 +5168,10 @@
             "minLength": 1,
             "maxLength": 1000
           },
+          "refresh": {
+            "type": "boolean",
+            "description": "Take the saved widgets it uses as the library has them now."
+          },
           "undo": {
             "type": "boolean",
             "description": "Also return the updateWidget change that takes this back."
@@ -5140,7 +5185,7 @@
     },
     {
       "name": "widget.save",
-      "description": "Save a widget to this workspace's library under a name, for widget.make from and for use inside another widget. rows: true keeps its rows as starting rows; replace: true saves over the name.",
+      "description": "Save a widget to this workspace's library under a name, for widget.make from and for use inside another widget. What is saved is the form: rows and filled-in values stay behind, except what the description marks kept. rows: true saves everything as it is; replace: true saves over the name.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
