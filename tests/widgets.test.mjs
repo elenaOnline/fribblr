@@ -52,7 +52,7 @@ test('a mistake names its line and what would be right', async t => {
     ['a(name, due dat)\n---\ntable a', /line 1 .*No type dat\. Did you mean date\?/],
     ['a(name)\n---\ntabel a', /line 3 \(tabel a\): No part tabel\. Did you mean table\?/],
     ['a(name, done check)\n---\ntable a show nam', /line 3 .*a has no column nam\. Did you mean name\? Use one of: name, done\./],
-    ['a(name)\n---\ntable a by name', /line 3 .*table/],
+    ['a(name)\n---\ntable a by nam', /line 3 .*Did you mean name\?/],
     ['a(name, state todo|done)\n---\ntable a where state = gone', /line 3 .*Use one of: todo, done\./],
   ];
   for (const [widget, message] of cases) await assert.rejects(f.call('make', {boardId: 'home', widget}), {status: 400, message}, widget);
