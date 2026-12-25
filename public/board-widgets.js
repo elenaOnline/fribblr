@@ -8,13 +8,48 @@ import {escape as esc, makeDialog, toast} from "./workspace.js";
 export const widgetHost = (itemId, title) => `<div class="widget-host" data-widget="${esc(itemId)}" role="group" aria-label="${esc(title)}"></div>`;
 
 /** Posts to this workspace; a refusal carries its status, an unreachable server does not. */
-export async function post(workspaceId, url, body) {
-  const response = await swapFetch(url, {method: "POST", headers: {"Content-Type": "application/json", "x-tinka-workspace": workspaceId}, body: JSON.stringify(body)}, {workspaceId});
+export async function post(workspaceId, url, body, {keepalive = false} = {}) {
+  const response = await swapFetch(url, {method: "POST", headers: {"Content-Type": "application/json", "x-tinka-workspace": workspaceId}, body: JSON.stringify(body), ...(keepalive ? {keepalive} : {})}, {workspaceId});
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw Object.assign(new Error(data.error || `Request failed (${response.status})`), {status: response.status});
   return data;
 }
-export const sender = workspaceId => (itemId, body) => post(workspaceId, "/api/operations", {type: "updateWidget", itemId, ...body, operationId: crypto.randomUUID()});
+// A save still goes out when the page is left straight after it (keepalive, which the browser limits to 64 KB).
+export const sender = workspaceId => (itemId, body) => post(workspaceId, "/api/operations", {type: "updateWidget", operationId: crypto.randomUUID(), ...body, itemId}, {keepalive: JSON.stringify(body).length < 30000});
+
+const FIELD = "input,textarea";
+/** Takes what is typed and not yet saved as a change, as leaving the field does. */
+const finishField = field => field?.matches?.(FIELD) && field.closest(".widget") && field.dispatchEvent(new Event("blur"));
+/** Leaving the page: what is typed is saved, and the browser asks first when a change could not be sent yet. */
+export function guardLeaving(sessions) {
+  window.addEventListener("beforeunload", e => { finishField(document.activeElement); if ([...sessions()].some(s => s.offline && s.busy)) e.preventDefault(); });
+  window.addEventListener("pagehide", () => finishField(document.activeElement));
+}
+/**
+ * Takes in what the server holds. A new description draws the widget anew: the person stays in the same control, with what
+ * they had typed, and the widget stays scrolled where it was.
+ */
+export function receive(session, content, revision) {
+  const was = session.base, focus = document.activeElement, host = focus?.closest?.(".widget");
+  const redraws = was && (was.widget !== content.widget || JSON.stringify(was.uses || {}) !== JSON.stringify(content.uses || {}));
+  if (!redraws || !host || ![...session.views].some(view => view.host === host)) return session.receive(content, revision);
+  const row = focus.closest("[data-row]")?.dataset.row, among = (root, el) => [...root.querySelectorAll("[data-w]")].filter(x => x.tagName === el.tagName);
+  const place = () => (row && host.querySelector(`[data-row="${CSS.escape(row)}"]`)) || (row ? null : host);
+  const label = focus.getAttribute("aria-label")?.split(":")[0], index = among(place() || host, focus).indexOf(focus), {scrollTop} = host;
+  const typed = focus.matches(FIELD) ? {value: focus.value, from: focus.selectionStart, to: focus.selectionEnd} : null;
+  // The old field saves nothing as it goes (Escape puts its saved value back): the words go on in the new one.
+  const hush = e => e.stopImmediatePropagation(), leaving = ["blur", "change", "focusout"];
+  for (const type of leaving) host.addEventListener(type, hush, true);
+  try { session.receive(content, revision); } finally { for (const type of leaving) host.removeEventListener(type, hush, true); }
+  host.scrollTop = scrollTop;
+  if (focus.isConnected) return;
+  if (typed) focus.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape"}));
+  const all = place() ? among(place(), focus) : [], next = all.find(x => x.getAttribute("aria-label")?.split(":")[0] === label) || all[index];
+  if (!next) return host.closest(".workspace-card")?.focus({preventScroll: true});
+  next.focus({preventScroll: true});
+  if (typed && next.matches(FIELD) && next.value !== typed.value) { next.value = typed.value; next.dispatchEvent(new Event("input", {bubbles: true})); }
+  if (typed) try { next.setSelectionRange(typed.from, typed.to); } catch {}
+}
 
 export class BoardWidgets {
   constructor(board) {
@@ -22,7 +57,13 @@ export class BoardWidgets {
     this.send = sender(board.config.workspaceId);
     // The opened view and this board show the same widget: each tells the other what it saved (widget-page.js).
     this.channel = new BroadcastChannel(`fribblr-widgets-${board.config.workspaceId}`);
-    this.channel.onmessage = ({data}) => this.sessions.get(data.itemId)?.receive(data.content, data.revision);
+    this.channel.onmessage = ({data}) => { const session = this.sessions.get(data.itemId); if (session) receive(session, data.content, data.revision); };
+    guardLeaving(() => this.sessions.values());
+    const world = document.getElementById("world");
+    world.addEventListener("click", e => this.paperPress(e)); world.addEventListener("dblclick", e => this.paperPress(e));
+    // The field being typed in, for when its card goes away under it (mount).
+    window.addEventListener("focusin", e => { const host = e.target.closest?.("#world .widget"); if (host || this.typing?.host.isConnected) this.typing = host && e.target.matches(FIELD) ? {host, field: e.target, title: host.getAttribute("aria-label")} : null; });
+    world.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.closest(".widget")) requestAnimationFrame(() => this.keepInView()); });
     window.addEventListener("message", e => { if (e.origin === location.origin && e.data?.type === "widget-saved") { this.remember(e.data.itemId, e.data.inverse, e.data.label); this.resize(e.data.heights); } else if (e.origin === location.origin && e.data?.type === "widget-undo") this.board.replayMovement(e.data.redo ? "redo" : "undo", {inReader: true}); });
     // One Tab stop for the board: Tab goes on from a card into its own widget, and past every other widget's controls.
     window.addEventListener("keydown", e => {
@@ -36,11 +77,39 @@ export class BoardWidgets {
   session(itemId) {
     let session = this.sessions.get(itemId);
     if (!session) this.sessions.set(itemId, session = new WidgetSession(itemId, {send: this.send, failed: toast, saved: done => {
-      const {client} = this.board;
-      if (done.revision === client.revision + 1) client.revision = done.revision;   // nobody else wrote in between
+      this.adopt(session, done);
       this.remember(itemId, done.inverse, done.label); this.resize(done.heights); this.tell(session);
     }}));
     return session;
+  }
+  /** What this page just saved, taken into its own copy of the board: the whole board is not read and drawn again for it. */
+  adopt(session, {revision}) {
+    const {board} = this, {client, snapshot} = board, item = snapshot.items[session.itemId];
+    if (revision !== client.revision + 1) return;                            // someone else wrote in between: the board reads it all
+    const whole = snapshot.revision === client.revision; client.revision = revision;
+    if (!whole || !item || snapshot.decorations?.some(d => d.container)) return;   // a container lays its cards out again
+    snapshot.revision = this.own = revision; item.content = structuredClone(session.base); item.updatedAt = new Date().toISOString();
+    const now = {at: item.updatedAt, what: ["content"], basis: "recorded"};
+    for (const [dates, id] of [[snapshot.changes?.items, item.id], [snapshot.changes?.boards, snapshot.id]]) if (dates?.[id]) dates[id] = now;
+    clearTimeout(this.ages); this.ages = setTimeout(() => board.redate?.(), 1000);
+  }
+  /** Whether the board on this page already holds this revision by its own saves (canvas.js asks before reading it again). */
+  async holds(revision) {
+    await Promise.all([...this.sessions.values()].map(s => s.settled()));
+    return revision <= this.own && this.board.snapshot.revision === this.own;
+  }
+  /** A press on a widget's empty paper: one selects its card, two open it. Its controls and the card's own buttons are left alone. */
+  paperPress(e) {
+    const card = e.target.closest('.workspace-card[data-kind="widget"]'), {board} = this;
+    if (!card || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || board.panTool || board.hooks.viewOnly) return;
+    if (e.target.closest("[data-w],button,a,input,textarea,.workspace-resize,[data-resize-edge]")) return;
+    if (e.type === "dblclick") card.querySelector("[data-open]:not(:disabled)")?.click(); else if (e.detail === 1) board.selectOnly(card.dataset.placement);
+  }
+  /** The line rows are added in moves down as they come: it stays in sight in a card that scrolls. */
+  keepInView() {
+    const el = document.activeElement, host = el?.closest?.("#world .widget"); if (!host || host.scrollHeight <= host.clientHeight) return;
+    const view = host.getBoundingClientRect(), box = (el.closest(".w-add") || el).getBoundingClientRect(), scale = view.height / host.offsetHeight || 1;
+    if (box.bottom > view.bottom) host.scrollTop += (box.bottom - view.bottom) / scale; else if (box.top < view.top) host.scrollTop -= (view.top - box.top) / scale;
   }
   tell(session) { this.channel.postMessage({itemId: session.itemId, content: session.base, revision: session.revision}); }
   tellAll() { for (const session of this.sessions.values()) this.tell(session); }
@@ -50,18 +119,32 @@ export class BoardWidgets {
     let any = false;
     for (const [id, height] of Object.entries(heights || {})) {
       const p = this.board.snapshot.placements.find(p => p.id === id), card = document.querySelector(`#world .workspace-card[data-placement="${CSS.escape(id)}"]`);
-      if (!p || p.height === height) continue; p.height = height; any = true; if (card && this.board.mode === "canvas") card.style.height = `${height}px`;
+      if (!p) continue; p.fitted = height; if (p.height === height) continue; p.height = height; any = true; if (card) card.style.height = `${height}px`;
     }
-    if (any) this.board.syncGeometry();
+    if (any) { this.board.syncGeometry(); this.keepInView(); }
   }
+  /** The room a widget's card wants, as the server works it out. */
+  size(itemId) { const {spec, data} = this.session(itemId); return this.fit?.(spec, data); }
   /** After every render of the board: views for new cards, fresh content for the rest. */
   async mount(world) {
+    const gone = this.typing && !this.typing.host.isConnected ? this.typing : null;
+    if (gone) { this.typing = null; const {itemId} = this.views.get(gone.host)?.session || {}; if (!world.querySelector(`[data-widget="${CSS.escape(itemId || "")}"]`)) { finishField(gone.field); toast(`${gone.title} is no longer on this board.`); } }
     for (const [host, view] of this.views) if (!host.isConnected) { view.destroy(); this.views.delete(host); }
     const hosts = [...world.querySelectorAll("[data-widget]")]; if (!hosts.length) return;
     const {items, revision} = this.board.snapshot;
-    for (const host of hosts) { const content = items[host.dataset.widget]?.content; if (content?.kind === "widget") this.session(host.dataset.widget).receive(content, revision); }
-    const {WidgetView} = await (this.code ||= import("./widget.js"));
-    for (const host of hosts) if (host.isConnected && !this.views.has(host) && this.session(host.dataset.widget).spec) this.views.set(host, new WidgetView(host, this.session(host.dataset.widget)));
+    for (const host of hosts) { const content = items[host.dataset.widget]?.content; if (content?.kind === "widget") receive(this.session(host.dataset.widget), content, revision); }
+    const [{WidgetView}, {widgetSize}] = await (this.code ||= Promise.all([import("./widget.js"), import("./widget-data.js")])); this.fit = widgetSize;
+    const draw = host => { if (host.isConnected && !this.views.has(host) && this.session(host.dataset.widget).spec) this.views.set(host, new WidgetView(host, this.session(host.dataset.widget))); };
+    // What is on screen is drawn at once; the rest follow a few at a time, so a board of many widgets answers straight away.
+    const waiting = hosts.filter(host => !this.views.has(host)), seen = new Set();
+    if (!waiting.length) return;
+    for (const host of waiting) { const r = host.getBoundingClientRect(); if (this.board.hooks.viewOnly || r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth) seen.add(host); }
+    seen.forEach(draw);
+    const turn = this.turn = {}; let next = waiting.filter(host => !seen.has(host));
+    while (next.length && this.turn === turn) {
+      await new Promise(resolve => window.requestIdleCallback ? requestIdleCallback(resolve, {timeout: 200}) : setTimeout(resolve, 16));
+      for (const until = performance.now() + 8; next.length && performance.now() < until;) draw(next.shift());
+    }
   }
 
   // ---- Dialogs ----
