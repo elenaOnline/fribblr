@@ -27,10 +27,13 @@ body:has(.reader-title-row[data-family="widget"]) #reader-window { --side: var(-
 .w-dot { display: none; flex: none; width: 8px; height: 8px; border-radius: 50%; corner-shape: round; background: var(--tone); }
 [data-tone] > .w-dot { display: block; }
 
+/* What scrolls in its place has its edge faded wherever something goes on (data-beyond, widget.js), and nothing where all is shown. */
+[data-beyond] { --before: 0px; --after: 0px; --way: to right; mask-image: linear-gradient(var(--way), transparent, #000 var(--before), #000 calc(100% - var(--after)), transparent); }
+:is(.widget, .w-day-rows)[data-beyond] { --way: to bottom; } [data-beyond~="before"] { --before: 28px; } [data-beyond~="after"] { --after: 28px; }
+
 /* layout */
 .w-column { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-.w-row { display: flex; align-items: flex-end; gap: 14px; }
-.w-row > * { min-width: 0; }
+.w-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px; }
 .w-row:has(> :is(.w-titled, .w-table, .w-list, .w-found, .w-chart, .w-column, .w-board, .w-calendar)) { align-items: flex-start; }
 .w-divider { width: 100%; height: 1px; margin: 0; border: 0; background: var(--line-hair); }
 /* The card's title is the largest and heaviest line on it (below); a heading, a label over a list and a fold's name are one step down. */
@@ -116,7 +119,7 @@ body:has(.reader-title-row[data-family="widget"]) #reader-window { --side: var(-
 .w-point { position: absolute; width: 8px; height: 8px; margin: -4px; border-radius: 50%; corner-shape: round; background: var(--mark-blue); } .w-point[data-on] { background: var(--ink); } .w-plot-days { grid-column: 2; display: flex; justify-content: space-between; line-height: 24px; } .w-plot-days > :only-child { margin: 0 auto; }
 
 /* tables: every row a grid on the same columns (widget.js writes --cols from tableWidths) */
-.w-table { container-type: inline-size; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+.w-wide { overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; } .w-table { container-type: inline-size; } .w-wide > * { min-width: var(--least, 0px); }
 .w-head, .w-tr, .w-sums-row { display: grid; grid-template-columns: var(--cols); align-items: start; }
 .w-head { height: 26px; border-bottom: 1px solid var(--line-seam); box-sizing: border-box; }
 .w-th { display: flex; align-items: center; gap: 2px; max-width: 100%; height: 24px; padding: 0 4px 0 8px; border: 0; background: transparent; color: var(--ink-2) !important; font-size: 12px !important; line-height: 16px; white-space: nowrap; }
@@ -147,7 +150,7 @@ body:has(.reader-title-row[data-family="widget"]) #reader-window { --side: var(-
 .w-find { display: flex; align-items: center; gap: 7px; box-sizing: border-box; height: 32px; margin-bottom: 8px; padding: 0 10px; border-radius: var(--shape-key); } .widget .w-find > .w-find-field:focus-visible { outline: 0; } .w-find:has(:focus-visible) { outline: 2px solid var(--mark-blue); outline-offset: -2px; } .w-find-icon { display: flex; flex: none; color: var(--ink-2); } .w-find-field { flex: 1; min-width: 0; } .w-find-count { flex: none; color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
 .w-tr[data-tone] > .w-toned, :is(.w-line, .w-moment)[data-tone] > .w-lead, .w-card[data-tone] .w-card-top { color: var(--tone-ink); }
 /* buttons on every row */
-.w-row-keys { display: flex; flex: none; align-items: center; gap: 6px; padding: 4px 2px 0 6px; } .w-td-keys { padding: 0; } .w-moment > .w-row-keys { padding: 0 0 0 10px; margin-top: -3px; } .w-card > .w-row-keys { flex-wrap: wrap; padding: 6px 4px 0 0; }
+.w-row-keys { display: flex; flex: none; box-sizing: border-box; align-items: center; gap: 6px; padding: 4px 2px 0 6px; } .w-td-keys { padding: 0; } .w-moment > .w-row-keys { padding: 0 0 0 10px; margin-top: -3px; } .w-card > .w-row-keys { flex-wrap: wrap; padding: 6px 4px 0 0; }
 .widget .w-row-key { height: 24px; padding: 0 10px 1px; font-size: 12px; line-height: 20px; }
 
 /* lists, a calendar's day, timelines */
@@ -159,17 +162,17 @@ body:has(.reader-title-row[data-family="widget"]) #reader-window { --side: var(-
 .w-moment { position: relative; display: flex; min-height: 34px; box-sizing: border-box; padding: 7px 0; } .w-moment > .w-when { flex: 0 0 84px; text-align: right; color: var(--ink-2); }
 .w-moment > .w-lead { position: relative; flex: 1; min-width: 0; margin-left: 14px; padding-left: 18px; }
 .w-moment > .w-lead::before { content: ""; position: absolute; left: 0; top: 6px; width: 8px; height: 8px; border-radius: 50%; corner-shape: round; background: var(--surface-paper); box-shadow: inset 0 0 0 2px var(--mark-blue); } .w-moment[data-past] > .w-lead::before { background: var(--mark-blue); }
-.w-moment:not(:last-child) > .w-lead::after { content: ""; position: absolute; left: 3.5px; top: 16px; bottom: -18px; width: 1px; background: var(--line-seam); } .w-moment > .w-slot { padding: 0 0 0 10px; }
+.w-moment:not(:last-child) > .w-lead::after { content: ""; position: absolute; left: 3.5px; top: 16px; bottom: -18px; width: 1px; background: var(--line-seam); } .w-moment > .w-slot { padding: 0 0 0 10px; } .w-moment > .w-slot:has(> .w-card-name) { display: flex; gap: 6px; } .w-moment > .w-slot > .w-card-name { flex: none; } .w-moment > .w-slot > .w-card-name + * { flex: 1; min-width: 0; }
 
 .w-calendar { display: flex; flex-direction: column; } .w-cal { display: block; }
 .w-cal-head { display: flex; align-items: center; height: 34px; } .w-cal-head ui-calendar-heading { flex: 1; text-align: center; font-weight: 600; } .w-cal-turn { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; } .w-cal-turn:hover { background: var(--hover); }
-.w-cal [data-slot="calendar-weekdays"], .w-cal ui-calendar-week { display: grid; grid-template-columns: repeat(7, 1fr); } .w-cal ui-calendar-weekday { height: 22px; color: var(--ink-2); font-size: 11.5px; line-height: 22px; text-align: center; } .w-cal ui-calendar-weeks { display: block; }
+.w-cal [data-slot="calendar-weekdays"], .w-cal ui-calendar-week { display: grid; grid-template-columns: repeat(7, 1fr); } .w-cal ui-calendar-weekday { height: 22px; color: var(--ink-2); font-size: 11.5px; line-height: 22px; text-align: center; } .w-cal :is(ui-calendar-weeks, ui-calendar-weekdays, ui-calendar-grid) { display: block; }
 .w-cal ui-calendar-day { position: relative; display: block; width: 32px; height: 32px; margin: 1px auto; border-radius: 9px; line-height: 30px; text-align: center; font-variant-numeric: tabular-nums; cursor: default; }
 .w-cal ui-calendar-day:hover { background: var(--hover); } .w-cal ui-calendar-day[data-outside] { color: var(--line-edge); } .w-cal ui-calendar-day[data-today] { font-weight: 700; box-shadow: inset 0 0 0 1px var(--line-edge); } .w-cal ui-calendar-day[data-selected] { background: var(--mark-blue); color: var(--ink-on-mark); }
 .w-cal [data-count]::after { content: ""; position: absolute; left: 50%; bottom: 4px; width: 4px; height: 4px; translate: -50% 0; border-radius: 2px; background: var(--mark-blue); } .w-cal [data-count="2"]::after { width: 9px; } .w-cal [data-count="3"]::after { width: 14px; } .w-cal [data-selected]::after { background: var(--ink-on-mark); }
 .w-day { height: 26px; margin-top: 8px; border-bottom: 1px solid var(--line-seam); box-sizing: border-box; color: var(--ink-2); font-size: 12px; line-height: 24px; } .w-day-rows { min-height: 34px; max-height: 68px; overflow: auto; }
 
-.w-board { display: flex; align-items: stretch; gap: 10px; } .w-board-column { display: flex; flex: 1 1 0; flex-direction: column; min-width: 120px; box-sizing: border-box; padding: 0 6px 8px; border-radius: var(--shape-cell); --sink-floor: var(--surface-frame); }
+.w-board { display: flex; align-items: stretch; gap: 10px; } .w-board-column { display: flex; flex: 1 1 0; flex-direction: column; min-width: 140px; box-sizing: border-box; padding: 0 6px 8px; border-radius: var(--shape-cell); --sink-floor: var(--surface-frame); }
 .w-board-head { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 4px; font-weight: 500; } .w-count { margin-left: auto; color: var(--ink-2); font-weight: 400; font-size: 12px; }
 .w-cards { flex: 1; min-height: 60px; } .w-card { margin-bottom: 8px; padding: 6px 4px 8px 8px; border-radius: 8px; cursor: grab; } .w-card:active { translate: none !important; --key-d: var(--depth-raised) !important; }
 .w-card-top { display: flex; align-items: flex-start; gap: 7px; } .w-card-top > .w-text { flex: 1; width: 0; } .w-card .w-remove { width: 20px; height: 20px; } .w-card .w-check { margin-top: 1px; } .w-card[data-done] .w-text { color: var(--ink-2); text-decoration: line-through; }

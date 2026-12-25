@@ -39,7 +39,9 @@ export function supportsStructuralOperation(op){
 }
 // A widget's card at the height its rows give it (lib/widget-state.mjs): a row added meanwhile is not a rearrangement.
 export const followsRows=p=>p?.fitted!==undefined&&p.fitted===p.height;
-export const rowsAside=p=>followsRows(p)?{...p,height:'rows',fitted:'rows'}:p;
+/** The same for its width. */
+export const followsWide=p=>p?.fittedWidth!==undefined&&p.fittedWidth===p.width;
+export const rowsAside=p=>followsRows(p)||followsWide(p)?{...p,...(followsRows(p)?{height:'rows',fitted:'rows'}:{}),...(followsWide(p)?{width:'rows',fittedWidth:'rows'}:{})}:p;
 // Return null when the caller has not actually read a sufficient modern snapshot.
 // The server uses trusted=true only on its own locked, complete persisted state.
 export function structuralBaseline(op,context,{trusted=false}={}){

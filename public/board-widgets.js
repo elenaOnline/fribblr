@@ -72,7 +72,7 @@ export class BoardWidgets {
     // The field being typed in, for when its card goes away under it (mount).
     window.addEventListener("focusin", e => { const host = e.target.closest?.("#world .widget"); if (host || this.typing?.host.isConnected) this.typing = host && e.target.matches(FIELD) ? {host, field: e.target, title: host.getAttribute("aria-label")} : null; });
     world.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.closest(".widget")) requestAnimationFrame(() => this.keepInView()); });
-    window.addEventListener("message", e => { if (e.origin === location.origin && e.data?.type === "widget-saved") { this.remember(e.data.itemId, e.data.inverse, e.data.label); this.resize(e.data.heights); } else if (e.origin === location.origin && e.data?.type === "widget-undo") this.board.replayMovement(e.data.redo ? "redo" : "undo", {inReader: true}); });
+    window.addEventListener("message", e => { if (e.origin === location.origin && e.data?.type === "widget-saved") { this.remember(e.data.itemId, e.data.inverse, e.data.label); this.resize(e.data.sizes); } else if (e.origin === location.origin && e.data?.type === "widget-undo") this.board.replayMovement(e.data.redo ? "redo" : "undo", {inReader: true}); });
     // One Tab stop for the board: Tab goes on from a card into its own widget, and past every other widget's controls.
     window.addEventListener("keydown", e => {
       if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -86,7 +86,7 @@ export class BoardWidgets {
     let session = this.sessions.get(itemId);
     if (!session) this.sessions.set(itemId, session = new WidgetSession(itemId, {send: this.send, failed: toast, changed: () => this.follow(session), saved: done => {
       this.adopt(session, done);
-      this.remember(itemId, done.inverse, done.label); this.resize(done.heights); this.tell(session);
+      this.remember(itemId, done.inverse, done.label); this.resize(done.sizes); this.tell(session);
     }}));
     return session;
   }
@@ -122,21 +122,21 @@ export class BoardWidgets {
   tell(session) { this.channel.postMessage({itemId: session.itemId, content: session.base, revision: session.revision}); }
   tellAll() { for (const session of this.sessions.values()) this.tell(session); }
   remember(itemId, inverse, label) { if (inverse?.changes?.length || inverse?.widget !== undefined) this.board.history?.add({widget: {itemId, ...inverse}}, label); }
-  /** The server grew or shrank the cards with their rows: shown now, not at the next refresh. */
-  resize(heights) {
+  /** The server sized the cards to what is in them: shown now, not at the next refresh. */
+  resize(sizes) {
     let any = false;
-    for (const [id, height] of Object.entries(heights || {})) {
+    for (const [id, size] of Object.entries(sizes || {})) {
       const p = this.board.snapshot.placements.find(p => p.id === id), card = document.querySelector(`#world .workspace-card[data-placement="${CSS.escape(id)}"]`);
-      if (!p) continue; p.fitted = height; if (p.height === height) continue; p.height = height; any = true; if (card) card.style.height = `${height}px`;
+      if (!p) continue; const same = p.width === size.width && p.height === size.height; Object.assign(p, size); if (same) continue; any = true; if (card) Object.assign(card.style, {width: `${size.width}px`, height: `${size.height}px`});
     }
     if (any) { this.board.syncGeometry(); this.keepInView(); }
   }
-  /** Cards that follow their rows change height with them at once; what the server then answers is the same, or stands. */
+  /** Cards that follow their rows change size with them at once; what the server then answers is the same, or stands. */
   follow(session) {
-    const {snapshot, mode} = this.board, heights = {}; if (!this.fit || !snapshot || mode !== "canvas") return;
-    for (const p of snapshot.placements) if (p.itemId === session.itemId && p.fitted !== undefined && p.fitted === p.height)
-      heights[p.id] = this.room([...snapshot.placements, ...(snapshot.decorations || []).filter(d => !d.container)], p, this.fit(session.spec, session.data, p.width).height);
-    this.resize(heights);
+    const {snapshot, mode} = this.board, sizes = {}; if (!this.fit || !snapshot || mode !== "canvas") return;
+    for (const p of snapshot.placements) if (p.itemId === session.itemId && (p.presentation?.mode || "panel") === "panel" && (p.fitted === p.height || p.fittedWidth === p.width))
+      sizes[p.id] = this.cardSize([...snapshot.placements, ...(snapshot.decorations || []).filter(d => !d.container)], p, session.spec, session.data);
+    this.resize(sizes);
   }
   /** The room a widget's card wants, as the server works it out. */
   size(itemId) { const {spec, data} = this.session(itemId); return this.fit?.(spec, data); }
@@ -148,7 +148,9 @@ export class BoardWidgets {
     const hosts = [...world.querySelectorAll("[data-widget]")]; if (!hosts.length) return;
     const {items, revision} = this.board.snapshot;
     for (const host of hosts) { const content = items[host.dataset.widget]?.content; if (content?.kind === "widget") receive(this.session(host.dataset.widget), content, revision); }
-    const [{WidgetView}, {widgetSize, heightInRoom}] = await (this.code ||= Promise.all([import("./widget.js"), import("./widget-data.js")])); this.fit = widgetSize; this.room = heightInRoom;
+    const [{WidgetView}, {widgetSize, cardSize, clockOf}] = await (this.code ||= Promise.all([import("./widget.js"), import("./widget-data.js")])); this.fit = widgetSize; this.cardSize = cardSize;
+    // The board as it was saved knows the day it was saved on: a card that reads the clock may want another size by now.
+    for (const id of new Set(hosts.map(host => host.dataset.widget))) { const session = this.sessions.get(id); if (session?.spec && clockOf(session.spec)) this.follow(session); }
     const draw = host => { if (host.isConnected && !this.views.has(host) && this.session(host.dataset.widget).spec) this.views.set(host, new WidgetView(host, this.session(host.dataset.widget))); };
     // What is on screen is drawn at once; the rest follow a few at a time, so a board of many widgets answers straight away.
     const waiting = hosts.filter(host => !this.views.has(host)), seen = new Set();

@@ -366,14 +366,10 @@ export function pressChanges(spec, data, label, row) {
   if (node.when && !holds(node.when, {...scopeOf(own, mine), rows: pressed ? [{$row: pressed}] : []})) refuse(`${JSON.stringify(wanted)} is not shown ${pressed ? "on that row " : ""}now, so nobody could press it.`);
   return actionChanges(own, mine, node.actions, prefix, pressed);
 }
-const usesNow = e => !!e && (e.now || [e.a, e.b, e.where, ...(e.args || [])].some(usesNow));
-/** Whether a timer somebody started is running: a button here writes `now` into something that is filled, and something shown reads `now`. Only then does a widget draw itself again each minute. */
-export function ticking(spec, data) {
-  if (spec.data.some(d => d.kind === "widget" && ticking(d.spec, data?.[d.name] || {}))) return true;
-  if (!spec.clock) return false;
-  const holdsNow = cell => typeof cell === "string" ? /^now$/i.test(cell) : !!cell?.words?.some(w => typeof w !== "string" && usesNow(w));
-  return buttonsOf(spec).filter(b => !b.prefix).some(({node}) => node.actions.some(a => a.do === "set" && usesNow(a.expr) ? a.list ? (readAt(data, a.list) || []).some(row => row[a.column]) : !!readAt(data, a.path)
-    : a.do === "add" && Object.entries(a.cells).some(([name, cell]) => holdsNow(cell) && (readAt(data, a.list) || []).some(row => row[name]))));
+/** How often what a widget shows may change by the clock alone: each "minute", each "day", or null for never. */
+export function clockOf(spec) {
+  const parts = [spec.clock, ...spec.data.filter(d => d.kind === "widget").map(d => clockOf(d.spec))];
+  return ["minute", "day"].find(turn => parts.includes(turn)) || null;
 }
 
 // ---- Reading back, compactly ----
@@ -406,11 +402,11 @@ function homeOf(scope, path) {
 // ---- Size and outline: what the card holds, worked out without a browser ----
 // The numbers here are widget.css's: a part's height is fixed there, so the card can be made the right size at once.
 
-export const SIZE = {gap: 14, control: 32, row: 34, head: 26, line: 20, label: 16, stat: 52, progress: 32, heading: 20, title: 28, figure: 25, key: 24, search: 40, group: 30, bar: 26, plot: 116, chartHead: 22, cardPad: {x: 28, y: 54}, min: 260, max: 1040};
+export const SIZE = {gap: 14, control: 32, row: 34, head: 26, line: 20, label: 16, stat: 52, progress: 32, heading: 20, title: 28, figure: 25, key: 24, search: 40, group: 30, boardColumn: 140, scroll: 12, bar: 26, plot: 116, chartHead: 22, cardPad: {x: 28, y: 54}, min: 260, max: 1040};
 const CHAR = 7.05;   // IBM Plex Sans at 13.5 px, on average
 const wide = text => [...String(text)].reduce((n, c) => n + (/[\u1100-\uffdc]|\p{Extended_Pictographic}/u.test(c) ? 13.5 : /[MW@%mw]/.test(c) ? 10.5 : /[iljtf.,:;'|! ]/.test(c) ? 4 : CHAR), 0);
 // Never narrower than a word: a part squeezed to nothing scrolls or clips, it does not take a line a letter.
-const linesOf = (text, room) => { const width = Math.max(60, room || 0); return String(text ?? "").split("\n").reduce((n, line) => {
+const linesOf = (text, room) => { const width = Math.max(44, room || 0); return String(text ?? "").split("\n").reduce((n, line) => {
   let at = 0, count = 1; for (const word of line.split(/(?<=\s)/)) { const w = wide(word); if (at && at + w > width) { count++; at = 0; } at += w; if (at > width) { const more = Math.ceil(at / width) - 1; count += more; at -= more * width; } } return n + count;
 }, 0); };
 /** A column's width: [preferred, smallest, how much it takes of spare room]. */
@@ -462,12 +458,15 @@ export function leadOf(node) {
   return {lead, box, rest: columns.filter(c => c !== lead && c !== box)};
 }
 const GUTTER = {grip: 18, remove: 26, cell: 8};
-/** The room the rows' own buttons take at their end: what the row that shows most of them needs. "Start" and "Stop", never both there, share one place. */
+/**
+ * The room the rows' own buttons take at their end: what the row that shows most of them needs. "Start" and "Stop", never
+ * both there, share one place. The widest one always has its place, on an empty list too, so the first row finds it there.
+ */
 export function buttonRoom(node, scope) {
   if (!node.buttons?.length) return 0;
   if (!measured.has(scope)) measured.set(scope, new Map());
   const known = measured.get(scope), size = buttons => buttons.length ? Math.ceil(buttons.reduce((n, b) => n + wide(b.label) * .92 + 20 + 6, 0) + 8) : 0;
-  if (!known.has(node)) known.set(node, node.buttons.some(b => b.when) ? Math.max(0, ...shownRows(node, scope).map(({row}) => size(node.buttons.filter(b => shown(b, {...scope, rows: [{$row: row}]}))))) : size(node.buttons));
+  if (!known.has(node)) known.set(node, node.buttons.some(b => b.when) ? Math.max(...node.buttons.map(b => size([b])), ...shownRows(node, scope).map(({row}) => size(node.buttons.filter(b => shown(b, {...scope, rows: [{$row: row}]}))))) : size(node.buttons));
   return known.get(node);
 }
 /** Whether a part is shown now ("when cond"). */
@@ -492,10 +491,10 @@ export function widthOf(node, spec, scope) {
   const label = sayLabel(node, scope) || "", kids = () => node.children.map(c => widthOf(c, spec, scope));
   switch (node.part) {
     case "table": return tableWidths(node, scope).need;
-    case "list": { const {lead, box, rest} = leadOf(node); return Math.max(300, (box ? 30 : 0) + 190 + rest.reduce((n, c) => n + widthIn(node, c, scope).width, 0) + (node.fixed ? 0 : 44) + buttonRoom(node, scope)); }
-    case "board": return Math.max(2, optionsOf(columnOf(node, node.by).type, scope).length) * 190 - 10;
+    case "list": return Math.max(300, 190 + besideWords(node, scope));
+    case "board": return boardWide(node, scope, 180);
     case "calendar": return 300;
-    case "timeline": { const {beside} = momentRoom(node, scope); return Math.max(320, MOMENT_LEFT + 130 + beside); }
+    case "timeline": return Math.max(320, 130 + besideWords(node, scope));
     case "row": { const w = kids(); return w.reduce((n, x) => n + x, 0) + SIZE.gap * Math.max(0, w.length - 1); }
     case "tabs": return Math.max(node.children.reduce((n, c) => n + wide(sayLabel(c, scope)) + 26, 0), ...kids());
     case "column": case "tab": case "fold": return Math.max(180, ...kids());
@@ -512,11 +511,35 @@ export function widthOf(node, spec, scope) {
   }
 }
 const MOMENT_LEFT = 116;   // the date and the dot
-/** What a timeline's rows hold beside their words: the short cells and the row's buttons. */
+/** What a list's or a timeline's row takes beside its words, and the least it is drawn at: with some room for the words. */
+const besideWords = (node, scope) => { if (node.part === "timeline") return MOMENT_LEFT + momentRoom(node, scope).beside; const {box, rest} = leadOf(node); return (box ? 30 : 0) + rest.reduce((n, c) => n + widthIn(node, c, scope).width, 0) + (node.fixed ? 0 : GUTTER.grip + GUTTER.remove) + buttonRoom(node, scope); };
+export const lineLeast = (node, scope) => besideWords(node, scope) + 110;
+/** A board's columns side by side, each this wide. */
+const boardWide = (node, scope, column) => Math.max(2, optionsOf(columnOf(node, node.by).type, scope).length) * (column + 10) - 10;
+/** The least room a part can do with: narrower, something of it is cut or has to scroll sideways. Parts in a row that have less than this each go on on the next line. */
+export function leastOf(node, spec, scope) {
+  const label = sayLabel(node, scope) || "", wants = widthOf(node, spec, scope), kids = (nodes = node.children, s = spec, sc = scope) => Math.max(0, ...nodes.filter(c => shown(c, sc)).map(c => leastOf(c, s, sc)));
+  const least = () => { switch (node.part) {
+    case "table": case "button": case "segments": case "progress": return wants;
+    case "list": case "timeline": return lineLeast(node, scope);
+    case "board": return boardWide(node, scope, SIZE.boardColumn);
+    case "calendar": return 250;
+    case "chart": return 200;
+    case "stat": return Math.max(60, wide(label) * .9, figureWide(figureOf(node, scope)) * .64) + 2;
+    case "field": case "slider": case "counter": case "switch": return node.type.t === "check" ? wants : Math.max(node.part === "counter" ? 156 : 110, node.inRow ? wide(label) * .9 + 2 : 0);
+    case "row": return kids(node.children.map(c => ({...c, inRow: true})));
+    case "column": case "tab": case "fold": return kids();
+    case "tabs": return Math.max(node.children.reduce((n, c) => n + wide(sayLabel(c, scope)) + 26, 0), kids());
+    case "use": return kids(node.def.spec.view, node.def.spec, inner(scope, node));
+    default: return 120;
+  } };
+  return Math.ceil(Math.min(wants, least()));
+}
+/** What a timeline's rows hold beside their words: the short cells and the row's buttons. What only its name explains has it before it, as on a board's cards. */
 export function momentRoom(node, scope) {
-  const {lead, box, rest} = leadOf(node), rows = shownRows(node, scope), beside = [...rest.filter(c => c.name !== node.by), ...(box ? [box] : [])];
-  const cells = beside.map(c => c.type.t === "check" ? 28 : c.type.bar ? 112 : c.type.t === "rating" ? (c.type.max || 5) * 18 + 10 : Math.min(180, Math.max(16, ...rows.map(({row}) => wide(show(rowValue(node.def, c, row, scope), c.type)))) + 12));
-  return {lead, cells: beside.map((column, i) => ({column, width: Math.ceil(cells[i])})), beside: cells.reduce((n, w) => n + w, 0) + (node.buttons ? buttonRoom(node, scope) + 6 : 0)};
+  const {lead, box, rest} = leadOf(node), rows = shownRows(node, scope), beside = [...rest.filter(c => c.name !== node.by), ...(box ? [box] : [])], {named} = cardLines(beside.filter(c => c !== box));
+  const cells = beside.map(c => c.type.t === "check" ? 28 : c.type.bar ? 112 : c.type.t === "rating" ? (c.type.max || 5) * 18 + 10 : Math.min(180, Math.max(16, ...rows.map(({row}) => wide(show(rowValue(node.def, c, row, scope), c.type)))) + 12) + (named.includes(c) ? wide(sayLabel(c, scope)) * .9 + 8 : 0));
+  return {lead, cells: beside.map((column, i) => ({column, named: named.includes(column), width: Math.ceil(cells[i])})), beside: cells.reduce((n, w) => n + w, 0) + (node.buttons ? buttonRoom(node, scope) + 6 : 0)};
 }
 const columnOf = (node, name) => node.def.columns.find(c => c.name === name);
 
@@ -525,9 +548,32 @@ const columnOf = (node, name) => node.def.columns.find(c => c.name === name);
 /** How wide a widget is when opened on its own. */
 export const openedWidth = content => { const {spec, data} = widgetOf(content); return Math.max(560, Math.min(1100, widgetSize(spec, data).width)); };
 /** A card grows with its rows until the next thing below it; from there its rows scroll inside it. The server and the page both use this. */
-export function heightInRoom(others, card, wanted) {
+function heightInRoom(others, card, wanted) {
   const below = others.filter(o => o !== card && o.id !== card.id && Number.isFinite(o.height) && o.x < card.x + card.width && o.x + o.width > card.x && o.y >= card.y + 120).map(o => o.y - 28);
   return Math.max(Math.min(wanted, 160), Math.min(wanted, ...below));
+}
+/** The same sideways: a card grows wider until the next thing to its right that stands beside it at this height. */
+function widthInRoom(others, card, wanted, height) {
+  const beside = others.filter(o => o !== card && o.id !== card.id && Number.isFinite(o.width) && Number.isFinite(o.height) && o.x >= card.x + card.width && o.y < card.y + height + 28 && o.y + o.height > card.y).map(o => o.x - card.x - 28);
+  return Math.max(Math.min(wanted, card.width), Math.min(wanted, ...beside));
+}
+const near = (a, b) => Math.abs((a ?? NaN) - b) <= 1;
+/** Whether fribblr gave this card its width (fittedWidth) or its height (fitted), and no hand has set it since. */
+export const ownWidth = card => near(card.fittedWidth, card.width), ownHeight = card => near(card.fitted, card.height);
+/**
+ * The one rule for a card's size. A width or a height that fribblr gave follows what is in the widget; one set by hand (or
+ * asked for by number) stays. It grows into free room only, never over what stands beside or below. Rows make a card wider,
+ * never narrower: a longer number would otherwise move the card's edge back and forth. A changed description (`edited`) does both.
+ * What then still has no room goes on on the next line, or scrolls in its place with its edge faded (widget.css).
+ */
+export function cardSize(others, card, spec, data, {edited = false} = {}) {
+  let {width, height} = card; const mine = {wide: ownWidth(card), tall: ownHeight(card)};
+  if (mine.wide) {
+    const wants = widgetSize(spec, data).width, high = mine.tall ? heightInRoom(others, card, widgetSize(spec, data, wants).height) : height;
+    width = widthInRoom(others, card, edited ? wants : Math.max(wants, width), high);
+  }
+  if (mine.tall) height = heightInRoom(others, {...card, width}, widgetSize(spec, data, width).height);
+  return {width, height, ...(mine.wide ? {fittedWidth: width} : {}), ...(mine.tall ? {fitted: height} : {})};
 }
 /** What a new row needs so that the part it is added in shows it: "status = todo and who = person" gives both. */
 export function wantedBy(where, scope) {
@@ -609,33 +655,46 @@ function around(node, scope, any) {
 const stackOf = (nodes, spec, scope, width) => { const on = nodes.filter(node => shown(node, scope)); return on.reduce((n, node) => n + heightOf(node, spec, scope, width), 0) + SIZE.gap * Math.max(0, on.length - 1); };
 const titleHeight = (node, scope, width) => { const title = titleOf(node, scope); return title ? linesOf(title, width) * SIZE.heading + SIZE.title - SIZE.heading : 0; };
 const heightOf = (node, spec, scope, width) => titleHeight(node, scope, width) + bodyHeight(node, spec, scope, width);
-/** The parts of a row that show now, each with its width in this room. */
+/** The parts of a row that show now, in the lines they take in this room, each with its width there: shared by what each wants, none below its least. As the browser lays out .w-row. */
 export function acrossOf(node, spec, scope, width) {
-  const kids = node.children.filter(c => shown(c, scope)), wants = kids.map(c => widthOf(c, spec, scope)), room = Math.max(0, width - SIZE.gap * Math.max(0, kids.length - 1)), total = wants.reduce((n, w) => n + w, 0) || 1;
-  return kids.map((c, i) => ({node: {...c, inRow: true}, wants: wants[i], width: room * wants[i] / total}));
+  const lines = []; let taken = Infinity;
+  for (const child of node.children) if (shown(child, scope)) {
+    const part = {...child, inRow: true}, wants = widthOf(child, spec, scope), least = Math.min(width, leastOf(part, spec, scope));
+    if (taken + SIZE.gap + least > width + .01) { lines.push([]); taken = -SIZE.gap; }
+    lines.at(-1).push({node: part, wants, least, width: 0}); taken += SIZE.gap + least;
+  }
+  for (const line of lines) {
+    let free = line, room = width - SIZE.gap * (line.length - 1);
+    while (free.length) {
+      const total = free.reduce((n, p) => n + p.wants, 0) || 1; for (const p of free) p.width = Math.max(0, room * p.wants / total);
+      const short = free.filter(p => p.width < p.least); if (!short.length) break;
+      for (const p of short) { p.width = p.least; room -= p.least; } free = free.filter(p => !short.includes(p));
+    }
+  }
+  return lines;
 }
 function bodyHeight(node, spec, scope, width) {
   const stack = (list, s = spec, sc = scope, w = width) => stackOf(list, s, sc, w);
   switch (node.part) {
     case "table": {
-      const {columns} = tableWidths(node, scope, width);
+      const {columns, need} = tableWidths(node, scope, width);
       const rows = shownRows(node, scope).reduce((n, {row}) => n + Math.max(1, ...columns.map(({column, width: w}) => ["text", "long"].includes(column.type.t) ? linesOf(show(rowValue(node.def, column, row, scope)), w - 17) : 1)) * SIZE.line + (SIZE.row - SIZE.line), 0);
-      return SIZE.head + rows + around(node, scope, rows);
+      return SIZE.head + rows + around(node, scope, rows) + (need > width + 1 ? SIZE.scroll : 0);
     }
     case "list": {
-      const {lead, box, rest} = leadOf(node), room = width - (box ? 30 : 0) - (node.fixed ? 0 : 44) - buttonRoom(node, scope) - rest.reduce((n, c) => n + widthIn(node, c, scope).width, 0) - 17, rows = shownRows(node, scope);
-      return rows.reduce((n, {row}) => n + linesOf(show(rowValue(node.def, lead, row, scope)), Math.max(80, room)) * SIZE.line + (SIZE.row - SIZE.line), 0) + around(node, scope, rows.length);
+      const {lead} = leadOf(node), least = lineLeast(node, scope), room = Math.max(width, least) - besideWords(node, scope) - 17, rows = shownRows(node, scope);
+      return rows.reduce((n, {row}) => n + linesOf(show(rowValue(node.def, lead, row, scope)), room) * SIZE.line + (SIZE.row - SIZE.line), 0) + around(node, scope, rows.length) + (least > width + 1 ? SIZE.scroll : 0);
     }
     case "board": {
-      const options = optionsOf(columnOf(node, node.by).type, scope), rows = shownRows(node, scope), w = Math.max(120, (width + 10) / Math.max(1, options.length) - 10), {lead, rest} = leadOf(node), {lines, short, named} = cardLines(rest);
+      const options = optionsOf(columnOf(node, node.by).type, scope), rows = shownRows(node, scope), w = Math.max(SIZE.boardColumn, (width + 10) / Math.max(1, options.length) - 10), {lead, box, rest} = leadOf(node), face = w - 24 - (box ? 25 : 0) - (node.fixed ? 0 : 27), {lines, short, named} = cardLines(rest);
       const plain = named.filter(c => !c.type.bar).length, across = Math.max(1, Math.floor((w - 28 + CARD_GAP) / (namedWidth(node, scope) + CARD_GAP))), below = (Math.ceil(plain / across) + named.length - plain) * 20;
       const said = (c, row) => show(rowValue(node.def, c, row, scope), c.type);
-      const tall = options.map(o => rows.filter(({row}) => row[node.by] === o.value).reduce((n, {row}) => n + linesOf(show(rowValue(node.def, lead, row, scope)), w - 52) * SIZE.line + 14 + lines.reduce((m, c) => m + (said(c, row) ? linesOf(said(c, row), (w - 28) * 1.1) * 18 : 0), 0) + (short.some(c => said(c, row)) ? 22 : 0) + (below ? below + 2 : 0) + (node.buttons ? SIZE.key + 6 : 0) + 8, 0));
-      return 30 + Math.max(60, ...tall) + (node.fixed ? 0 : SIZE.row) + 8;
+      const tall = options.map(o => rows.filter(({row}) => row[node.by] === o.value).reduce((n, {row}) => n + linesOf(show(rowValue(node.def, lead, row, scope)), face) * SIZE.line + 14 + lines.reduce((m, c) => m + (said(c, row) ? linesOf(said(c, row), (w - 28) * 1.1) * 18 : 0), 0) + (short.some(c => said(c, row)) ? 22 : 0) + (below ? below + 2 : 0) + (node.buttons ? SIZE.key + 6 : 0) + 8, 0));
+      return 30 + Math.max(60, ...tall) + (node.fixed ? 0 : SIZE.row) + 8 + (options.length * (w + 10) - 10 > width + 1 ? SIZE.scroll : 0);
     }
     case "calendar": return 34 + 22 + 6 * 34 + 8 + SIZE.head + SIZE.row * (node.fixed ? 2 : 3);
-    case "timeline": { const {lead, beside} = momentRoom(node, scope), rows = shownRows(node, scope); return rows.length ? rows.reduce((n, {row}) => n + linesOf(show(rowValue(node.def, lead, row, scope)), width - MOMENT_LEFT - beside) * SIZE.line + SIZE.row - SIZE.line, 0) : SIZE.row; }
-    case "row": return Math.max(0, ...acrossOf(node, spec, scope, width).map(each => heightOf(each.node, spec, scope, each.width)));
+    case "timeline": { const {lead} = leadOf(node), least = lineLeast(node, scope), room = Math.max(width, least) - besideWords(node, scope), rows = shownRows(node, scope); return (rows.length ? rows.reduce((n, {row}) => n + linesOf(show(rowValue(node.def, lead, row, scope)), room) * SIZE.line + SIZE.row - SIZE.line, 0) : SIZE.row) + (least > width + 1 ? SIZE.scroll : 0); }
+    case "row": { const lines = acrossOf(node, spec, scope, width); return lines.reduce((n, line) => n + Math.max(0, ...line.map(each => heightOf(each.node, spec, scope, each.width))), 0) + SIZE.gap * Math.max(0, lines.length - 1); }
     case "column": case "tab": return stack(node.children);
     // As tall as its tallest tab. Which tab is open is one person's view and the card's size is everybody's; a card that changed
     // size with it would run into what is below it, and take the tabs from under the pointer (STATUS.md, "Tabs").
@@ -667,11 +726,11 @@ export function widgetSize(spec, data, width) {
 }
 
 /**
- * What does not fit in a card this wide, and what it wastes: {cut: ["button \"…\""], empty}, `empty` the height a short first
- * tab leaves under it. Figures shrink before they are cut, texts wrap and tables scroll, so those are not here.
+ * What does not fit in a card this wide, and what it wastes: {cut: ["button \"…\""], scrolls: ["table tasks"], empty}, `empty`
+ * the height a short first tab leaves under it. Figures shrink before they are cut, and texts and rows wrap: those are not here.
  */
 export function fitOf(spec, data, width) {
-  const scope = scopeOf(spec, data), cut = []; let empty = 0;
+  const scope = scopeOf(spec, data), cut = [], scrolls = []; let empty = 0;
   const walk = (nodes, s, sc, w) => { for (const node of nodes) {
     const label = sayLabel(node, sc) || "", say = (needs, name = `${node.part} "${label}"`) => { if (needs > w + 2) cut.push(name); };
     switch (node.part) {
@@ -679,15 +738,16 @@ export function fitOf(spec, data, width) {
       case "button": say(wide(node.label) + 28); break;
       case "segments": say(widthOf(node, s, sc), `segments ${node.name}`); break;
       case "field": case "counter": case "slider": case "switch": if (node.inRow || node.type.t === "long") say(wide(label) * .9); break;
-      case "board": say(optionsOf(columnOf(node, node.by).type, sc).length * 130 - 10, `board ${node.list}`); break;
-      case "row": for (const each of acrossOf(node, s, sc, w)) walk([each.node], s, sc, each.width); break;
+      case "board": if (boardWide(node, sc, SIZE.boardColumn) > w + 2) scrolls.push(`board ${node.list}`); break;
+      case "table": case "list": case "timeline": if ((node.part === "table" ? tableWidths(node, sc).need : lineLeast(node, sc)) > w + 2) scrolls.push(`${node.part} ${node.list}`); break;
+      case "row": for (const each of acrossOf(node, s, sc, w).flat()) walk([each.node], s, sc, each.width); break;
       case "column": case "fold": walk(node.children, s, sc, w); break;
       case "use": walk(node.def.spec.view, node.def.spec, inner(sc, node), w); break;
       case "tabs": { say(node.children.reduce((n, c) => n + wide(sayLabel(c, sc)) + 26, 0), `the names of the tabs`); const tall = node.children.map(c => heightOf(c, s, sc, w)); empty = Math.max(empty, Math.max(...tall) - tall[0]); for (const tab of node.children) walk(tab.children, s, sc, w); }
     }
   } };
   walk(spec.view, spec, scope, width - SIZE.cardPad.x);
-  return {cut: [...new Set(cut)], empty: Math.round(empty)};
+  return {cut: [...new Set(cut)], scrolls: [...new Set(scrolls)], empty: Math.round(empty)};
 }
 
 /** What the card shows, as text: an agent's look at its work without a browser. */

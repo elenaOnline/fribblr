@@ -10,7 +10,7 @@ export async function showWidget(host, item) {
   const channel = new BroadcastChannel(`fribblr-widgets-${workspaceId}`), top = window.parent !== window ? window.parent : null, stack = [];
   const session = new WidgetSession(item.id, {send: sender(workspaceId), failed: toast, saved: done => {
     channel.postMessage({itemId: item.id, content: session.base, revision: session.revision});
-    if (done.inverse?.changes?.length) top ? top.postMessage({type: "widget-saved", itemId: item.id, inverse: done.inverse, heights: done.heights, label: done.label}, location.origin) : stack.push(done.inverse);
+    if (done.inverse?.changes?.length) top ? top.postMessage({type: "widget-saved", itemId: item.id, inverse: done.inverse, sizes: done.sizes, label: done.label}, location.origin) : stack.push(done.inverse);
   }});
   session.receive(item.content, revision);
   channel.onmessage = ({data}) => { if (data.itemId === item.id) receive(session, data.content, data.revision, {told: true}); };

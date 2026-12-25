@@ -98,5 +98,5 @@ node cli.mjs widget make BOARD --from chores --config PATH
 ```
 
 `save` keeps the form and leaves out what people wrote. Mark what belongs to the form `kept`: `meals(day kept, dinner)`
-saves the seven days without the dinners. `--rows` saves everything. A placed copy has its own data, and
-later library changes leave it alone; `widget edit ID --refresh` brings newer used widgets in.
+saves the seven days without the dinners; `days(…) kept`, all of its rows. `--rows` saves everything. A placed copy has its own data, and
+later library changes leave it alone; `widget edit ID --refresh` takes newer used widgets.

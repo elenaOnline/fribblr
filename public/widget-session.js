@@ -10,7 +10,7 @@ import {applyChanges, idNumber, namesGiven, renameRows, topId, widgetOf} from ".
 
 const clone = value => structuredClone(value), RETRY = 3000, TRIES = 4;
 export class WidgetSession {
-  // send(itemId, body) → the operation's response. saved({inverse, heights, revision, label}) and failed(message) tell the page.
+  // send(itemId, body) → the operation's response. saved({inverse, sizes, revision, label}) and failed(message) tell the page.
   constructor(itemId, {send, saved = () => {}, failed = () => {}, changed = () => {}}) {
     Object.assign(this, {itemId, send, saved, failed, changed, revision: -1, base: null, sending: null, queue: [], views: new Set()});
   }

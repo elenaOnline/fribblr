@@ -1834,8 +1834,14 @@ a rating keeps its sweep. A table's rows go by their grip only, since a drag acr
 
 A row's own buttons sit at its end, those that apply to it only, so "Start" and "Stop" share one place. A button that leaves with its own press ("Start") hands the focus to the one beside or after it.
 
-Nothing redraws by the clock unless a button wrote `now` into a value that is filled and something shown reads `now`;
-then the widget redraws once a minute. The card's title is the largest type in a widget's card: headings, list labels and
+A card's size has one rule (`cardSize` in `widget-data.js`, for the server and the page). A width or height fribblr gave
+(`fittedWidth`, `fitted` on the placement) follows what is in the widget, into free room only; one set by hand stays, until
+"Fit card to content" in the card's menu. Rows widen a card and never narrow it. With less room than it wants, a `row` goes
+on on the next line (`leastOf`, the same numbers in `acrossOf` and the page's `min-width`), and what cannot be narrower
+scrolls sideways in its place: `.w-wide`. `data-beyond` fades the edge past which something goes on.
+
+What reads the clock is true while the page is open: one timer a page redraws on the minute the widgets whose description
+reads `now`, and those that read `today` once the day has turned. Nothing is animated, and nothing else redraws. The card's title is the largest type in a widget's card: headings, list labels and
 fold names are 13 px at weight 500. Figures (`stat`) shrink to fit their slot before anything is cut.
 
 ## 5. Deliberately not on SDK components

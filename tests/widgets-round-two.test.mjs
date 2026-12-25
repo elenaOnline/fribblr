@@ -8,7 +8,7 @@ import {applyOperation, getBoardSnapshot, getItemSnapshot} from '../lib/workspac
 import {callTool} from '../lib/tools.mjs';
 import {main} from '../lib/cli.mjs';
 import {compile, mistakes} from '../public/widget-language.js';
-import {applyChanges, fitOf, outline, pressChanges, startingData, ticking, widgetSize} from '../public/widget-data.js';
+import {applyChanges, fitOf, outline, pressChanges, clockOf, startingData, widgetSize} from '../public/widget-data.js';
 
 async function fixture(t) {
   const dir = await mkdtemp(path.join(tmpdir(), 'fribblr-widgets-two-'));
@@ -123,11 +123,11 @@ stat next`);
   assert.match(said, /"Gap": 7\.5 h/); assert.match(said, /1 Feb/);
 });
 
-test('now is written by a button, and the card counts only once somebody started it', () => {
+test('now is written by a button, and the card reads the clock each minute', () => {
   const w = read('started datetime\nlog(start datetime, minutes number min)\n---\nstat now - started "So far" when started\nbutton "Start" when not started set started = now\nbutton "Stop" when started add log {started} | {now - started}; set started = blank');
-  assert.equal(ticking(w.spec, w.data), false);
-  const going = press(w, 'Start'); assert.match(going.started, /^\d{4}-\d\d-\d\dT?\s?\d\d:\d\d/); assert.equal(ticking(w.spec, going), true);
-  const done = press({spec: w.spec, data: going}, 'Stop'); assert.equal(done.log.length, 1); assert.equal(done.log[0].start, going.started); assert.equal(ticking(w.spec, done), false);
+  assert.equal(clockOf(w.spec), 'minute');
+  const going = press(w, 'Start'); assert.match(going.started, /^\d{4}-\d\d-\d\dT?\s?\d\d:\d\d/);
+  const done = press({spec: w.spec, data: going}, 'Stop'); assert.equal(done.log.length, 1); assert.equal(done.log[0].start, going.started);
 });
 
 test('several sort columns, each its own way; when hides a part', () => {
@@ -142,7 +142,8 @@ test('a card the kit sizes fits its figures, and says so when it is made too nar
   const f = await fixture(t), text = '# Money\na number $ = 1691.05\nb number $ = 12508.95\nl(n)\n- one\n- two\n- three\n---\nrow\n  stat a\n  stat b\n  stat a + b "Both"\n  stat b - a "Between"\ntable l';
   const w = read(text), size = widgetSize(w.spec, w.data); assert.deepEqual(fitOf(w.spec, w.data, size.width).cut, []);
   const made = await f.call('make', {boardId: 'home', widget: text}); assert.equal(made.notes, undefined);
-  assert.match(String((await f.call('make', {boardId: 'home', widget: text, width: 240})).notes), /Cut off at 240 wide: stat "A"/);
+  assert.match(String((await f.call('make', {boardId: 'home', widget: text, width: 240})).notes), /^240 wide is narrower than it wants \(\d+\)\.$/); assert.deepEqual(fitOf(w.spec, w.data, 240).cut, [], 'The figures go on on the next line');
+  assert.match(String((await f.call('make', {boardId: 'home', widget: '# B\n---\nbutton "Send everybody a reminder" set x = 1\n'.replace('---', 'x number\n---'), width: 160})).notes), /Cut off at 160 wide: button "Send/);
 });
 
 test('a new width refits the height, and undo gives both back', async t => {

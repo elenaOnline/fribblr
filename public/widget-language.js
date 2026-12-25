@@ -408,6 +408,8 @@ const worth = (table, unit) => Object.hasOwn(table, String(unit ?? "").toLowerCa
 const isWhen = type => ["date", "time", "datetime"].includes(type?.t);
 /** Minutes given where hours are asked for (and the like) are turned into them; anything else stays as it is. */
 function inUnit(e, from, to) {
+  // "day date = start": a datetime put where a day or a time goes is that part of it.
+  if (["datetime", "any"].includes(from?.t) && ["date", "time"].includes(to?.t)) return {part: to.t, a: e};
   const a = from?.t === "number" && worth(MINUTES, from.unit), b = to?.t === "number" && worth(MINUTES, to.unit);
   return a && b && a !== b ? {op: "*", a: e, b: {lit: a / b}} : e;
 }
@@ -425,6 +427,8 @@ function fitSpan(e, a, b) {
     else if (mine < 1440) fail(`${side.word || "That number"} has no unit, so ${node.count} ${node.said} cannot go beside it. Write the number alone, or give it one: ${side.name || "length"} number min.`);
   }
 }
+/** What of the clock a widget shows: "minute" where it reads `now`, "day" where it reads `today`. A button's own reading does not count: that is done when it is pressed. */
+const readsClock = (scope, turn) => { if (!scope.action && scope.spec.clock !== "minute") scope.spec.clock = turn; };
 function checkExpr(e, scope, want = null) {
   if (e.said) {
     const months = worth(MONTHS_IN, e.said), days = worth(DAYS, e.said);
@@ -475,8 +479,8 @@ function checkExpr(e, scope, want = null) {
   }
   const type = typeOfName(e, scope);
   if (type) return type;
-  if (e.word === "today") { e.today = true; return DATE; }
-  if (e.word === "now") { e.now = true; if (!scope.action) scope.spec.clock = true; return MOMENT; }
+  if (e.word === "today") { e.today = true; readsClock(scope, "day"); return DATE; }
+  if (e.word === "now") { e.now = true; readsClock(scope, "minute"); return MOMENT; }
   if (/^this\./.test(e.word)) fail(scope.lists.length ? `${scope.lists[0].name} has no column ${e.word.slice(5)}.${oneOf(e.word.slice(5), scope.lists[0].columns.map(c => c.name))}` : `${e.word}: "this" is the row a column or a row's button belongs to; there is none here.`);
   // A bare word that is an option somewhere in reach.
   for (const def of [...[...scope.lists].reverse().flatMap(l => l.columns), ...scope.spec.data]) {
@@ -561,7 +565,7 @@ function checkCall(e, scope) {
   const types = e.args.map(a => checkExpr(a, scope));
   if (e.fn === "if") { need(3); const [, a, b] = types; return a.t === "any" ? b : a.t === "number" && b.t === "number" ? {t: "number", unit: a.unit || b.unit} : a; }
   need(1);
-  if (["days", "weekday", "week", "month"].includes(e.fn)) { if (!["date", "datetime", "any"].includes(types[0].t)) fail(`${e.fn}() needs a date.`); return e.fn === "days" ? NUM : e.fn === "weekday" ? TEXT : DATE; }
+  if (["days", "weekday", "week", "month"].includes(e.fn)) { if (!["date", "datetime", "any"].includes(types[0].t)) fail(`${e.fn}() needs a date.`); if (e.fn === "days") readsClock(scope, "day"); return e.fn === "days" ? NUM : e.fn === "weekday" ? TEXT : DATE; }
   if (["ceil", "floor"].includes(e.fn)) { if (!["number", "rating", "any"].includes(types[0].t)) fail(`${e.fn}() needs a number.`); return {t: "number", unit: types[0].unit}; }
   if (e.fn === "choose") { need(2); return types.slice(1).find(t => t.t !== "any") || types[1]; }
   return types[0].t === "rating" || types[0].t === "check" ? NUM : types[0];
@@ -820,6 +824,7 @@ function parseField(text, {lone = false} = {}) {
   usable(name);
   if (Object.hasOwn(WORD_VALUES, name) || ["and", "or", "not", "where", "today", "id"].includes(name)) fail(`${name} cannot be a name; it already means something.`);
   let rest = s.slice(name.length);
+  if (name === "kept" && !rest.trim()) fail("kept goes after what it keeps: day kept for a column, days(…) kept for a whole list.");
   if (rest && !/^[\s=:]/.test(rest)) fail(`Cannot read ${JSON.stringify(rest.trim().slice(0, 24))} after ${name}.`);
   rest = rest.replace(/^\s*:(?!\S*\|)/, " ");
   const eq = /(^|\s)=(?!=)\s*/.exec(rest);
@@ -893,13 +898,21 @@ export function parseRow(def, input, {phrases, scope, gaps} = {}) {
       if (isBlank(value)) return;
       const inserted = phrases !== undefined && typeof value === "string" && /\{[^}]*\}/.test(value);
       const {name, type} = columns[i];
-      row[name] = inserted ? {words: parseWords(value, phrases)} : cellValue(columns[i], value);
+      row[name] = inserted ? {words: parseWords(value, phrases)} : cellValue(columns[i], value, phrases !== undefined);
       if (phrases !== undefined && (type.t === "date" && !isDay(value) || /^now$/i.test(value) && CLOCKED.includes(type.t))) row[name] = inserted ? row[name] : value;   // a button's "today" is the day it is pressed
     });
   }
   return row;
 }
-function cellValue(column, value) { try { return toValue(column.type, value); } catch (error) { if (!(error instanceof Mistake)) throw error; fail(`${column.name}: ${error.message}`); } }
+/** `button`: the row a button adds, which may work a cell out. */
+function cellValue(column, value, button) {
+  try { return toValue(column.type, value); } catch (error) {
+    if (!(error instanceof Mistake)) throw error;
+    // "week(today)", "start + 30": worked out. A button's row does that in braces, a row written down not at all.
+    const worked = typeof value === "string" && (button ? /^[\p{L}_(]/u : /[\p{L}_][\p{L}\p{N}_.]*\s*\(/u).test(value);
+    fail(`${column.name}: ${error.message}${!worked ? "" : button ? ` To work it out when the button is pressed, write it in braces: {${value}}.` : " A row holds values as they are; only a button's row works one out, in braces."}`);
+  }
+}
 export const fullRow = (def, row) => Object.fromEntries(def.columns.filter(c => !c.expr).map(c => [c.name, Object.hasOwn(row, c.name) ? row[c.name] : initialValue(c)]));
 
 // ---- Actions ----
@@ -1068,6 +1081,7 @@ function parsePart(text, spec, phrases, scope) {
     if (fits.length !== 1) fail(`Write ${kind} ${node.list} by column: ${fits.length ? fits.map(c => c.name).join(", ") : `it has no ${want} column`}.`);
     node.by = fits[0].name;
   }
+  if (["calendar", "timeline"].includes(kind)) readsClock(outer, "day");   // they mark today, and what is past
   if (kind === "chart" && !node.by) fail(`Write chart ${node.source} by column: ${node.def.columns.filter(c => !["tags", "long"].includes(c.type.t)).map(c => c.name).join(", ")}.`);
   const unseen = node.total?.find(name => node.show && !node.show.includes(name));
   if (unseen) fail(`total ${unseen}: that column is not shown. Add it to show.`);
@@ -1181,7 +1195,7 @@ export function compile(text, {uses = {}, depth = 0, read = new Map()} = {}) {
         else spec.seeds[seed[1]] = toValue(def.type, readCell({...def, value: null}, seed[2] ?? ""));
         return;
       }
-      const m = /^([\p{L}_][\p{L}\p{N}_]*)\s*(?:"((?:[^"\\]|\\.)*)"\s*)?\((.*)\)\s*(?:"((?:[^"\\]|\\.)*)")?$/u.exec(s);
+      const m = /^([\p{L}_][\p{L}\p{N}_]*)\s*(?:"((?:[^"\\]|\\.)*)"\s*)?\((.*)\)\s*(kept\b)?\s*(?:"((?:[^"\\]|\\.)*)")?\s*(kept)?$/u.exec(s);
       if (!m && /^[\p{L}_][\p{L}\p{N}_]*\s*\(/u.test(s)) fail("The list's bracket is not closed.");
       const name = m ? m[1] : NAME.exec(s)?.[0];
       if (Object.hasOwn(PARTS, name) && split < 0 && !m) fail(`Parts go after a line of ---.`);
@@ -1197,7 +1211,7 @@ export function compile(text, {uses = {}, depth = 0, read = new Map()} = {}) {
         return;
       }
       if (["id"].includes(name) || Object.hasOwn(WORD_VALUES, usable(name))) fail(`${name} cannot be a name.`);
-      const def = {kind: "list", name, label: m[4] ?? m[2] ?? words(name), labelled: (m[4] ?? m[2]) !== undefined, columns: []};
+      const def = {kind: "list", name, label: m[5] ?? m[2] ?? words(name), labelled: (m[5] ?? m[2]) !== undefined, columns: []}, keeps = m[4] || m[6] ? {kept: true} : {};   // "days(…) kept": every column of it
       spec.data.push(def); list = {def, path: name};
       for (const part of splitTop(m[3], ",").filter(Boolean)) {
         // A column that does not read still holds its place, so its rows and uses are not reported as well.
@@ -1206,7 +1220,7 @@ export function compile(text, {uses = {}, depth = 0, read = new Map()} = {}) {
         for (const field of read || [{name: named, label: words(named), type: ANY, broken: true}]) {
           if (def.columns.some(c => c.name === field.name)) fail(`Two columns are named ${field.name}.`);
           if (field.formula !== undefined) { formulas.push({def: field, index: i, list: def, declared: field.type}); field.type ||= ANY; }
-          def.columns.push(field);
+          def.columns.push(field.formula === undefined ? Object.assign(field, keeps) : field);
         }
       }
       if (!def.columns.some(c => c.formula === undefined)) fail(`${name} needs at least one column: ${name}(name, done check).`);

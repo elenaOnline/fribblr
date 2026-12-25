@@ -3004,9 +3004,9 @@ viewport.addEventListener('click',event=>{
   event.preventDefault();
   event.stopImmediatePropagation();
 },true);
-// A note field with more to scroll keeps its own wheel scrolling; a widget's wide table, sideways.
+// A note field with more to scroll keeps its own wheel scrolling; a widget's wide table or board, sideways.
 function scrollsItself(target, dx, dy) {
-  if (Math.abs(dx) > Math.abs(dy)) { const wide = target.closest?.('.w-table'); return !!wide && (dx > 0 ? wide.scrollLeft + wide.clientWidth < wide.scrollWidth - 1 : wide.scrollLeft > 0); }
+  if (Math.abs(dx) > Math.abs(dy)) { const wide = target.closest?.('.w-wide'); return !!wide && (dx > 0 ? wide.scrollLeft + wide.clientWidth < wide.scrollWidth - 1 : wide.scrollLeft > 0); }
   // A widget taller than its card scrolls inside it; its one-line fields never do.
   if (!dy) return false;
   return ['textarea:not([data-w]),.workspace-card-copy,.w-day-rows', '.widget'].map(at => target.closest?.(at))
@@ -3040,7 +3040,7 @@ viewport.addEventListener('wheel', event => {
   // A scroll that is moving the board goes on moving it when a card that scrolls comes under the pointer.
   const now = event.timeStamp;
   if (now - pannedAt > STEADY_PAUSE && scrollsItself(event.target, dx, dy)) {
-    if (event.shiftKey && !event.deltaX) { event.preventDefault(); event.target.closest('.w-table').scrollLeft += dx; }
+    if (event.shiftKey && !event.deltaX) { event.preventDefault(); event.target.closest('.w-wide').scrollLeft += dx; }
     return;
   }
   pannedAt = now;

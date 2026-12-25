@@ -2616,7 +2616,7 @@ export class WorkspaceBoard {
     content.innerHTML = mi("open", placeOnly ? "Open board" : "Open item", {shortcut:"enter", disabled:unavailable})
       + (handoff ? menuLink(handoff, "Handoff") : "")
       + (this.editableDocument(item) ? mi("edit-document", "Edit document", {shortcut:"e"}) + mi("edit-document-source", "Edit Markdown source") : "")
-      + (item.content?.kind === "widget" && !this.hooks.viewOnly ? mi("widget-edit", "Edit description…") + mi("widget-save", "Save to library…") : "")
+      + (item.content?.kind === "widget" && !this.hooks.viewOnly ? mi("widget-edit", "Edit description…") + (this.mode === "canvas" && (p.presentation?.mode || "panel") === "panel" ? mi("widget-fit", "Fit card to content") : "") + mi("widget-save", "Save to library…") : "")
       + mi("notes", "Notes") + mi("details", "Details…", {shortcut:"mod+i"})
       + menuSeparator
       + mi("star", star ? "Unfavorite" : "Favorite") + mi("move", "Move to board…") + mi("duplicate", "Duplicate", {shortcut:"mod+d"})
@@ -2647,6 +2647,11 @@ export class WorkspaceBoard {
     this.tileMenuPlacement=null;
   }
   closeTileMenu() { if (this.tileMenuUI?.root.open) this.tileMenuUI.root.api.close({reason:"imperative"}); else this.tileMenuClosed(); }
+  /** A widget's card back at the size its content wants, which it then follows again (undone as any resize is). */
+  async fitWidget(id) {
+    const p = this.snapshot.placements.find(p => p.id === id), {width, height} = this.widgets?.size(p?.itemId) || {}; if (!width || p.width === width && p.height === height) return;
+    try { await this.writeStructural("updatePlacement", {boardId: this.snapshot.id, placementId: id, patch: {width, height}}, {}, this.structuralSource()); await this.refresh({saveReview: false}); } catch (error) { showFailure(error); }
+  }
   runTileMenu(action, id) {
     const p = this.snapshot.placements.find(p => p.id === id), item = this.snapshot.items[p?.itemId];
     if (!item || !action) return;
@@ -2655,6 +2660,7 @@ export class WorkspaceBoard {
     else if (action === "edit-document") this.editDocument(item.id, {placementId:id});
     else if (action === "edit-document-source") this.editDocument(item.id, {placementId:id, source:true});
     else if (action === "widget-edit") this.widgets.editDialog(item.id, card);
+    else if (action === "widget-fit") void this.fitWidget(id);
     else if (action === "widget-save") this.widgets.saveDialog(item.id, card);
     else if (action === "notes") this.hooks.editNote?.(`items/${id}`,card()?.querySelector("[data-item-controls]"));
     else if (action === "details") this.itemControls(id, "notes", {returnToCard:this.tileMenuFromCard});
