@@ -67,6 +67,16 @@ export class MovementHistory {
     this.state.redo = [];
     this.changed();
   }
+  // An entry that undoes itself by an ordinary change instead of a signed receipt (a widget's data, board-widgets.js):
+  // {widget: {itemId, changes, …}}. Quick changes to the same cell (typing on, a stepped number) become one entry.
+  add(history, label) {
+    const last = this.state.undo.at(-1), cell = entry => entry?.history?.widget?.widget === undefined && entry?.history?.widget?.changes?.length === 1 && entry.history.widget.changes[0].set ? `${entry.history.widget.itemId} ${entry.history.widget.changes[0].set}` : null;
+    const entry = {history,label,at:Date.now()};
+    if (cell(last) && cell(last) === cell(entry) && entry.at - (last.at || 0) < 3000) { last.history.widget.changes[0].was = history.widget.changes[0].was; last.at = entry.at; }
+    else this.state.undo.push(entry);
+    this.state.redo = [];
+    this.changed();
+  }
   async replay(direction) {
     if (!this.available(direction) || this.client.pendingWrites) return null;
     const entry = this.state[direction].at(-1);
@@ -82,8 +92,10 @@ export class MovementHistory {
       let response, failure, left = receipts.length;
       for (let i = receipts.length - 1; i >= 0; i--) {
         try {
-          response = await this.client.writeRechecked("restoreMovement",{history:receipts[i]},
+          const {widget} = receipts[i];
+          response = await this.client.writeRechecked(...(widget ? ["updateWidget",{...widget,lenient:true}] : ["restoreMovement",{history:receipts[i]}]),
             error => error.revision,{recordHistory:false,includeHistory:true});
+          if (widget) response = {...response,history:{widget:{itemId:widget.itemId,...response.result.inverse}}};
         } catch (error) { failure = error; break; }
         left = i;
         if (response.history) reciprocal.push(response.history);

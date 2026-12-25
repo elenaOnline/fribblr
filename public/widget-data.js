@@ -226,7 +226,7 @@ export function tableWidths(node, scope, width) {
   const spare = Math.max(0, width - need), grow = columns.reduce((n, c) => n + c.grow, 0);
   return {columns: columns.map(c => ({...c, width: c.width + (grow ? spare * c.grow / grow : spare / columns.length)})), need};
 }
-function widthOf(node, spec, scope) {
+export function widthOf(node, spec, scope) {
   const kids = () => node.children.map(c => widthOf(c, spec, scope));
   switch (node.part) {
     case "table": return tableWidths(node, scope).need;
@@ -308,7 +308,7 @@ export function outline(spec, data, {rows: most = 5} = {}) {
     const say = line => out.push(pad + line);
     switch (node.part) {
       case "table": case "list": case "timeline": {
-        const rows = shownRows(node, scope), columns = shownColumns(node), all = (readAt(scope.data, node.list) || []).length;
+        const rows = shownRows(node, scope), columns = [...(node.part === "timeline" ? [columnOf(node, node.by)] : []), ...shownColumns(node)], all = (readAt(scope.data, node.list) || []).length;
         say(`${node.part} ${node.list}${node.labelled ? ` "${node.label}"` : ""}: ${rows.length}${rows.length === all ? "" : ` of ${all}`} row${all === 1 ? "" : "s"}; ${columns.map(c => c.name).join(" | ")}`);
         for (const {row} of rows.slice(0, most)) say(`  ${columns.map(c => c.type.t === "check" ? (rowValue(node.def, c, row, scope) ? "[x]" : "[ ]") : show(rowValue(node.def, c, row, scope), c.type) || "–").join(" | ")}`);
         if (rows.length > most) say(`  … ${rows.length - most} more`); break;

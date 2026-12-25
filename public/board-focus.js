@@ -129,12 +129,12 @@ export class BoardFocus {
     this.roved.clear();
     if (old) {
       old.tabIndex = -1;
-      for (const el of old.querySelectorAll('button:not([tabindex]),a[href]:not([tabindex]),[tabindex="0"],.decoration-text > [data-decoration-label]:not([tabindex])')) el.tabIndex = -1;
+      for (const el of old.querySelectorAll('button:not([tabindex]),a[href]:not([tabindex]),[tabindex="0"],.decoration-text > [data-decoration-label]:not([tabindex])')) if (!el.closest('[data-widget]')) el.tabIndex = -1;
     }
     if (next) {
       next.tabIndex = 0;
-      for (const el of next.querySelectorAll('button[tabindex="-1"]:not(.workspace-preview-launch,[data-roving] *),a[href][tabindex="-1"]:not([data-roving] *)')) el.removeAttribute('tabindex');
-      for (const el of next.querySelectorAll('[role=button][tabindex="-1"]')) el.tabIndex = 0;
+      for (const el of next.querySelectorAll('button[tabindex="-1"]:not(.workspace-preview-launch,[data-roving] *,[data-widget] *),a[href][tabindex="-1"]:not([data-roving] *)')) el.removeAttribute('tabindex');
+      for (const el of next.querySelectorAll('[role=button][tabindex="-1"]:not([data-widget] *)')) el.tabIndex = 0;
       next.querySelector(':scope.decoration-text > [data-decoration-label][tabindex="-1"]')?.removeAttribute('tabindex');
       for (const bar of next.querySelectorAll('[data-roving]')) this.roveStop(bar);
     }

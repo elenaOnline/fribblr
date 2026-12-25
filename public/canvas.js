@@ -1165,7 +1165,7 @@ function readerSequence() {
   return all.filter(concept => concept.key === active?.key || !['reserved', 'building'].includes(liveSnapshot?.concepts?.[concept.key]?.state));
 }
 
-const READER_KINDS = { html: 'Prototype', image: 'Image', markdown: 'Document', pdf: 'PDF', video: 'Video', audio: 'Audio', note: 'Note', text: 'Text', url: 'Link', file: 'File' };
+const READER_KINDS = { widget: 'Widget', html: 'Prototype', image: 'Image', markdown: 'Document', pdf: 'PDF', video: 'Video', audio: 'Audio', note: 'Note', text: 'Text', url: 'Link', file: 'File' };
 function readerKind(concept) {
   const item = concept?.graphItem;
   if (!item) return { html: 'Prototype', image: 'Image', markdown: 'Document', pdf: 'PDF', video: 'Video' }[concept?.kind || 'html'] || 'Item';
@@ -3005,7 +3005,8 @@ viewport.addEventListener('click',event=>{
 },true);
 // A note field with more to scroll keeps its own wheel scrolling.
 function scrollsItself(target, dy) {
-  const field = target.closest?.('textarea,.workspace-card-copy');
+  // A widget taller than its card scrolls inside it; its one-line fields never do.
+  const field = target.closest?.('textarea:not([data-w]),.workspace-card-copy,.w-day-rows') || target.closest?.('.widget');
   if (!field || !dy) return false;
   return dy > 0 ? field.scrollTop + field.clientHeight < field.scrollHeight - 1 : field.scrollTop > 0;
 }

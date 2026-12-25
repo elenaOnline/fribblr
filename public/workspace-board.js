@@ -28,6 +28,7 @@ import {reconcileChildren} from "./reconcile.js";
 import {coverMarkup, observeCovers} from "./board-covers.js";
 import {kindAttributes} from "./kinds.js";
 import {KindLegend} from "./kind-legend.js";
+import {BoardWidgets,widgetHost} from "./board-widgets.js";
 import {eventFiles,hasFileDrag,validateImportFiles,importLayout,pdfSupported,pdfPreviewURL} from "./file-import.js";
 import {CutIntent} from "./cut-intent.js";
 import {MovementHistory} from "./movement-history.js";
@@ -413,7 +414,7 @@ export class WorkspaceBoard {
     document.addEventListener("click", e => {
       if (!(e.shiftKey || e.metaKey || e.ctrlKey) || e.altKey || e.button !== 0) return;
       const card = e.target.closest("#world .workspace-card[data-placement]");
-      if (!card || e.target.closest("input,textarea,select,a[href],[contenteditable],[data-placement-select],[data-item-controls],.workspace-file-versions,.workspace-tile-toolbar,.workspace-resize,[data-resize-edge]")) return;
+      if (!card || e.target.closest("[data-w],input,textarea,select,a[href],[contenteditable],[data-placement-select],[data-item-controls],.workspace-file-versions,.workspace-tile-toolbar,.workspace-resize,[data-resize-edge]")) return;
       e.preventDefault(); e.stopImmediatePropagation();
       const id = card.dataset.placement;
       this.toggleOccurrence({placementId:id});
@@ -1821,9 +1822,9 @@ export class WorkspaceBoard {
     if (copy) setButtonOff(copy, !!busy || !this.clipboardCandidates().length && !hasDrawings);
     if (paste) setButtonOff(paste, !!busy);
   }
-  async replayMovement(direction, {explicit = false} = {}) {
+  async replayMovement(direction, {explicit = false, inReader = false} = {}) {
     if (this.pointerGesture || this.decorationGesture || this.movePending || this.historyBusy || this.pasteBusy || this.history?.busy || this.arranging || this.client.pendingWrites || this.saving ||
-        (!explicit && document.activeElement?.closest("input,textarea,select,[contenteditable],[role=dialog]")) || document.querySelector("dialog[open],ui-dialog-content[data-open][aria-modal=true],ui-alert-dialog-content[data-open]") ||
+        (!explicit && !inReader && document.activeElement?.closest("input,textarea,select,[contenteditable],[role=dialog]")) || !inReader && document.querySelector("dialog[open],ui-dialog-content[data-open][aria-modal=true],ui-alert-dialog-content[data-open]") ||
         !this.history.available(direction)) return;
     this.historyBusy = true;
     this.movePending = true;
@@ -1835,6 +1836,7 @@ export class WorkspaceBoard {
       const result = await this.history.replay(direction);
       if (!result) return;
       await this.refresh({saveReview:false});
+      if (inReader) this.widgets?.tellAll();
       toast(`${direction === "undo" ? "Undid" : "Redid"} ${result.label.toLowerCase()}.`);
     } catch (error) {
       try { await this.refresh({saveReview:false}); } catch {}
@@ -1972,7 +1974,8 @@ export class WorkspaceBoard {
       const more = `<button type="button" class="workspace-tile-more" data-item-controls="${esc(p.id)}" data-controls-focus="menu" aria-label="Actions for ${esc(item.title)}" aria-haspopup="menu" aria-expanded="${this.tileMenuPlacement === p.id}" data-tip="Item actions"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></svg>${review.note ? '<span class="workspace-note-dot" aria-hidden="true"></span>' : ""}</button>`;
       const toolbar = rovingMarkup(`<div class="workspace-tile-toolbar" role="toolbar" data-roving aria-label="Actions for ${esc(item.title)}"><button type="button" class="workspace-tool-open" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" aria-label="${placeOnly ? "Open board" : "Open"} ${esc(item.title)}">${placeOnly ? "Open board" : "Open"}</button>${this.editableDocument(item) ? `<button type="button" class="workspace-tool-open workspace-tool-edit" data-edit-document-item="${esc(item.id)}" aria-label="Edit ${esc(item.title)}" data-tip="Edit document" aria-keyshortcuts="E">Edit</button>` : ""}<button type="button" data-item-feedback="${esc(item.id)}" aria-label="Comments on ${esc(item.title)}" data-tip="Comments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><path d="M7 9h10M7 13h7"/></svg></button><button type="button" class="workspace-vote-trigger" data-item-vote="${esc(item.id)}"${this.feedback?.showsVote?.(item.id) === false ? " hidden" : ""} data-vote-value="${esc(voteState.mine || "")}" aria-haspopup="dialog" aria-pressed="${!!voteState.mine}" aria-label="Vote on ${esc(item.title)}${voteState.mine ? `. Your vote: ${esc(choice)}` : ""}" data-tip="${voteState.mine ? `Your vote: ${esc(choice)}` : "Vote"}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10H3v10h18V10h-2M3 14h18M8 3h8v9H8z"/><path d="m10 7 2 2 3-3"/></svg><span data-vote-summary>${esc(choice)}</span></button><button type="button" class="shortlist" data-star="${esc(c.key)}" aria-label="Favorite ${esc(item.title)}" aria-pressed="${!!review.star}" data-tip="Favorite"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.3.9-4.6 4.4 1.1 6.3-5.6-3-5.6 3 1.1-6.3L3 9.6l6.2-.9Z"/></svg></button></div>`);
       const pagePicture = () => `<img class="workspace-page-picture" src="${esc(picture.src)}" data-page="${esc(preview)}" data-preview-source="${esc(previewSource)}" data-title="${esc(item.title)} ${panel ? "design" : "live"} preview" alt="${esc(item.title)} preview" decoding="sync">`;
-      const visual = unavailable
+      const widget = item.content?.kind === "widget" && !unavailable;
+      const visual = widget ? widgetHost(item.id, item.title) : unavailable
         ? `<div class="workspace-build-placeholder"><strong>${item.build.state === "building" ? "In progress" : "Reserved"}</strong><span>${esc(item.build.message || "The preview will appear when this work is ready for review.")}</span></div>`
         : picture && !picture.live ? pagePicture()
         : live ? `${picture ? pagePicture() : ""}<iframe ${excerpt ? 'class="workspace-document-excerpt"' : ""} src="${esc(preview)}" data-preview-source="${esc(previewSource)}" title="${esc(item.title)} ${panel ? "design" : "live"} preview" tabindex="-1" loading="lazy" inert></iframe>`
@@ -1986,7 +1989,7 @@ export class WorkspaceBoard {
       const dimensions = this.mode === "canvas"
         ? `left:${pos.x + this.origin.x}px;top:${pos.y + this.origin.y}px;width:${p.width}px;height:${p.height}px;z-index:${stackRank?.get(stackRef("placement", p.id)) || 1};`
         : panel || icon ? `width:${p.width}px;height:${p.height}px;` : "";
-      return `<article tabindex="-1" class="workspace-card ${panel ? "workspace-panel" : icon ? "workspace-icon" : "workspace-compact"} ${selected ? "selected" : ""} ${selected && this.selection.size === 1 ? "solo" : ""} ${boardTile ? "workspace-board-tile" : ""} ${placeOnly ? "workspace-place-only" : ""} ${this.revealFlash?.has(p.id) ? "navigator-revealed" : ""} ${this.isMatch(item.id) ? "is-match" : ""} ${this.pulsePlacement === p.id ? "return-pulse" : ""}" data-key="${esc(c.key)}" data-placement="${esc(p.id)}" ${kindAttributes(item)}${versionSheets(item) ? ` data-sheets="${versionSheets(item)}"` : ""} data-build-state="${esc(item.build?.state || "ready")}"${paper ? " data-custom-paper" : ""} style="${dimensions}${paper}--panel-viewport-width:${viewport.width}px;--panel-viewport-height:${viewport.height}px;">${select}${more}<div class="workspace-card-body">${icon ? `<button type="button" class="workspace-icon-entry" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" ${named("Open " + item.title)}><span aria-hidden="true">${item.childBoardId ? "▱" : item.content?.kind === "image" ? "▧" : item.content?.kind === "html" ? "▤" : "◇"}</span><strong>${esc(item.title)}</strong></button>` : `<div class="workspace-card-preview ${panel ? "workspace-panel-preview" : ""} ${live ? "workspace-live-preview" : ""} ${excerpt ? "workspace-document-excerpt-preview" : ""}" ${live && !documentContent || panel ? `data-preview-width="${viewport.width}" data-preview-height="${viewport.height}"` : ""}>${visual}<button type="button" class="workspace-preview-launch" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" ${named((placeOnly ? "Open board " : "Open ") + item.title)}><span>${placeOnly ? 'Open board <kbd aria-hidden="true">↵</kbd>' : `Open ${esc(item.title)} ↗`}</span></button></div>${!panel ? `<div class="workspace-card-copy"><div class="workspace-compact-meta">${tileNumber ? `<span class="workspace-concept-number">${esc(tileNumber)}</span>` : ""}${unavailable ? `<span class="workspace-build-label">${item.build.state === "building" ? "In progress" : "Reserved"}</span>` : ""}</div><h3 aria-label="${esc(item.title)}"><button type="button" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" ${named(item.title)}>${esc(item.title)}</button></h3>${item.description ? `<p>${esc(item.description)}</p>` : ""}${item.question ? `<p class="workspace-question">${esc(item.question)}</p>` : ""}${item.childBoardId && item.content ? `<button type="button" class="workspace-child" data-child-board="${esc(item.childBoardId)}">Open board ↗</button>` : ""}</div>` : ""}`}</div>${footer}${toolbar}${this.mode === "canvas" && !this.hooks.viewOnly ? tileResizeEdges : ""}${this.hooks.viewOnly ? "" : ageTagHTML}</article>`;
+      return `<article tabindex="-1" class="workspace-card ${panel ? "workspace-panel" : icon ? "workspace-icon" : "workspace-compact"} ${selected ? "selected" : ""} ${selected && this.selection.size === 1 ? "solo" : ""} ${boardTile ? "workspace-board-tile" : ""} ${placeOnly ? "workspace-place-only" : ""} ${this.revealFlash?.has(p.id) ? "navigator-revealed" : ""} ${this.isMatch(item.id) ? "is-match" : ""} ${this.pulsePlacement === p.id ? "return-pulse" : ""}" data-key="${esc(c.key)}" data-placement="${esc(p.id)}" ${kindAttributes(item)}${versionSheets(item) ? ` data-sheets="${versionSheets(item)}"` : ""} data-build-state="${esc(item.build?.state || "ready")}"${paper ? " data-custom-paper" : ""} style="${dimensions}${paper}--panel-viewport-width:${viewport.width}px;--panel-viewport-height:${viewport.height}px;">${select}${more}<div class="workspace-card-body">${icon ? `<button type="button" class="workspace-icon-entry" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" ${named("Open " + item.title)}><span aria-hidden="true">${item.childBoardId ? "▱" : item.content?.kind === "image" ? "▧" : item.content?.kind === "html" ? "▤" : "◇"}</span><strong>${esc(item.title)}</strong></button>` : `<div class="workspace-card-preview ${panel ? "workspace-panel-preview" : ""} ${live ? "workspace-live-preview" : ""} ${excerpt ? "workspace-document-excerpt-preview" : ""} ${widget ? "widget-face" : ""}" ${live && !documentContent || panel ? `data-preview-width="${viewport.width}" data-preview-height="${viewport.height}"` : ""}>${visual}${widget ? "" : `<button type="button" class="workspace-preview-launch" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" ${named((placeOnly ? "Open board " : "Open ") + item.title)}><span>${placeOnly ? 'Open board <kbd aria-hidden="true">↵</kbd>' : `Open ${esc(item.title)} ↗`}</span></button>`}</div>${!panel ? `<div class="workspace-card-copy"><div class="workspace-compact-meta">${tileNumber ? `<span class="workspace-concept-number">${esc(tileNumber)}</span>` : ""}${unavailable ? `<span class="workspace-build-label">${item.build.state === "building" ? "In progress" : "Reserved"}</span>` : ""}</div><h3 aria-label="${esc(item.title)}"><button type="button" ${unavailable ? "disabled" : ""} data-open="${esc(c.key)}" ${named(item.title)}>${esc(item.title)}</button></h3>${item.description ? `<p>${esc(item.description)}</p>` : ""}${item.question ? `<p class="workspace-question">${esc(item.question)}</p>` : ""}${item.childBoardId && item.content ? `<button type="button" class="workspace-child" data-child-board="${esc(item.childBoardId)}">Open board ↗</button>` : ""}</div>` : ""}`}</div>${footer}${toolbar}${this.mode === "canvas" && !this.hooks.viewOnly ? tileResizeEdges : ""}${this.hooks.viewOnly ? "" : ageTagHTML}</article>`;
     };
     // The roving group (board-focus.js): one Tab stop for the board's items.
     const card = c => this.boardFocus.cardMarkup(renderCard(c), c.placement.id, c.graphItem.title, ageName(this.changedOf(c.graphItem), !!this.agePlan?.tags.get(c.placement.id)?.newest));
@@ -2023,6 +2026,7 @@ export class WorkspaceBoard {
     this.reconcile(world, `${this.mode === "canvas" ? this.decorations() : ""}${this.mode === "grid" ? grid || '<p class="workspace-empty">Nothing here yet. Add an idea or clear a filter.</p>' : `<div class="workspace-cards">${canvasEmpty ? '<p class="workspace-empty">Nothing here yet. Add an idea or clear a filter.</p>' : cards}</div>`}`);
     // The foot's kind legend counts exactly the cards just drawn.
     (this.kindLegend ||= new KindLegend(world)).update(this.snapshot.id);
+    void (this.widgets ||= new BoardWidgets(this)).mount(world).catch(error => console.error(error));
     this.boardFocus.ensureStop(lostFocus);
     // A card being edited in place keeps its editing state across re-renders.
     if (this.documentEditing) import("./board-document.js").then(m => m.reapplyEditing(this)).catch(() => {});
@@ -2437,7 +2441,7 @@ export class WorkspaceBoard {
     popover.setAttribute("aria-label", `Details of ${item.title}`);
     panelRoot.append(popover);
     const note = this.pendingReview.get(item.id)?.note ?? item.review?.note ?? "";
-    const kinds = {html:"Prototype",image:"Image",markdown:"Document",pdf:"PDF",video:"Video",audio:"Audio",note:"Note",text:"Text",url:"Link",file:"File"};
+    const kinds = {widget:"Widget",html:"Prototype",image:"Image",markdown:"Document",pdf:"PDF",video:"Video",audio:"Audio",note:"Note",text:"Text",url:"Link",file:"File"};
     const placeOnly = !!item.childBoardId && !item.content;
     const kind = item.category || (placeOnly ? "Board" : kinds[item.content?.kind] || "Idea");
     const child = item.childBoardId ? this.snapshot.childBoards?.[item.childBoardId] : null;
@@ -2607,6 +2611,7 @@ export class WorkspaceBoard {
     content.innerHTML = mi("open", placeOnly ? "Open board" : "Open item", {shortcut:"enter", disabled:unavailable})
       + (handoff ? menuLink(handoff, "Handoff") : "")
       + (this.editableDocument(item) ? mi("edit-document", "Edit document", {shortcut:"e"}) + mi("edit-document-source", "Edit Markdown source") : "")
+      + (item.content?.kind === "widget" && !this.hooks.viewOnly ? mi("widget-edit", "Edit description…") + mi("widget-save", "Save to library…") : "")
       + mi("notes", "Notes") + mi("details", "Details…", {shortcut:"mod+i"})
       + menuSeparator
       + mi("star", star ? "Unfavorite" : "Favorite") + mi("move", "Move to board…") + mi("duplicate", "Duplicate", {shortcut:"mod+d"})
@@ -2644,6 +2649,8 @@ export class WorkspaceBoard {
     if (action === "open") card()?.querySelector("[data-open]:not(:disabled)")?.click();
     else if (action === "edit-document") this.editDocument(item.id, {placementId:id});
     else if (action === "edit-document-source") this.editDocument(item.id, {placementId:id, source:true});
+    else if (action === "widget-edit") this.widgets.editDialog(item.id, card);
+    else if (action === "widget-save") this.widgets.saveDialog(item.id, card);
     else if (action === "notes") this.hooks.editNote?.(`items/${id}`,card()?.querySelector("[data-item-controls]"));
     else if (action === "details") this.itemControls(id, "notes", {returnToCard:this.tileMenuFromCard});
     else if (action === "star") card()?.querySelector("[data-star]")?.click();
@@ -3306,7 +3313,7 @@ export class WorkspaceBoard {
     document.addEventListener("click", e => {
       if (this.mode !== "canvas" || e.button !== 0 || e.detail === 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       const card = e.target.closest?.("#world .workspace-card[data-placement]");
-      if (!card || e.target.closest("input,textarea,a[href],[contenteditable],.workspace-tile-toolbar,.workspace-file-versions,[data-placement-select],[data-item-controls],[data-child-board],[data-resize],[data-resize-edge]")) return;
+      if (!card || e.target.closest("[data-w],input,textarea,a[href],[contenteditable],.workspace-tile-toolbar,.workspace-file-versions,[data-placement-select],[data-item-controls],[data-child-board],[data-resize],[data-resize-edge]")) return;
       const group = this.groupForOccurrence({placementId:card.dataset.placement});
       if (!group) return;
       e.preventDefault(); e.stopImmediatePropagation();
@@ -3329,7 +3336,7 @@ export class WorkspaceBoard {
           !handle &&
           !preview &&
           e.target.closest(
-            "button,a,input,textarea,select,label,[contenteditable],.workspace-review",
+            "button,a,input,textarea,select,label,[contenteditable],.workspace-review,[data-w]",
           )
         )
           return;
@@ -3679,7 +3686,7 @@ export class WorkspaceBoard {
     ];
     const addKeys = {text:"t", sticky:"s", document:"d"};   // the keys that add the same at the pointer
     const choice = ([type, glyph, label]) => menuItem(type, label, {icon:`<span class="add-glyph">${glyph}</span>`, shortcut:addKeys[type], attrs:`data-add="${type}"`});
-    return options.map(choice).join("") + menuSeparator + [["idea","◇","Item…"],["board","▱","New board…"]].map(choice).join("");
+    return options.map(choice).join("") + menuSeparator + [["widget","☑","Widget…"],["idea","◇","Item…"],["board","▱","New board…"]].map(choice).join("");
   }
   addMenuElement() {
     if (this.addMenuUI) return this.addMenuUI;
@@ -3714,6 +3721,7 @@ export class WorkspaceBoard {
     if (["text", "region", "container", "arrow", "sticky", "rounded", "diamond", "ellipse"].includes(type)) this.createDecoration(type, point);
     else if (type === "sticker") this.openStickerPicker(opener || $("workspace-add"), point);
     else if (type === "document") this.createDocument(point);
+    else if (type === "widget") void this.widgets.addDialog(point, opener || $("workspace-add"));
     else if (type === "board") this.newBoard();
     else if (type === "idea") itemForm(this.client, {snapshot:this.structuralSource(), boardId:this.snapshot.id, opener:opener || $("workspace-add"), refresh:() => this.refresh()});
   }
@@ -4582,7 +4590,7 @@ export class WorkspaceBoard {
   // works as empty canvas), undefined for a press that is not the board's (outside the canvas, or on a control).
   pressedKey(e) {
     if (this.mode !== "canvas" || !e.target.closest?.("#viewport")) return undefined;
-    if (e.target.closest("button,a,input,textarea,select,[contenteditable],[role=button],[data-deco-task],.whiteboard-editor,[data-port],.board-map,.whiteboard-ports")) return undefined;
+    if (e.target.closest("[data-w],button,a,input,textarea,select,[contenteditable],[role=button],[data-deco-task],.whiteboard-editor,[data-port],.board-map,.whiteboard-ports")) return undefined;
     let item = this.boardFocus.item(e.target);
     if (item?.matches(".decoration-region:not(.whiteboard-shape,.whiteboard-container)") && !e.target.closest("[data-decoration-label]")) {
       const r = item.getBoundingClientRect();

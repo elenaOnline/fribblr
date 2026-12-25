@@ -5,7 +5,7 @@
 // kind   = the stored content kind (html, url, markdown, pdf, image, video, audio,
 //          note, text, file), "board" for an item that owns a child board, and
 //          "idea" for an item with no content yet.
-// family = the material the theme draws for it: page, doc, pic, plain or board.
+// family = the material the theme draws for it: page, doc, pic, widget, plain or board.
 //          CSS reads both as data-kind and data-family on the element; the
 //          family's side colour comes from --kind-<family>-side / -edge / -text.
 //
@@ -16,12 +16,13 @@ export const FAMILY = Object.freeze({
   markdown: "doc", pdf: "doc", file: "doc",
   image: "pic", video: "pic", audio: "pic",
   note: "plain", text: "plain", idea: "plain",
+  widget: "widget",
   board: "board",
 });
 /** Legend and kinds-line order. */
-export const FAMILIES = Object.freeze(["page", "doc", "pic", "plain", "board"]);
+export const FAMILIES = Object.freeze(["page", "doc", "pic", "widget", "plain", "board"]);
 export const FAMILY_NAMES = Object.freeze({
-  page: ["page", "pages"], doc: ["document", "documents"], pic: ["picture", "pictures"],
+  page: ["page", "pages"], doc: ["document", "documents"], pic: ["picture", "pictures"], widget: ["widget", "widgets"],
   plain: ["note", "notes"], board: ["board", "boards"],
 });
 

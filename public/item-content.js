@@ -109,6 +109,11 @@ function frame(source) {
   host.replaceChildren(iframe);
 }
 function render() {
+  if (content?.kind === 'widget' && !variant) {
+    document.title = item.title + ' · fribblr';
+    void import('./widget-page.js').then(page => page.showWidget(host, item)).catch(error => { host.textContent = `This widget could not open. ${error.message}`; });
+    return;
+  }
   const asset = contentURL(item, variant),
     preview = resourceURL(item.preview?.resource) || remoteURL(item.preview?.url),
     remote = remoteURL(content?.url),

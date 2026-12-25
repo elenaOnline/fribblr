@@ -21,6 +21,8 @@ export function widgetOwnsKey(event) {
   const target = event?.target instanceof Element ? event.target : document.activeElement;
   if (!target?.closest) return false;
   if (target.closest(OWNS_ALL_KEYS)) return true;
+  // A widget's control on a card keeps every key but the ⌘ and ⌃ chords (⌘Z undoes, ⌘D duplicates).
+  if (target.closest('[data-w]')) return !(event?.metaKey || event?.ctrlKey);
   return NAV_KEYS.has(event?.key) && !!target.closest(OWNS_NAV_KEYS);
 }
 

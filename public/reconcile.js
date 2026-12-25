@@ -8,6 +8,7 @@ export function reconcileChildren(parent, fresh) {
       (before.nodeType !== Node.ELEMENT_NODE ||
         (before.tagName === after.tagName && before.namespaceURI === after.namespaceURI &&
          before.classList[0] === after.classList[0] &&
+         before.dataset.widget === after.dataset.widget &&
          (before.tagName !== "IFRAME" || before.dataset.previewSource === after.dataset.previewSource)));
     const old = [...parent.childNodes], used = new Set();
     const keyed = new Map(old.filter(key).map(node => [key(node), node]));
@@ -18,7 +19,8 @@ export function reconcileChildren(parent, fresh) {
       used.add(before);
       if (before.nodeType === Node.ELEMENT_NODE) {
         // An in-progress decoration edit owns its text and selection until blur.
-        if (!before.isContentEditable) {
+        // A widget draws itself inside its host (board-widgets.js); a render of the card leaves it be.
+        if (!before.isContentEditable && !before.hasAttribute("data-widget")) {
           // A rendered cover frame keeps its activated source and ready state. An element a UI SDK part has bound
           // (it carries data-slot our markup didn't write) keeps the attributes the part manages: role, tabindex,
           // aria-selected and the like (ui-sdk.md, "Collections").
