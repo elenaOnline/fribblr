@@ -198,7 +198,7 @@ const specText = (spec, path) => { const parts = path.split("."); let at = spec;
 // ---- Size and outline: what the card holds, worked out without a browser ----
 // The numbers here are widget.css's: a part's height is fixed there, so the card can be made the right size at once.
 
-export const SIZE = {gap: 14, control: 32, row: 34, head: 26, line: 20, label: 16, stat: 50, progress: 32, heading: 24, search: 40, group: 30, bar: 26, plot: 116, chartHead: 22, cardPad: {x: 28, y: 54}, min: 260, max: 1040};
+export const SIZE = {gap: 14, control: 32, row: 34, head: 26, line: 20, label: 16, stat: 52, progress: 32, heading: 24, search: 40, group: 30, bar: 26, plot: 116, chartHead: 22, cardPad: {x: 28, y: 54}, min: 260, max: 1040};
 const CHAR = 7.05;   // IBM Plex Sans at 13.5 px, on average
 const wide = text => [...String(text)].reduce((n, c) => n + (/[\u1100-\uffdc]|\p{Extended_Pictographic}/u.test(c) ? 13.5 : /[MW@%mw]/.test(c) ? 10.5 : /[iljtf.,:;'|! ]/.test(c) ? 4 : CHAR), 0);
 const linesOf = (text, width) => String(text ?? "").split("\n").reduce((n, line) => {
@@ -226,6 +226,8 @@ export function widthIn(node, column, scope) {
 // group to move a row to; otherwise the column stays, so its value can still be changed by hand.
 const hidesBy = node => !["table", "list"].includes(node.part) || everyGroup(node) && columnOf(node, node.by).type.t === "choice";
 export const shownColumns = node => node.show ? node.show.map(name => node.def.columns.find(c => c.name === name)) : node.def.columns.filter(c => !(c.name === node.by && hidesBy(node)));
+/** What a board's card says under its lead: words on lines of their own, then short things side by side. */
+export const cardLines = rest => ({lines: rest.filter(c => ["text", "long", "any"].includes(c.type.t)), short: rest.filter(c => !["text", "long", "any"].includes(c.type.t))});
 /** The column a compact row leads with, and its checkbox. */
 export function leadOf(node) {
   const columns = shownColumns(node), lead = columns.find(c => ["text", "long"].includes(c.type.t) && !c.expr) || columns.find(c => c.type.t !== "check") || columns[0];
@@ -357,8 +359,9 @@ function heightOf(node, spec, scope, width) {
       return rows.reduce((n, {row}) => n + linesOf(show(rowValue(node.def, lead, row, scope)), Math.max(80, room)) * SIZE.line + (SIZE.row - SIZE.line), 0) + around(node, scope, rows.length);
     }
     case "board": {
-      const options = optionsOf(columnOf(node, node.by).type, scope), rows = shownRows(node, scope), w = (width + 10) / Math.max(1, options.length) - 10, {lead, rest} = leadOf(node);
-      const tall = options.map(o => rows.filter(({row}) => row[node.by] === o.value).reduce((n, {row}) => n + linesOf(show(rowValue(node.def, lead, row, scope)), w - 52) * SIZE.line + 14 + (rest.some(c => show(rowValue(node.def, c, row, scope))) ? 22 : 0) + 8, 0));
+      const options = optionsOf(columnOf(node, node.by).type, scope), rows = shownRows(node, scope), w = (width + 10) / Math.max(1, options.length) - 10, {lead, rest} = leadOf(node), {lines, short} = cardLines(rest);
+      const said = (c, row) => show(rowValue(node.def, c, row, scope), c.type);
+      const tall = options.map(o => rows.filter(({row}) => row[node.by] === o.value).reduce((n, {row}) => n + linesOf(show(rowValue(node.def, lead, row, scope)), w - 52) * SIZE.line + 14 + lines.reduce((m, c) => m + (said(c, row) ? linesOf(said(c, row), (w - 28) * 1.1) * 18 : 0), 0) + (short.some(c => said(c, row)) ? 22 : 0) + 8, 0));
       return 30 + Math.max(60, ...tall) + (node.fixed ? 0 : SIZE.row) + 8;
     }
     case "calendar": return 34 + 22 + 6 * 34 + 8 + SIZE.head + SIZE.row * (node.fixed ? 2 : 3);

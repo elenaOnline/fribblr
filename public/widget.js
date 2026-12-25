@@ -13,7 +13,7 @@ import "./vendor/ui-sdk/web/collapsible.js";
 import "./vendor/ui-sdk/web/progress.js";
 import "./vendor/ui-sdk/web/calendar.js";
 import {Mistake, holds, linkOf, optionsOf, rowValue, run, sayWords, scopeOf, show, showDay, today, toValue, findDef} from "./widget-language.js";
-import {SIZE, actionChanges, chartOf, foldKey, foldOpen, inner, keyOf, leadOf, matching, partGroups, progressOf, readAt, rowTone, shownColumns, shownRows, tableWidths, totalOf, wantedBy, widthIn, widthOf} from "./widget-data.js";
+import {SIZE, actionChanges, cardLines, chartOf, foldKey, foldOpen, inner, keyOf, leadOf, matching, partGroups, progressOf, readAt, rowTone, shownColumns, shownRows, tableWidths, totalOf, wantedBy, widthIn, widthOf} from "./widget-data.js";
 import {menuRadioGroup, menuSeparator, menuItem, openMenu, openOnChecked, sharedMenu, sharedPopover} from "./popups.js";
 import {onSegmented, segmentedHTML, setSegmented} from "./ui-segmented.js";
 
@@ -542,7 +542,7 @@ export class WidgetView {
     const {lead, rest, box} = leadOf(node), drop = (id, {holder, before}) => { const value = holder.dataset.option === "" ? null : holder.dataset.option; this.freeOrder(() => this.change([{set: `${list}.${id}.${node.by}`, value}, {move: `${list}.${id}`, before}], "Move card")); };
     const card = (id, holder) => {
       const face = this.cell(node, prefix, lead, id), more = rest.map(column => ({column, ...this.cell(node, prefix, column, id)})), check = box && this.cell(node, prefix, box, id);
-      const small = h("div", "w-card-more", {}, ...more.map(c => c.el)), item = h("div", "w-card", {role: "group", tabindex: "0", "data-height": "raised", "data-w": true, "data-row": id, "aria-keyshortcuts": "ArrowLeft ArrowRight"}, h("div", "w-card-top", {}, check?.el, face.el), more.length ? small : null);
+      const {lines, short} = cardLines(rest), of = list => more.filter(c => list.includes(c.column)).map(c => c.el), small = h("div", "w-card-more", {}, ...of(short)), item = h("div", "w-card", {role: "group", tabindex: "0", "data-height": "raised", "data-w": true, "data-row": id, "aria-keyshortcuts": "ArrowLeft ArrowRight"}, h("div", "w-card-top", {}, check?.el, face.el), lines.length ? h("div", "w-card-lines", {}, ...of(lines)) : null, short.length ? small : null);
       if (!node.fixed) { const remove = iconButton("w-remove", ICON.remove, "Remove row"); remove.addEventListener("click", () => this.removeRow(`${list}.${id}`, item)); item.firstChild.append(remove); }
       item.addEventListener("pointerdown", e => {
         if (e.target.closest("textarea,button,input,ui-checkbox,ui-rating")) return;
@@ -555,7 +555,7 @@ export class WidgetView {
         if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); const next = e.key === "ArrowUp" ? item.previousElementSibling : item.nextElementSibling; if (e.altKey) { const before = e.key === "ArrowUp" ? next?.dataset.row : next?.nextElementSibling?.dataset.row ?? null; if (next) { drop(id, {holder: item.parentElement, before}); item.focus({preventScroll: true}); } } else next?.focus({preventScroll: true}); }
         if (e.key === "Enter") { e.preventDefault(); item.querySelector("textarea")?.focus(); }
       });
-      return {el: item, update: (row, scope) => { item.setAttribute("aria-label", show(row[lead.name]) || "Empty card"); face.update(row, scope); check?.update(row, scope); let any = false; for (const c of more) { const has = !!show(rowValue(node.def, c.column, row, scope)); any ||= has; c.el.hidden = !has; if (has) c.update(row, scope); } small.hidden = !any; if (box) flag(item, "data-done", row[box.name]); this.rowTone(item, node, row, scope); }};
+      return {el: item, update: (row, scope) => { item.setAttribute("aria-label", show(row[lead.name]) || "Empty card"); face.update(row, scope); check?.update(row, scope); let any = false; for (const c of more) { const has = !!show(rowValue(node.def, c.column, row, scope)); any ||= has && short.includes(c.column); c.el.hidden = !has; if (has) c.update(row, scope); } small.hidden = !any; if (box) flag(item, "data-done", row[box.name]); this.rowTone(item, node, row, scope); }};
     };
     return {el, update: scope => {
       const rows = shownRows(node, scope), blank = rows.some(({row}) => !row[node.by]); options = [...optionsOf(by.type, scope), ...(blank ? [{value: ""}] : [])];

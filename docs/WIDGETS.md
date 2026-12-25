@@ -21,13 +21,14 @@ The answer gives its id (`weekly-chores`), its size, and in words what it shows.
 
 One line each. A list is `name(column type, column type)`; rows follow it as `- a | b | c`, blanks allowed.
 A single value is `budget number $ = 1200`. A formula is `left = budget - sum(costs, actual)`.
+Names are one word: `next_step` shows as "Next step"; `next_step date "Do by"` shows other words. `= todo` after a column's type starts new rows with it.
 
 Types: `text` (when none is given), `long`, `number` (`number $`, `number kg`, `1..5` for a range), `check`, `date`, `time`,
 `rating`, `tags`, `link` (`Docs https://…`), `progress` (0 to 100 as a bar; `done progress read of pages` works it out), options `todo|doing|done:good` (a tone after `:`), and `people.name` (options from another list).
-Several columns can share a type: `mon tue wed check` (options after a colon: `mon tue: off|half|full`). A column can be a formula of its row: `cost = price * count`.
+Several columns can share a type: `mon tue wed check` (options after a colon: `mon tue: off|half|full`). A column can be a formula of its row: `cost = price * count`, `hours number h = minutes / 60`, `late = due < today and not done`.
 
 Conditions and formulas: `= != < <= > >= and or not + - * /`, `today`, `today+7`, `yes`, `no`, `blank`, option words as they
-are (quote ones with spaces: `"in progress"`). A name means the row's column first, then a single value.
+are (quote ones with spaces: `"in progress"`). A name means the row's column first, then a single value; in `sum(sessions where subject = name, minutes)` as a column, `name` is the outer row's. A blank is never less or more.
 Functions: `count(L where c)`, `sum(L where c, expr)`, `avg min max` alike, `first(L sort column, expr)`, `if(c, a, b)`,
 `count(mon, tue, wed)` (how many are yes or filled), `round(x, 1)`, `days(date)` (days from today, negative when past). Blanks count as 0 in sums and are left out of averages.
 
@@ -36,7 +37,7 @@ Functions: `count(L where c)`, `sum(L where c, expr)`, `avg min max` alike, `fir
 - Lists, each editable by hand: `table L`, `list L` (compact lines), `board L by status` (cards in columns),
   `calendar L by date`, `timeline L by date`. Then any of `where cond`, `sort column` (`-column` for largest first),
   `show a, b`, `fixed` (no adding or removing). Tables and lists also take `by column` (in groups), `total a, b`, `search`.
-- Values: `field x`, `slider x` (needs a range), `counter x` (− and +), `switch x`, `segments x` (options side by side; good as a filter).
+- Values: `field x`, `slider x` (needs a range), `counter x` (− and +), `switch x`, `segments x` (options side by side). As a filter: `person all|Ana|Bo`, `segments person`, `table L where person = all or who = person`.
 - Readouts: `progress L where cond`, `progress x of y`, `stat expr "Label"`, `text "{count(L)} left"`, `note "…"`,
   `heading "…"`, `chart sum(L, expr) by column` (bars; a line when the column is a date). Colour is for meaning:
   `good when cond`, `warn when cond`, `bad when cond`, also on a list, for its rows: `table stock bad when left < wanted`.
@@ -44,7 +45,7 @@ Functions: `count(L where c)`, `sum(L where c, expr)`, `avg min max` alike, `fir
 - `button "Label" action; action`. Actions: `set x = expr`, `set L.column = expr where cond`, `add L a | {expr}`, `remove L where cond`.
 - `use saved-name as short`: a saved widget as a part; its data is `short.name`.
 
-A part ending in `"Words"` is labelled with them. The card sizes itself. `widget help PART` tells more of any part, type or function.
+A part ending in `"Words"` is labelled with them. The card sizes itself. `widget help WORD` tells more of any word here.
 
 ## Two more examples
 
@@ -84,12 +85,13 @@ fold "By day"
 ```sh
 node cli.mjs widget read weekly-chores --config PATH                 # its rows, with their ids
 node cli.mjs widget read weekly-chores --list chores --where "done = no" --config PATH
-node cli.mjs widget set weekly-chores chores.r1.done=yes chores.r2.who=Ana --config PATH
+node cli.mjs widget set weekly-chores chores.r1.done=yes chores.r2.who=Ana --config PATH   # a single value: budget=900
 node cli.mjs widget add weekly-chores chores "Post | Bo | today+2" "Plants | Ana" --config PATH
 node cli.mjs widget remove weekly-chores chores.r2 --config PATH
 ```
 
 Name only what changes: people and other agents may be using it, and changes to other cells are kept.
+`widget read ID --what outline` says what the card shows now, colours included.
 To change the description, `widget edit ID --old TEXT --new TEXT`, or send a whole new one as in `make`; the data stays.
 
 ## The library

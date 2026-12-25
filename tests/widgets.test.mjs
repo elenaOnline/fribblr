@@ -10,7 +10,7 @@ import {callTool} from '../lib/tools.mjs';
 import {searchWorkspace} from '../lib/discovery.mjs';
 import {main} from '../lib/cli.mjs';
 import {compile} from '../public/widget-language.js';
-import {applyChanges, startingData} from '../public/widget-data.js';
+import {applyChanges, outline, startingData} from '../public/widget-data.js';
 
 const guide = await readFile(new URL('../docs/WIDGETS.md', import.meta.url), 'utf8');
 const blocks = language => [...guide.matchAll(new RegExp(`^\`\`\`${language}\\n([\\s\\S]*?)^\`\`\``, 'gm'))].map(match => match[1]);
@@ -113,7 +113,7 @@ test('a changed description keeps data by column name and says what was lost', a
   const out = await f.call('edit', {itemId: id, widget: 'chores(done check, name, who Ana|Cy, note)\n---\ntable chores'});
   assert.match(out.notes.join(' '), /chores\.r2\.who: Bo/);
   const rows = (await f.content(id)).data.chores;
-  assert.deepEqual(rows.map(row => [row.name, row.who, row.done, row.note]), [['Dishes', 'Ana', false, ''], ['Bins', 'Ana', true, '']]);
+  assert.deepEqual(rows.map(row => [row.name, row.who, row.done, row.note]), [['Dishes', 'Ana', false, ''], ['Bins', null, true, '']]);
   await assert.rejects(f.call('edit', {itemId: id, replace: [['nowhere', 'x']]}), {message: /not in the description/});
 });
 
@@ -205,4 +205,24 @@ test('the CLI: make on standard input, read, set, add, remove, edit, save, libra
 test("names that objects already hold are refused", () => {
   for (const text of ["constructor(a)\n- b", "toString number", "l(__proto__, a)", "c = 1\n---\nuse x as __proto__"]) assert.ok(compile(text, {uses: {x: "items(a)\n- b"}}).errors.some(e => /cannot be a name/.test(e.message)), text);
   assert.equal({}.items, undefined);
+});
+
+test('worked-out columns read their own row wherever they are asked for, and a blank stays blank', () => {
+  const spec = compile(`goals(name, pct = avg(results where goal = name, done), hours number h = 90 / 60)
+- Fit
+- Read
+results(goal goals.name, now number, target number, done progress now of target, mins number min, long = mins / 60)
+- Fit | 5 | 10 | 90
+- Fit | 10 | 10
+- Read | 1 | 4
+guests(name, answer yes|no, side a|b = b)
+- Bo
+---
+table goals
+table results
+table guests`);
+  assert.deepEqual(spec.errors, []);
+  const said = outline(spec, startingData(spec));
+  assert.match(said, /Fit \| 75\D* \| 1\.5 h/); assert.match(said, /Read \| 25/); assert.match(said, /90 min \| 1\.5\n/); assert.match(said, /Bo \| – \| b/);
+  assert.match(compile('a(name, next step, due date)').errors[0].message, /No type step\..* join it: next_step\./);
 });
