@@ -806,7 +806,7 @@ function parseField(text, {lone = false} = {}) {
   catch (error) { if (error instanceof Mistake && ["number", "rating", "check", "date", "time", "datetime"].includes(type.t) && isFormula(after, type)) return worked(); throw error; }
 }
 // "12 kg", "5%" and "1.2.3" are values written wrong; what has a name, a bracket or a sum in it is worked out.
-const isFormula = (text, {t}) => !/^[^\p{L}(]?[\d.,: ]*\d\s*[\p{L}%]*$/u.test(text) && !/^"[^"]*"$/.test(text) && (t === "date" || t === "time" || t === "datetime" ? /[\p{L}(]/u : /[\p{L}(*/+]|\d\s*-/u).test(text);
+const isFormula = (text, {t}) => !/^[^\p{L}(]?[\d.,: ]*\d\s*[\p{L}%]*$/u.test(text) && !/^"[^"]*"$/.test(text) && (t === "date" || t === "time" || t === "datetime" ? /[\p{L}(]|^(?:\d{4}-\d\d-\d\d|\d{1,2}:\d\d)\s*[-+]/u : /[\p{L}(*/+]|\d\s*-/u).test(text);
 const isType = w => Object.hasOwn(TYPES, w) && w !== "choice" || Object.hasOwn(TYPE_WORDS, w);
 // "mon tue wed check": names before one type share it. Options may hold spaces ("status to do|done"), so theirs need a
 // colon: "mon tue wed: off|half|full". A misspelt type ("due dat") is still one column with a mistake, never two columns.

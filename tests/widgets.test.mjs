@@ -182,7 +182,7 @@ test('the CLI: make on standard input, read, set, add, remove, edit, save, libra
   const ok = (args, input) => { const out = run(args, input); assert.equal(out.status, 0, `${args.join(' ')}\n${out.stderr}${out.stdout}`); return out.stdout; };
   const config = ['--config', f.file];
   assert.match(ok(['make', 'home', ...config], examples[0]), /itemId: weekly-chores/);
-  assert.match(ok(['make', 'home', ...config], examples[2]), /itemId: mood-log/);
+  assert.match(ok(['make', 'home', ...config], examples[2]), /itemId: time-log/);
   const commands = blocks('sh').flatMap(block => block.split('\n')).filter(line => /^node cli\.mjs widget (?!make BOARD --config PATH <<)/.test(line));
   assert(commands.length >= 7);
   for (const line of commands) {

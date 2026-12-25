@@ -1832,6 +1832,13 @@ A board's card and a list's line are picked up anywhere on them, their fields in
 it ends carries the row, one that does not is a click. A field that already has focus keeps the press, to select text, and
 a rating keeps its sweep. A table's rows go by their grip only, since a drag across a cell selects its text.
 
+A row's own buttons sit at its end; one that does not apply to that row keeps its place empty, so the others stay in
+line. A button that leaves with its own press ("Start") hands the focus to the one beside or after it.
+
+Nothing redraws by the clock unless a button wrote `now` into a value that is filled and something shown reads `now`;
+then the widget redraws once a minute. The card's title is the largest type in a widget's card: headings, list labels and
+fold names are 13 px at weight 500. Figures (`stat`) shrink to fit their slot before anything is cut.
+
 ## 5. Deliberately not on SDK components
 
 | What | Why |

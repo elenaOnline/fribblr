@@ -358,8 +358,13 @@ export class WidgetView {
     return {el, update: s => { scope = s; }};
   }
   press(node, prefix, scope, row) {
+    const held = document.activeElement, near = held?.matches?.(".w-key") && this.host.contains(held) ? held.closest(".w-row-keys") : null;
     try { const {changes} = actionChanges(scope.spec, scope.data, node.actions, prefix, row); if (changes.length) this.change(changes, node.label); else this.session.failed(`${node.label}: nothing to change.`); }
     catch (error) { if (!(error instanceof Mistake)) throw error; this.session.failed(error.message); }
+    // A button that leaves with its own press ("Start") hands the focus to the one beside it or after it, not to the page.
+    const gone = el => !el.isConnected || el.closest("[data-off], [data-away]"); if (!held?.matches?.(".w-key") || !gone(held)) return;
+    const keys = [...this.host.querySelectorAll(".w-key")], next = [...(near?.children || []), ...keys.slice(keys.indexOf(held) + 1), ...keys].find(el => el !== held && !gone(el) && el.offsetParent);
+    (next || this.host.closest(".workspace-card"))?.focus({preventScroll: true});
   }
   /** The buttons at the end of a row; one that does not apply to it leaves its place empty. */
   rowKeys(node, prefix) {
